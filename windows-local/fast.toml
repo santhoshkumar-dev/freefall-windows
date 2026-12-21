@@ -1,0 +1,15 @@
+max_seconds = 300.0
+provider = "openai-compatible:Holo-3.1-4B"
+decider = "local"
+stt = "whisper-local"
+dry_run = true
+confirmations = true
+drive_allowed = false
+risk_check = "mutating"
+coordinate_space = "norm1000"
+grounder = ""
+live_provider = ""
+log_sessions = false
+[base_urls]
+openai-compatible = "http://127.0.0.1:8080/v1"
+whisper-local = "http://127.0.0.1:8178/v1"

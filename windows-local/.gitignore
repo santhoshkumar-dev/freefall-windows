@@ -1,0 +1,17 @@
+app/
+backups/
+desk-settings.json
+llama/
+logs/
+models/
+runs/
+shots/
+voice/pkgs/
+voice/*.onnx*
+whisper/
+whisper-vulkan/
+*.exe
+*.dll
+*.lnk
+*.msi
+*.zip

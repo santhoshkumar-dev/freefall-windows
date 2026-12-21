@@ -1,0 +1,1203 @@
+"""Application-independent desktop control for Freefall on Windows.
+
+One layer for every app instead of per-app commands:
+
+* find windows by a spoken name ("chat gpt", "the edge browser", a misheard
+  "strategy PT") or by reference ("this app", "the current window", "it",
+  "that window", "the previous app");
+* act on them through Windows itself: ShowWindow, WM_CLOSE, SetWindowPos,
+  UI Automation scrolling, and the browser's own tab shortcuts;
+* verify every result from window state (IsIconic, IsZoomed, IsWindow, the
+  monitor a window is on, the browser's tab strip, the scroll position), never
+  from an input API's return value.
+
+No screenshots or model calls are needed for any of this. The same functions
+serve the deterministic router (`parse` + `execute`) and the planner, which
+reaches them through `open "minimize ChatGPT"` style lines (`planner_action`).
+"""
+
+from __future__ import annotations
+
+import ctypes
+import json
+import re
+import time
+from ctypes import wintypes
+from dataclasses import dataclass, field
+from difflib import SequenceMatcher
+from pathlib import Path
+
+from . import launcher as L
+from . import winutil as wu
+
+ROOT = Path(__file__).resolve().parent.parent
+STATE_FILE = ROOT / "logs" / "desktop-state.json"
+user32 = wu.user32
+
+SKIP_CLASSES = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "NotifyIconOverflowWindow",
+                "Windows.UI.Core.CoreWindow", "TopLevelWindowForOverflowXamlIsland", "XamlExplorerHostIslandWindow"}
+SW_MINIMIZE, SW_MAXIMIZE, SW_RESTORE = 6, 3, 9
+WM_CLOSE = 0x0010
+SWP_NOZORDER, SWP_NOACTIVATE = 0x0004, 0x0010
+VK_CONTROL, VK_SHIFT, VK_MENU = 0x11, 0x10, 0x12
+VK_PRIOR, VK_NEXT, VK_LEFT, VK_RIGHT = 0x21, 0x22, 0x25, 0x27
+
+# Spoken names of common executables. Naming only: the actions below are the same for every app.
+EXE_NAMES: dict[str, tuple[str, ...]] = {
+    "msedge.exe": ("microsoft edge", "edge", "browser"),
+    "chrome.exe": ("google chrome", "chrome", "browser"),
+    "firefox.exe": ("firefox", "browser"),
+    "brave.exe": ("brave", "browser"),
+    "opera.exe": ("opera", "browser"),
+    "chatgpt.exe": ("chatgpt", "chat gpt"),
+    "claude.exe": ("claude", "claude code", "claude desktop"),
+    "explorer.exe": ("file explorer", "explorer", "files", "folder"),
+    "notepad.exe": ("notepad",),
+    "calculatorapp.exe": ("calculator", "calc"),
+    "code.exe": ("visual studio code", "vs code", "vscode"),
+    "winword.exe": ("word", "microsoft word"),
+    "excel.exe": ("excel", "microsoft excel"),
+    "powerpnt.exe": ("powerpoint",),
+    "olk.exe": ("outlook",), "outlook.exe": ("outlook",),
+    "spotify.exe": ("spotify",), "discord.exe": ("discord",), "slack.exe": ("slack",),
+    "ms-teams.exe": ("teams", "microsoft teams"), "whatsapp.exe": ("whatsapp",),
+    "telegram.exe": ("telegram",), "vlc.exe": ("vlc", "media player"), "mspaint.exe": ("paint",),
+    "steam.exe": ("steam",), "obs64.exe": ("obs", "obs studio"), "systemsettings.exe": ("settings",),
+    "windowsterminal.exe": ("terminal", "windows terminal"), "snippingtool.exe": ("snipping tool",),
+    "photos.exe": ("photos",), "wordpad.exe": ("wordpad",), "acrobat.exe": ("acrobat", "pdf"),
+}
+GENERIC = {"browser", "folder", "files", "media player", "pdf", "settings", "code"}
+FILLER = {"the", "this", "that", "these", "my", "current", "active", "app", "application", "window", "windows",
+          "program", "one", "thing", "please", "screen", "a", "an", "of", "in", "on", "it", "here", "front"}
+CURRENT_WORDS = re.compile(r"\b(this|current|active|here|front|focused)\b")
+LAST_WORDS = re.compile(r"^(it|that|that one|that window|that app|the same one|same window|same app)$")
+PREVIOUS_WORDS = re.compile(r"\b(previous|prior|last used|other|before|earlier|back)\b")
+
+
+# ----------------------------------------------------------------------------- desktop model
+def app_windows(ui_pid: int = 0) -> list[wu.Window]:
+    """Real application windows in Z order (front first), minimised ones included; never ours."""
+    return [w for w in wu.top_windows()
+            if w.cls not in SKIP_CLASSES and (not ui_pid or w.pid != ui_pid) and w.exe
+            and not w.title.lower().startswith("freefall")]
+
+
+def display_name(w: wu.Window) -> str:
+    names = names_of(w)
+    if w.exe in EXE_NAMES:
+        return EXE_NAMES[w.exe][0].title().replace("Chatgpt", "ChatGPT").replace("Vs ", "VS ")
+    tail = _title_parts(w.title)
+    return tail[-1] if tail else (names[0].title() if names else w.app)
+
+
+def _title_parts(title: str) -> list[str]:
+    return [p.strip() for p in re.split(r"\s+[-–—|]\s+", title or "") if p.strip()]
+
+
+def names_of(w: wu.Window) -> list[str]:
+    """Every name a person might use for this window: app names, exe stem, title segments."""
+    names = list(EXE_NAMES.get(w.exe, ()))
+    names += [n for n, (_, owner) in L.APPS.items() if owner == w.exe and n not in names]
+    stem = w.app.lower()
+    if stem not in ("applicationframehost", "explorer") and stem not in names:
+        names.append(stem)
+    parts = _title_parts(w.title)
+    if parts:
+        names.append(parts[-1].lower())          # usually the app ("... - Notepad", "ChatGPT")
+        if w.exe not in L.BROWSER_EXES:
+            names.append(parts[0].lower())       # the document or page
+    return [n for n in dict.fromkeys(_norm(n) for n in names) if n]
+
+
+def page_names(w: wu.Window) -> list[str]:
+    """For a browser: the active page's title segments ("Gmail", "YouTube")."""
+    parts = _title_parts(re.sub(r"\s+and \d+ more pages?.*$", "", w.title, flags=re.I))
+    if parts and parts[-1].lower().startswith(("microsoft", "google chrome", "mozilla", "personal")):
+        parts = parts[:-1]
+    return [_norm(p) for p in parts if _norm(p)]
+
+
+def _norm(s: str) -> str:
+    s = (s or "").lower().replace("&", " and ").replace("\u200b", "")
+    s = re.sub(r"[^\w\s]", " ", s)
+    return " ".join(s.split())
+
+
+def _skeleton(s: str) -> str:
+    s = re.sub(r"[^a-z0-9]", "", s)
+    return s[:1] + re.sub(r"[aeiouy]", "", s[1:])
+
+
+def similarity(phrase: str, name: str) -> float:
+    """0..1 for a spoken phrase against one name. Tolerates spacing ("chat gpt"), filler words
+    and mishearing ("strategy pt") through letter and consonant-skeleton similarity."""
+    p, n = _norm(phrase), _norm(name)
+    if not p or not n:
+        return 0.0
+    if p == n:
+        return 1.0
+    pc, nc = p.replace(" ", ""), n.replace(" ", "")
+    if pc == nc:
+        return 0.97
+    pt = p.split()
+    if all(t in pt for t in n.split()):
+        return 0.92 if len(nc) >= 3 else 0.6
+    if len(pc) >= 3 and re.search(r"\b" + re.escape(p) + r"\b", n):
+        return 0.85
+    r1 = SequenceMatcher(None, pc, nc).ratio()
+    r2 = SequenceMatcher(None, _skeleton(pc), _skeleton(nc)).ratio()
+    return round(0.6 * r1 + 0.4 * r2, 3)
+
+
+def _content(phrase: str) -> str:
+    words = [w for w in _norm(phrase).split() if w not in FILLER]
+    return " ".join(words)
+
+
+@dataclass
+class Resolution:
+    win: wu.Window | None
+    how: str = ""                 # "current" | "last" | "previous" | "named" | "page"
+    score: float = 0.0
+    ask: str = ""                 # a question when the name is uncertain
+    choices: list[str] = field(default_factory=list)
+    why: str = ""
+
+
+class Desktop:
+    """The windows on screen, as seen from the request: which one is "this", which "the previous"."""
+
+    def __init__(self, ui_pid: int = 0, focus_hwnd: int = 0):
+        self.ui_pid = ui_pid
+        self.focus_hwnd = focus_hwnd
+        self.last_hwnd = 0
+
+    def windows(self) -> list[wu.Window]:
+        return app_windows(self.ui_pid)
+
+    def current(self) -> wu.Window | None:
+        fg = wu.foreground()
+        wins = self.windows()
+        if fg and any(w.hwnd == fg.hwnd for w in wins):
+            return fg
+        if self.focus_hwnd and user32.IsWindow(self.focus_hwnd):
+            w = wu.info(self.focus_hwnd)
+            if w and any(x.hwnd == w.hwnd for x in wins):
+                return w
+        return next((w for w in wins if not user32.IsIconic(w.hwnd)), None)
+
+    def previous(self, other_app: bool = True) -> wu.Window | None:
+        cur = self.current()
+        for w in self.windows():
+            if cur and (w.hwnd == cur.hwnd or (other_app and w.exe == cur.exe)):
+                continue
+            return w
+        return None
+
+    def last(self) -> wu.Window | None:
+        h = self.last_hwnd or _load_state().get("hwnd", 0)
+        t = _load_state().get("t", 0) if not self.last_hwnd else time.time()
+        if h and time.time() - t < 300 and user32.IsWindow(h):
+            w = wu.info(h)
+            if w and w.exe and w.pid != self.ui_pid:
+                return w
+        return None
+
+    def remember(self, w: wu.Window | None) -> None:
+        if w is None:
+            return
+        self.last_hwnd = w.hwnd
+        try:
+            STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+            STATE_FILE.write_text(json.dumps({"hwnd": w.hwnd, "app": display_name(w), "t": time.time()}), "utf-8")
+        except OSError:
+            pass
+
+    def resolve(self, phrase: str, *, want: str = "any", strict: bool = False) -> Resolution:
+        """Find the window a phrase means. `want` "browser" limits it to browsers. `strict` (closing)
+        asks rather than guesses on a fuzzy name."""
+        raw = _norm(phrase)
+        content = _content(phrase)
+        wins = self.windows()
+        if want == "browser":
+            wins = [w for w in wins if w.exe in L.BROWSER_EXES]
+        cur = self.current()
+        if want == "browser" and cur and cur.exe not in L.BROWSER_EXES:
+            cur = next(iter(wins), None)
+        if not wins:
+            return Resolution(None, why="no matching window is open" if want == "browser" else "no app window is open")
+        if LAST_WORDS.match(raw) or (raw in ("it", "that") and not content):
+            w = self.last()
+            if w and (want != "browser" or w.exe in L.BROWSER_EXES) and (
+                    self.last_hwnd or user32.IsIconic(w.hwnd) or (cur and w.hwnd == cur.hwnd)):
+                return Resolution(w, "last", 1.0)
+            return Resolution(cur, "current", 1.0) if cur else Resolution(None, why="nothing is in front")
+        if PREVIOUS_WORDS.search(raw) and not content.replace("previous", "").replace("other", "").replace(
+                "last", "").replace("used", "").replace("before", "").replace("back", "").strip():
+            w = self.previous(other_app="window" not in raw)
+            return Resolution(w, "previous", 1.0) if w else Resolution(None, why="there is no other window")
+        if not content:
+            return Resolution(cur, "current", 1.0) if cur else Resolution(None, why="nothing is in front")
+        scored: list[tuple[float, wu.Window, str]] = []
+        for w in wins:
+            best, how = 0.0, "named"
+            for n in names_of(w):
+                best = max(best, similarity(content, n) * (0.85 if n in GENERIC else 1.0))
+            if w.exe in L.BROWSER_EXES:
+                for n in page_names(w):
+                    s = similarity(content, n)
+                    if s > best:
+                        best, how = s, "page"
+            scored.append((best, w, how))
+        scored.sort(key=lambda t: (-t[0], 0 if cur and t[1].hwnd == cur.hwnd else 1))
+        top, w, how = scored[0]
+        # The runner-up only competes when it is another app (two Edge windows are not ambiguous).
+        rival = next((s for s, x, _ in scored[1:] if x.exe != w.exe), 0.0)
+        deictic = bool(CURRENT_WORDS.search(raw))
+        if deictic and cur:
+            cur_score = next((s for s, x, _ in scored if x.hwnd == cur.hwnd), 0.0)
+            if cur_score >= 0.4 and cur_score >= top - 0.1:
+                return Resolution(cur, "current", cur_score)
+        need = 0.75 if strict else 0.55
+        if top >= 0.97 or (top >= 0.85 and top - rival >= 0.05) or (top >= need and top - rival >= 0.15):
+            return Resolution(w, how, top)
+        if deictic and cur and top < 0.4:
+            # "this <something unrecognisable>": the window in front is what the user is looking at.
+            return Resolution(cur, "current", 0.4)
+        choices = [display_name(x) for s, x, _ in scored[:3] if s >= 0.35]
+        if top >= 0.45:
+            return Resolution(None, score=top, ask=f'Do you mean "{display_name(w)}"? Say yes, or name the window.',
+                              choices=choices)
+        names = ", ".join(dict.fromkeys(display_name(x) for x in wins[:6]))
+        return Resolution(None, score=top, ask=f'Which window do you mean? Open now: {names}.', choices=choices)
+
+
+def _load_state() -> dict:
+    try:
+        return json.loads(STATE_FILE.read_text("utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+# ----------------------------------------------------------------------------- monitors
+class _MONITORINFO(ctypes.Structure):
+    _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT), ("rcWork", wintypes.RECT),
+                ("dwFlags", wintypes.DWORD)]
+
+
+_MONITORENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HMONITOR, wintypes.HDC,
+                                      ctypes.POINTER(wintypes.RECT), wintypes.LPARAM)
+
+
+def monitors() -> list[dict]:
+    """Every monitor, left to right: handle, full rect, work area (physical px), primary flag."""
+    out: list[dict] = []
+
+    def cb(hmon, _hdc, _rect, _data):
+        mi = _MONITORINFO()
+        mi.cbSize = ctypes.sizeof(mi)
+        if user32.GetMonitorInfoW(hmon, ctypes.byref(mi)):
+            r, wk = mi.rcMonitor, mi.rcWork
+            out.append({"h": int(hmon or 0), "rect": (r.left, r.top, r.right, r.bottom),
+                        "work": (wk.left, wk.top, wk.right, wk.bottom), "primary": bool(mi.dwFlags & 1)})
+        return True
+
+    user32.EnumDisplayMonitors(None, None, _MONITORENUMPROC(cb), 0)
+    out.sort(key=lambda m: (m["rect"][0], m["rect"][1]))
+    return out
+
+
+def monitor_of(hwnd: int) -> int:
+    return int(user32.MonitorFromWindow(hwnd, 2) or 0)
+
+
+# ----------------------------------------------------------------------------- input helpers
+def combo(*vks: int) -> None:
+    """Press keys down in order and release in reverse (tagged as ours for the takeover hook)."""
+    items = []
+    for code, up in [(v, False) for v in vks] + [(v, True) for v in reversed(vks)]:
+        i = wu._INPUT()
+        i.type = wu.INPUT_KEYBOARD
+        i.ki = wu._KI(code, user32.MapVirtualKeyW(code, 0) & 0xFF, wu.KEYEVENTF_KEYUP if up else 0, 0, wu.OUR_TAG)
+        items.append(i)
+    wu._send(items)
+
+
+def wheel(notches: int) -> None:
+    """Mouse wheel at the cursor; positive scrolls down."""
+    i = wu._INPUT()
+    i.type = wu.INPUT_MOUSE
+    i.mi = wu._MI(0, 0, ctypes.c_uint32(-120 * notches).value, 0x0800, 0, wu.OUR_TAG)  # MOUSEEVENTF_WHEEL
+    wu._send([i])
+
+
+def _wait(cond, timeout: float, step: float = 0.05) -> bool:
+    end = time.monotonic() + timeout
+    while True:
+        if cond():
+            return True
+        if time.monotonic() >= end:
+            return False
+        time.sleep(step)
+
+
+def _grab(rect) -> object | None:
+    """A small grey thumbnail of a screen rectangle, for a cheap "did it move" check (no model)."""
+    try:
+        import mss
+        from PIL import Image
+        l, t, r, b = rect
+        if r - l < 20 or b - t < 20:
+            return None
+        with mss.MSS() as sct:
+            g = sct.grab({"left": l, "top": t, "width": r - l, "height": b - t})
+        return Image.frombytes("RGB", g.size, g.rgb).convert("L").resize((160, 100))
+    except Exception:
+        return None
+
+
+def _changed(a, b) -> float | None:
+    if a is None or b is None:
+        return None
+    from PIL import ImageChops, ImageStat
+    return ImageStat.Stat(ImageChops.difference(a, b)).mean[0]
+
+
+# ----------------------------------------------------------------------------- UI Automation scrolling
+def _vt(ptr, index):
+    from .a11y import _vt as vt
+    return vt(ptr, index)
+
+
+def _addref(ptr) -> None:
+    ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(_vt(ptr, 1))(ptr)
+
+
+def _uia_scroll(win: wu.Window, direction: str, amount: str) -> tuple[bool | None, str]:
+    """Scroll the window's main scrollable area through ScrollPattern and read the position back.
+    None = no usable scrollable element (the caller falls back to the wheel)."""
+    from . import uia
+    found: list[tuple[int, bool, int]] = []   # (area, is document, element pointer with our reference)
+    try:
+        with uia.session(win.hwnd) as (root, walker, _engine):
+            deadline = time.monotonic() + 1.2
+            count = 0
+
+            def walk(el, depth):
+                nonlocal count
+                count += 1
+                if count > 1500 or depth > 40 or time.monotonic() > deadline:
+                    return
+                if uia.prop(el, 30002) != win.pid or uia.prop(el, 30022):     # other process / offscreen
+                    return
+                if uia.prop(el, 30019) is not False:                            # password: skip its subtree
+                    return
+                kind = uia.prop(el, 30003)
+                if uia.prop(el, 30034) is True and uia.prop(el, 30058) is True:
+                    rect = uia.prop(el, 30001)
+                    if rect and min(rect[2:]) > 40:
+                        _addref(el)
+                        found.append((rect[2] * rect[3], kind == 50030, el))
+                        if kind == 50030:
+                            return  # a page that scrolls as a whole: its content is not needed
+                child = uia.interface(walker, 4, (uia.P,), el)
+                while child:
+                    old = child
+                    try:
+                        walk(child, depth + 1)
+                        child = uia.interface(walker, 6, (uia.P,), old)
+                    finally:
+                        uia.release(old)
+
+            try:
+                walk(root, 0)
+                if not found:
+                    return None, "no scrollable area"
+                docs = [f for f in found if f[1]]
+                el = max(docs or found, key=lambda f: f[0])[2]
+                return _scroll_element(uia, el, direction, amount)
+            finally:
+                for *_, ptr in found:
+                    uia.release(ptr)
+    except (OSError, ValueError, TimeoutError):
+        return None, "accessibility unavailable"
+
+
+def _scroll_element(uia, el, direction: str, amount: str) -> tuple[bool | None, str]:
+    pattern = uia.interface(el, 16, (uia.I,), 10004)   # ScrollPattern
+    if not pattern:
+        return None, "scroll pattern unavailable"
+    try:
+        before = uia.prop(el, 30055)                      # VerticalScrollPercent
+        if amount in ("top", "bottom"):
+            fn = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.c_double, ctypes.c_double)(_vt(pattern, 4))
+            if fn(pattern, -1.0, 0.0 if amount == "top" else 100.0) < 0:   # SetScrollPercent(NoScroll, v)
+                return None, "scroll failed"
+        else:
+            # ScrollAmount: LargeDecrement 0, SmallDecrement 1, NoAmount 2, LargeIncrement 3, SmallIncrement 4
+            unit = (4 if amount == "bit" else 3) if direction == "down" else (1 if amount == "bit" else 0)
+            for _ in range(3 if amount == "lot" else 1):
+                uia.call(pattern, 3, (uia.I, uia.I), 2, unit)
+        after = before
+        end = time.monotonic() + 0.6
+        while time.monotonic() < end:
+            time.sleep(0.06)
+            after = uia.prop(el, 30055)
+            if after != before:
+                break
+    finally:
+        uia.release(pattern)
+    if isinstance(before, float) and isinstance(after, float) and before >= 0 and after >= 0:
+        moved = (after - before) * (1 if direction == "down" else -1)
+        if moved > 0.01:
+            return True, f"Scrolled {direction} (verified, now {after:.0f}% down)."
+        if abs(after - (100 if direction == "down" else 0)) < 0.5:
+            return True, "Already at the " + ("bottom." if direction == "down" else "top.")
+    return False, "the scroll position did not change"
+
+
+# ----------------------------------------------------------------------------- the action vocabulary
+@dataclass
+class Op:
+    kind: str             # minimize maximize restore close focus scroll move snap minimize_all
+                          # close_tab new_tab next_tab prev_tab reopen_tab select_tab back forward
+    target: str = ""      # spoken target phrase ("this", "chat gpt", "the previous app")
+    arg: str = ""         # scroll direction / monitor / side / tab name
+    amount: str = ""      # scroll amount: bit, page, lot, top, bottom
+    text: str = ""        # the clause as heard
+
+    def label(self) -> str:
+        words = {"close_tab": "Close tab", "new_tab": "New tab", "next_tab": "Next tab", "prev_tab": "Previous tab",
+                 "reopen_tab": "Reopen closed tab", "select_tab": "Switch tab", "minimize_all": "Show desktop",
+                 "focus": "Switch to", "move": "Move", "snap": "Snap"}
+        head = words.get(self.kind, self.kind.title())
+        tail = (self.arg if self.kind in ("scroll", "select_tab", "close_tab", "move", "snap") else
+                "" if _norm(self.target) in ("browser", "it", "this") else self.target)
+        return (head + (" " + tail if tail else "")).strip()
+
+
+LEAD = re.compile(
+    r"^(?:(?:okay|ok|fine|alright|all right|so|well|hey|hi|hello|yes|yeah|freefall|free fall|please|just|now|"
+    r"go ahead and|can you|could you|would you|will you|can u|i want you to|i need you to|i'd like you to|"
+    r"let's|lets)[\s,.!]+)+", re.I)
+TRAIL = re.compile(r"(?:[\s,]+(?:please|for me|now|right now|quickly|real quick))+$", re.I)
+
+VERB = (r"(?:minimi[sz]e|maximi[sz]e|restore|un-?minimi[sz]e|close|quit|exit|shut|kill|hide|switch|go|focus|"
+        r"bring|show|activate|scroll|page|move|snap|put|send|reopen|new|next|previous|full ?screen|make|"
+        r"return|jump|flip|open|launch|start|play|search|type|create|add|dismiss)")
+SPLIT = re.compile(r"\s*(?:,\s*)?(?:\band then\b|\bthen\b|\bafter that\b|\band\b|,)\s+(?=" + VERB + r"\b)", re.I)
+
+
+def clean(text: str) -> str:
+    t = (text or "").strip().strip("\"'")
+    prev = None
+    while prev != t:
+        prev = t
+        t = LEAD.sub("", t).strip()
+    t = t.rstrip("?.! ")
+    t = TRAIL.sub("", t).strip()
+    return t
+
+
+def _obj(s: str | None) -> str:
+    s = (s or "").strip(" ,.")
+    s = re.sub(r"\s+(?:window|app|application|program)$", "", s, flags=re.I)
+    return s
+
+
+def parse_clause(c: str) -> Op | None:
+    t = c.strip().lower()
+    t = re.sub(r"\s+", " ", t)
+    if not t:
+        return None
+    # --- everything at once
+    if re.fullmatch(r"(?:minimi[sz]e|hide) (?:all|everything|all (?:the )?(?:windows|apps))|"
+                    r"show (?:me )?(?:the )?desktop|go to (?:the )?desktop", t):
+        return Op("minimize_all", text=c)
+    # --- tabs (browsers)
+    m = re.fullmatch(r"(?:close|shut|dismiss|kill|exit) (?:out of )?(?:(this|the|that|current|active|my) )?"
+                     r"(.{0,60}?) ?tab(?: (?:in|on|of) (?:the )?(.+))?", t)
+    if m:
+        name = m[2].strip()
+        if re.search(r"\b(?:all|other|others|every|except|tabs)\b", name):
+            return None
+        if name in ("current", "active", "this", "browser", "the"):
+            name = ""
+        return Op("close_tab", target=_obj(m[3]) or "browser", arg=name, text=c)
+    m = re.fullmatch(r"(?:(?:open|create|make|add|start) )?(?:a )?new (?:browser )?tab(?: (?:in|on) (?:the )?(.+))?", t)
+    if m:
+        return Op("new_tab", target=_obj(m[1]) or "browser", text=c)
+    if re.fullmatch(r"(?:(?:go|switch|move) to )?(?:the )?next tab", t):
+        return Op("next_tab", target="browser", text=c)
+    if re.fullmatch(r"(?:(?:go|switch|move) (?:back )?to )?(?:the )?(?:previous|prior) tab", t):
+        return Op("prev_tab", target="browser", text=c)
+    if re.fullmatch(r"(?:reopen|restore|bring back|undo close|open again)(?: the)?(?: last)?(?: closed)? tab|"
+                    r"reopen (?:the )?(?:last )?(?:closed )?tab", t):
+        return Op("reopen_tab", target="browser", text=c)
+    m = re.fullmatch(r"(?:switch|go|change|jump|move) (?:over )?to (?:the )?(.{1,60}?) tab", t)
+    if m:
+        return Op("select_tab", target="browser", arg=m[1].strip(), text=c)
+    # --- page history (browsers)
+    if re.fullmatch(r"(?:go|navigate|page) back(?: a page| one page| a step)?|back", t):
+        return Op("back", target="browser", text=c)
+    if re.fullmatch(r"(?:go|navigate|page) forward(?: a page| one page)?|forward", t):
+        return Op("forward", target="browser", text=c)
+    # --- scrolling (any app)
+    m = (re.fullmatch(r"(?:scroll|page|move)(?: (?:the )?(?:page|screen|window|view|it|this|that|content))?"
+                      r"(?: (?:all the way|right))? (up|down|to the top|to the bottom|top|bottom)"
+                      r"(?: (a (?:little )?bit|a little|slightly|a lot|more|one page|a page|by a page|"
+                      r"(?:\d+|two|three|four|five) (?:times|pages)))?(?: (?:in|on|of) (?:the )?(.+))?", t)
+         or re.fullmatch(r"scroll (.+?) (up|down|to the top|to the bottom)()", t))
+    if m:
+        if m.re.pattern.startswith("scroll (.+?)"):
+            target, way, amt = m[1], m[2], ""
+        else:
+            way, amt, target = m[1], m[2] or "", m[3] or ""
+        amount = ("top" if "top" in way else "bottom" if "bottom" in way else
+                  "bit" if re.search(r"bit|little|slightly", amt) else
+                  "lot" if re.search(r"lot|more|\d|two|three|four|five", amt) else "page")
+        direction = "up" if way.startswith("up") or "top" in way else "down"
+        if re.search(r"\ball the way\b", t):
+            amount = "top" if direction == "up" else "bottom"
+        return Op("scroll", target=_obj(target), arg=direction, amount=amount, text=c)
+    if re.fullmatch(r"page (up|down)", t):
+        return Op("scroll", arg=t.split()[1], amount="page", text=c)
+    # --- monitors and snapping
+    m = re.fullmatch(r"(?:move|put|send|throw|drag) (.+?) to (?:the )?(other|next|left|right|primary|main|"
+                     r"second|first|1st|2nd|\d) (?:monitor|screen|display)", t)
+    if m:
+        return Op("move", target=_obj(m[1]), arg=m[2], text=c)
+    m = re.fullmatch(r"(?:snap|move|put|dock) (.+?) (?:to )?(?:the )?(left|right)(?: side| half)?(?: of the screen)?", t)
+    if m:
+        return Op("snap", target=_obj(m[1]), arg=m[2], text=c)
+    # --- window state (any app)
+    m = re.fullmatch(r"(?:minimi[sz]e|hide|put away)(?: (.+))?", t)
+    if m:
+        obj = _obj(m[1])
+        if re.fullmatch(r"(?:(?:this|the|that|current|my) )?(?:.+ )?tab", obj or ""):
+            return Op("minimize", target="this browser" if re.match(r"(?:this|the|current|my)? ?tab$", obj) else
+                      re.sub(r"\s*tab$", "", obj), text=c)
+        return Op("minimize", target=obj or "this", text=c)
+    m = re.fullmatch(r"(?:maximi[sz]e|enlarge|full ?screen)(?: (.+))?|make (.+?) (?:full ?screen|bigger|maximi[sz]ed|big)", t)
+    if m:
+        obj = _obj(m[1] or m[2])
+        obj = re.sub(r"\s*tab$", "", obj or "") or obj
+        return Op("maximize", target=obj or "this", text=c)
+    m = re.fullmatch(r"(?:restore|un-?minimi[sz]e|un-?maximi[sz]e|bring back|unhide)(?: (.+))?", t)
+    if m:
+        return Op("restore", target=_obj(m[1]) or "it", text=c)
+    m = re.fullmatch(r"(?:close|quit|exit|shut down|shut|kill|terminate|dismiss)(?: out of)? (.+)", t)
+    if m:
+        obj = _obj(m[1])
+        if re.search(r"\b(?:all|every|everything|other|others|and|then)\b", obj):
+            return None
+        return Op("close", target=obj, text=c)
+    m = re.fullmatch(r"(switch|go|go back|change|return|jump|flip|move) (?:over |back )?to (.+)|"
+                     r"(focus|activate|bring up|bring forward|bring|show me|show) (.+?)(?: to (?:the )?front| up| forward)?", t)
+    if m:
+        obj = _obj(m[2] or m[4])
+        verb = m[1] or m[3]
+        if re.search(r"\b(?:tab|page|website|site|link|url|top|bottom|and|then)\b", obj) \
+                or re.match(r"https?:|www\.", obj) or re.search(r"\.[a-z]{2,24}(?:/|$)", obj):
+            return None
+        # "go to youtube" / "show gmail": a window showing it, else the site opener handles it.
+        site = bool(L.resolve_url(obj)) and verb in ("go", "show", "show me", "bring up")
+        return Op("focus", target=obj, arg="site" if site else "", text=c)
+    if re.fullmatch(r"switch back|go back to (?:the )?(?:previous|last|other) (?:app|window)|previous (?:app|window)|"
+                    r"switch (?:apps|windows)|alt tab|the other (?:app|window)", t):
+        return Op("focus", target="the previous app", text=c)
+    return None
+
+
+ROUTER_KINDS = {"open_app", "open_site", "new_tab", "switch", "search"}
+
+
+def plan(text: str, router_parse=None) -> list | None:
+    """The whole request as a chain of desktop operations, optionally mixed with plain router steps
+    ("open Edge and maximize it"). None when any part is something else; the request then goes
+    to the other routes or the planner unchanged."""
+    t = clean(text)
+    if not t or len(t) > 240 or "\n" in t:
+        return None
+    items: list = []
+    for c in [c for c in SPLIT.split(t) if c and c.strip()]:
+        c = clean(c)
+        op = parse_clause(c)
+        if op is not None:
+            items.append(op)
+            continue
+        p = router_parse(c) if router_parse else None
+        if p is None or p.kind not in ROUTER_KINDS or p.play or p.then:
+            return None
+        items.append(p)
+    if not items or len(items) > 4 or not any(isinstance(i, Op) for i in items):
+        return None
+    return items
+
+
+def parse(text: str) -> list[Op] | None:
+    items = plan(text)
+    return items if items and all(isinstance(i, Op) for i in items) else None
+
+
+def continuation(text: str, router_parse=None) -> tuple[list | None, str]:
+    """A reply to one of our questions: (chain, override name). The override applies to the first
+    named target that was uncertain. An empty chain means the user said no."""
+    if "\nYou asked: " not in text or "\nThe user answered: " not in text:
+        return None, ""
+    original, rest = text.split("\nYou asked: ", 1)
+    question, answer = rest.split("\nThe user answered: ", 1)
+    items = plan(original, router_parse)
+    if not items or not re.match(r"(?:Do you mean|Which window)", question):
+        return None, ""
+    a = clean(answer).lower()
+    if re.fullmatch(r"no|nope|cancel|never ?mind|forget it|stop|none|neither", a):
+        return [], ""
+    named = re.search(r'"([^"]+)"', question)
+    if named and re.fullmatch(r"(?:yes|yeah|yep|yup|sure|correct|right|that one|do it|ok|okay)(?: .*)?", a):
+        return items, named[1]
+    return items, clean(answer)
+
+
+def _named(target: str) -> bool:
+    """True for a real name ("chatgpt"), False for references ("it", "this", "the previous app")."""
+    c = _content(target)
+    for w in ("previous", "prior", "other", "last", "used", "before", "earlier", "back", "browser"):
+        c = re.sub(r"\b" + w + r"\b", "", c)
+    return bool(c.strip())
+
+
+# ----------------------------------------------------------------------------- execution
+class Stop(Exception):
+    pass
+
+
+class Runner:
+    """Runs desktop operations with checks between steps and verification after each one.
+    `stopped()` is the task's stop flag (Esc twice, Stop, user takeover)."""
+
+    def __init__(self, emit, stopped, *, ui_pid: int = 0, focus_hwnd: int = 0, allow_close: bool = True):
+        self.emit = emit
+        self.stopped = stopped
+        self.desk = Desktop(ui_pid, focus_hwnd)
+        self.allow_close = allow_close
+
+    # -- guards
+    def check(self) -> None:
+        if self.stopped():
+            raise Stop()
+        if wu.input_desktop().lower() != "default":
+            raise RuntimeError("Windows is showing a secure screen (UAC or lock); Freefall does not act there.")
+
+    def _refuse(self, w: wu.Window, kind: str) -> str | None:
+        if w.exe in wu.PROTECTED_EXES or w.cls in wu.PROTECTED_CLASSES:
+            return f"{display_name(w)} is a security or credential window; Freefall never operates it."
+        if wu.is_elevated(w.pid):
+            return f"{display_name(w)} runs as administrator; Windows blocks Freefall from it and it will not bypass UAC."
+        if kind == "close" and w.exe in wu.SHELL_EXES:
+            return f"{display_name(w)} is a command shell; close it yourself so no running work is lost."
+        return None
+
+    def _front(self, w: wu.Window) -> bool:
+        self.check()
+        if wu.focus(w.hwnd, timeout=1.5):
+            return True
+        return False
+
+    def _keys_to(self, w: wu.Window, *vks: int) -> None:
+        """A shortcut into exactly this window: re-check it is in front and no modifier is held."""
+        self.check()
+        if any(user32.GetAsyncKeyState(v) & 0x8000 for v in (0x10, 0x11, 0x12, 0x5B, 0x5C)):
+            raise RuntimeError("A key is held down; nothing was pressed.")
+        if user32.GetForegroundWindow() != w.hwnd:
+            raise RuntimeError(f"{display_name(w)} is no longer in front; nothing was pressed.")
+        combo(*vks)
+
+    # -- one operation
+    def resolve(self, op: Op, override: str = "") -> Resolution:
+        want = "browser" if op.kind in ("close_tab", "new_tab", "next_tab", "prev_tab", "reopen_tab",
+                                         "select_tab", "back", "forward") else "any"
+        phrase = override or op.target
+        if want == "browser" and _norm(phrase) in ("browser", "this browser", "the browser", ""):
+            cur = self.desk.current()
+            if cur and cur.exe in L.BROWSER_EXES:
+                return Resolution(cur, "current", 1.0)
+            browsers = [w for w in self.desk.windows() if w.exe in L.BROWSER_EXES]
+            if op.kind == "close_tab" and op.arg:
+                # "close the Gmail tab": the browser window showing that page.
+                hits = [w for w in browsers if any(similarity(op.arg, n) >= 0.85 for n in page_names(w))]
+                if hits:
+                    return Resolution(hits[0], "page", 1.0)
+            return Resolution(browsers[0], "named", 1.0) if browsers else Resolution(None, why="no browser is open")
+        if op.kind == "minimize" and _norm(phrase) == "this browser":
+            cur = self.desk.current()
+            if cur and cur.exe in L.BROWSER_EXES:
+                return Resolution(cur, "current", 1.0)
+            phrase = "browser"
+        return self.desk.resolve(phrase, want=want, strict=op.kind == "close")
+
+    def _settle(self, op: Op, res: Resolution, override: str) -> Resolution | dict | None:
+        """Decide what an unresolved or weak target means: launch an app, hand a site back, or ask."""
+        content = _content(override or op.target) or op.target
+        strong = res.win is not None and (res.score >= 0.85 or res.how in ("current", "last", "previous"))
+        if op.kind == "focus" and not strong:
+            if op.arg == "site":
+                return {"status": "defer"}
+            if L.resolve_app(content):
+                return Resolution(None, why="launch")
+        if res.win is not None:
+            return res
+        if res.ask:
+            return {"status": "asked", "summary": res.ask}
+        return {"status": "failed", "summary": (res.why[:1].upper() + res.why[1:] + ". Nothing changed.") if res.why
+                else "I couldn't find that window. Nothing changed."}
+
+    def run(self, items: list, override: str = "", plan_runner=None) -> dict:
+        t0 = time.monotonic()
+        ms = lambda: round((time.monotonic() - t0) * 1000)
+        # Named targets are resolved before anything happens, so a question comes before any action.
+        # References ("it", "this", "the previous app") are resolved when their step runs.
+        pre: list = []
+        pending_override = override
+        after_router = False
+        for it in items:
+            if not isinstance(it, Op):
+                after_router = True
+                pre.append(None)
+                continue
+            if it.kind == "minimize_all" or not _named(it.target):
+                pre.append(None)
+                continue
+            use = pending_override
+            pending_override = ""
+            res = self.resolve(it, use)
+            if res.win is None and after_router:
+                pre.append(("lazy", use))  # an earlier step may open it
+                continue
+            got = self._settle(it, res, use)
+            if isinstance(got, dict):
+                got["ms"] = ms()
+                return got
+            pre.append(got)
+        done: list[str] = []
+        for it, res in zip(items, pre):
+            self.check()
+            start = time.monotonic()
+            try:
+                if not isinstance(it, Op):
+                    if plan_runner is None:
+                        ok, msg = False, "That step needs the router."
+                    else:
+                        r = plan_runner(it)
+                        ok, msg = r.get("status") == "done", str(r.get("summary") or "")
+                        fg = wu.foreground()
+                        if ok and fg and fg.pid != self.desk.ui_pid:
+                            self.desk.remember(fg)  # "open Edge and maximize it": "it" is what opened
+                    done.append(msg)
+                    if not ok:
+                        return {"status": "unverified" if r.get("status") == "unverified" else "failed",
+                                "summary": " ".join(done), "ms": ms()} if plan_runner else {
+                                "status": "failed", "summary": msg, "ms": ms()}
+                    continue
+                if it.kind != "minimize_all" and (res is None or isinstance(res, tuple)):
+                    use = res[1] if isinstance(res, tuple) else ""
+                    got = self._settle(it, self.resolve(it, use), use)
+                    if isinstance(got, dict):
+                        if got["status"] == "defer":
+                            got = {"status": "failed", "summary": f"{it.target} is not open."}
+                        got["summary"] = " ".join(done + [got["summary"]])
+                        got["ms"] = ms()
+                        return got
+                    res = got
+                ok, msg = self.one(it, res)
+            except Stop:
+                wu.release_modifiers()
+                return {"status": "stopped", "summary": "stopped by you", "ms": ms()}
+            except RuntimeError as e:
+                ok, msg = False, str(e)
+            self.emit("action", line=it.label(), status="ok" if ok else "unverified",
+                      ms=round((time.monotonic() - start) * 1000), method="window control")
+            done.append(msg)
+            if not ok:
+                return {"status": "unverified", "summary": " ".join(done), "ms": ms()}
+        return {"status": "done", "summary": " ".join(done), "ms": ms()}
+
+    def one(self, op: Op, res: Resolution | None) -> tuple[bool, str]:
+        k = op.kind
+        if k == "minimize_all":
+            return self.minimize_all()
+        if res is not None and res.win is None:
+            if res.why == "launch":
+                name = _content(op.target) or op.target
+                ok, msg, owner = L.launch_app(name)
+                if not ok:
+                    return False, msg
+                w = L.wait_window(owner, timeout=8.0) if owner else None
+                if w and wu.focus(w.hwnd, timeout=1.5):
+                    self.desk.remember(w)
+                    return True, f"{display_name(w)} wasn't open, so I started it (verified window in front)."
+                return False, f"Started {name}, but no window appeared."
+            return False, (res.why or "I couldn't find that window") + "."
+        w = res.win
+        if (why := self._refuse(w, k)):
+            return False, why
+        name = display_name(w)
+        h = w.hwnd
+        self.desk.remember(w)
+        if k == "minimize":
+            if user32.IsIconic(h):
+                return True, f"{name} is already minimized."
+            user32.ShowWindow(h, SW_MINIMIZE)
+            ok = _wait(lambda: user32.IsIconic(h) or not user32.IsWindowVisible(h), 1.5)
+            return ok, f"Minimized {name} (verified)." if ok else f"Asked Windows to minimize {name}, but it is still showing."
+        if k == "maximize":
+            if user32.IsZoomed(h) and not user32.IsIconic(h):
+                self._front(w)
+                return True, f"{name} is already maximized."
+            user32.ShowWindow(h, SW_MAXIMIZE)
+            ok = _wait(lambda: user32.IsZoomed(h) and not user32.IsIconic(h), 1.5)
+            if ok:
+                self._front(w)
+            return ok, f"Maximized {name} (verified)." if ok else f"{name} did not maximize."
+        if k == "restore":
+            was_min = bool(user32.IsIconic(h))
+            if not was_min and not user32.IsZoomed(h):
+                self._front(w)
+                return True, f"{name} is already in a normal window."
+            user32.ShowWindow(h, SW_RESTORE)
+            ok = _wait(lambda: not user32.IsIconic(h) and (was_min or not user32.IsZoomed(h)), 1.5)
+            if ok:
+                self._front(w)
+            return ok, f"Restored {name} (verified)." if ok else f"{name} did not restore."
+        if k == "focus":
+            ok = self._front(w)
+            return ok, f"{name} is in front (verified)." if ok else f"{name} would not come to the front."
+        if k == "close":
+            return self.close_window(w)
+        if k == "move":
+            return self.move_to_monitor(w, op.arg)
+        if k == "snap":
+            return self.snap(w, op.arg)
+        if k == "scroll":
+            return self.scroll(w, op.arg, op.amount)
+        return self.browser(op, w)
+
+    # -- window operations
+    def minimize_all(self) -> tuple[bool, str]:
+        wins = [w for w in self.desk.windows() if not user32.IsIconic(w.hwnd) and not self._refuse(w, "minimize")]
+        for w in wins:
+            self.check()
+            user32.ShowWindow(w.hwnd, SW_MINIMIZE)
+        ok = _wait(lambda: all(user32.IsIconic(w.hwnd) or not user32.IsWindow(w.hwnd) for w in wins), 2.0)
+        left = [display_name(w) for w in wins if user32.IsWindow(w.hwnd) and not user32.IsIconic(w.hwnd)]
+        if ok:
+            return True, f"Minimized {len(wins)} window{'s' if len(wins) != 1 else ''} (verified)."
+        return False, "Some windows stayed open: " + ", ".join(left[:4]) + "."
+
+    def close_window(self, w: wu.Window) -> tuple[bool, str]:
+        if not self.allow_close:
+            return False, "The request did not ask to close anything, so nothing was closed."
+        name = display_name(w)
+        h = w.hwnd
+        before = {x.hwnd for x in wu.top_windows()}
+        self.check()
+        user32.PostMessageW(h, WM_CLOSE, 0, 0)
+        if _wait(lambda: not user32.IsWindow(h) or not user32.IsWindowVisible(h), 3.0):
+            return True, f"Closed {name} (verified: the window is gone)."
+        # Still there: did the app ask something (unsaved changes, close all tabs)? That choice is the user's.
+        asking = [x for x in wu.top_windows() if x.hwnd not in before and x.pid == w.pid]
+        owned = user32.GetWindow(h, 6)  # GW_ENABLEDPOPUP
+        if asking or owned:
+            return False, f"{name} is asking a question before it closes (maybe about unsaved work). I left that choice to you."
+        return False, f"Asked {name} to close, but its window is still open."
+
+    def move_to_monitor(self, w: wu.Window, which: str) -> tuple[bool, str]:
+        mons = monitors()
+        name = display_name(w)
+        if len(mons) < 2:
+            return False, "Only one monitor is connected."
+        cur_h = monitor_of(w.hwnd)
+        idx = next((i for i, m in enumerate(mons) if m["h"] == cur_h), 0)
+        words = {"first": 0, "1st": 0, "1": 0, "second": 1, "2nd": 1, "2": 1, "3": 2, "4": 3}
+        if which in ("left",):
+            j = max(0, idx - 1)
+        elif which in ("right",):
+            j = min(len(mons) - 1, idx + 1)
+        elif which in ("primary", "main"):
+            j = next((i for i, m in enumerate(mons) if m["primary"]), 0)
+        elif which in words:
+            j = min(words[which], len(mons) - 1)
+        else:
+            j = (idx + 1) % len(mons)
+        if j == idx:
+            return True, f"{name} is already on that monitor."
+        src, dst = mons[idx]["work"], mons[j]["work"]
+        was_max = bool(user32.IsZoomed(w.hwnd))
+        if was_max or user32.IsIconic(w.hwnd):
+            user32.ShowWindow(w.hwnd, SW_RESTORE)
+            time.sleep(0.15)
+        r = wintypes.RECT()
+        user32.GetWindowRect(w.hwnd, ctypes.byref(r))
+        width = min(r.right - r.left, dst[2] - dst[0])
+        height = min(r.bottom - r.top, dst[3] - dst[1])
+        fx = (r.left - src[0]) / max(1, (src[2] - src[0]))
+        fy = (r.top - src[1]) / max(1, (src[3] - src[1]))
+        x = int(dst[0] + fx * (dst[2] - dst[0]))
+        y = int(dst[1] + fy * (dst[3] - dst[1]))
+        x = max(dst[0], min(x, dst[2] - width))
+        y = max(dst[1], min(y, dst[3] - height))
+        self.check()
+        user32.SetWindowPos(w.hwnd, None, x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE)
+        if was_max:
+            user32.ShowWindow(w.hwnd, SW_MAXIMIZE)
+        ok = _wait(lambda: monitor_of(w.hwnd) == mons[j]["h"], 1.5)
+        if ok:
+            self._front(w)
+        return ok, f"Moved {name} to monitor {j + 1} (verified)." if ok else f"{name} did not move to monitor {j + 1}."
+
+    def snap(self, w: wu.Window, side: str) -> tuple[bool, str]:
+        name = display_name(w)
+        mon = next((m for m in monitors() if m["h"] == monitor_of(w.hwnd)), None)
+        if not mon:
+            return False, "Couldn't read the monitor layout."
+        l, t, r, b = mon["work"]
+        half = (r - l) // 2
+        x = l if side == "left" else l + half
+        if user32.IsZoomed(w.hwnd) or user32.IsIconic(w.hwnd):
+            user32.ShowWindow(w.hwnd, SW_RESTORE)
+            time.sleep(0.15)
+        self.check()
+        user32.SetWindowPos(w.hwnd, None, x, t, half, b - t, SWP_NOZORDER)
+
+        def placed():
+            rr = wintypes.RECT()
+            user32.GetWindowRect(w.hwnd, ctypes.byref(rr))
+            return abs(rr.left - x) < 24 and abs((rr.right - rr.left) - half) < 40
+        ok = _wait(placed, 1.2)
+        if ok:
+            self._front(w)
+        return ok, f"Snapped {name} to the {side} half (verified)." if ok else f"{name} did not move to the {side}."
+
+    def scroll(self, w: wu.Window, direction: str, amount: str) -> tuple[bool, str]:
+        name = display_name(w)
+        if not self._front(w):
+            return False, f"{name} would not come to the front to scroll."
+        got, msg = _uia_scroll(w, direction, amount or "page")
+        if got:
+            return True, msg.replace("Scrolled", f"Scrolled {name}", 1) if msg.startswith("Scrolled") else msg
+        # No scroll pattern (many custom-drawn apps): the wheel over the window's middle, checked by pixels.
+        rect = wu.window_rect(w.hwnd)
+        cx, cy = (rect[0] + rect[2]) // 2, (rect[1] + rect[3]) // 2 + 30
+        hit = wu.window_at(cx, cy)
+        if not hit or hit.hwnd != w.hwnd:
+            return False, f"Something covers {name}; nothing was scrolled."
+        before = _grab(rect)
+        self.check()
+        if not wu.glide(cx, cy, should_stop=self.stopped):
+            raise Stop()
+        notches = {"bit": 2, "page": 5, "lot": 12, "top": -60, "bottom": 60}.get(amount or "page", 5)
+        if amount not in ("top", "bottom"):
+            notches = notches if direction == "down" else -notches
+        if user32.GetForegroundWindow() != w.hwnd:
+            return False, f"{name} lost focus; nothing was scrolled."
+        wheel(notches)
+        time.sleep(0.35)
+        diff = _changed(before, _grab(rect))
+        if diff is None:
+            return False, f"Scrolled {name} with the wheel, but couldn't check that it moved."
+        if diff > 1.5:
+            return True, f"Scrolled {name} {direction} (verified: the content moved)."
+        return False, f"{name} did not move; it may already be at the {'bottom' if direction == 'down' else 'top'}."
+
+    # -- browser operations (shortcuts are the browser's own; results read from the tab strip)
+    def browser(self, op: Op, w: wu.Window) -> tuple[bool, str]:
+        from . import browser_actions as B
+        name = display_name(w)
+        if not self._front(w):
+            return False, f"{name} would not come to the front."
+        k = op.kind
+
+        def guard():
+            self.check()
+            if user32.GetForegroundWindow() != w.hwnd:
+                raise RuntimeError(f"{name} is no longer in front; stopped.")
+
+        def chord(mod, vk):
+            self._keys_to(w, mod, vk)
+
+        def strip():
+            try:
+                return B.tabs(w)
+            except (OSError, ValueError, TimeoutError):
+                return None
+
+        if k == "close_tab":
+            try:
+                ok, msg = self.close_tab(w, op.arg, guard, chord)
+            except (OSError, ValueError, TimeoutError):
+                return False, "I couldn't read the browser's tabs. Nothing closed."
+            return ok, msg.replace("Closed the active tab.", f"Closed the {op.arg + ' ' if op.arg else ''}tab (verified).")
+        before = strip()
+        active = [t for t in (before or []) if t[2]]
+        if k == "new_tab":
+            title0 = wu.info(w.hwnd).title
+            self._keys_to(w, VK_CONTROL, ord("T"))
+            def opened():
+                s = strip()
+                if s is not None and before is not None and len(s) == len(before) + 1:
+                    return True
+                now = (wu.info(w.hwnd).title or "").lower()
+                return "new tab" in now and now != title0.lower()
+            ok = _wait(opened, 2.0, 0.1)
+            return ok, "Opened a new tab (verified)." if ok else "Pressed Ctrl+T, but no new tab showed up."
+        if k in ("next_tab", "prev_tab"):
+            if not before or len(before) < 2:
+                return False, "There is only one tab."
+            self._keys_to(w, VK_CONTROL, VK_NEXT if k == "next_tab" else VK_PRIOR)
+            ok = _wait(lambda: (s := strip()) is not None and [t for t in s if t[2]] != active, 1.5, 0.1)
+            now = [t for t in (strip() or []) if t[2]]
+            label = now[0][0] if now else "the tab"
+            return ok, f"Switched to {label} (verified)." if ok else "The active tab did not change."
+        if k == "reopen_tab":
+            self._keys_to(w, VK_CONTROL, VK_SHIFT, ord("T"))
+            ok = _wait(lambda: (s := strip()) is not None and before is not None and len(s) == len(before) + 1, 2.0, 0.1)
+            return ok, "Reopened the last closed tab (verified)." if ok else "No closed tab came back."
+        if k == "select_tab":
+            if not before:
+                return False, "I couldn't read the browser's tabs."
+            scored = sorted(((max(similarity(op.arg, t[0]), similarity(op.arg, (_title_parts(t[0]) or [""])[0])), t)
+                             for t in before), key=lambda x: -x[0])
+            if not scored or scored[0][0] < 0.6 or (len(scored) > 1 and scored[0][0] - scored[1][0] < 0.1):
+                names = ", ".join(t[0][:30] for t in before[:6])
+                return False, f'No single tab matches "{op.arg}". Open tabs: {names}.'
+            target = scored[0][1]
+            if target[2]:
+                return True, f"{target[0][:60]} is already the active tab."
+            ok = self.select_tab(w, target, guard)
+            return ok, f"Switched to {target[0][:60]} (verified)." if ok else "That tab didn't become active."
+        if k in ("back", "forward"):
+            title0 = wu.info(w.hwnd).title
+            from . import media
+            addr0 = media.address(w)
+            self._keys_to(w, VK_MENU, VK_LEFT if k == "back" else VK_RIGHT)
+            ok = _wait(lambda: (wu.info(w.hwnd).title != title0) or (addr0 is not None and media.address(w) not in (None, addr0)),
+                       2.5, 0.15)
+            return ok, (f"Went {k} a page (verified)." if ok else f"The page didn't change; there may be nothing to go {k} to.")
+        return False, "Unknown browser action."
+
+    def close_tab(self, w, name, guard, chord) -> tuple[bool, str]:
+        from . import browser_actions as B
+        tabs = B.tabs(w)
+        if not tabs:
+            return False, "I couldn't read the browser's tabs. Nothing closed."
+        active = [t for t in tabs if t[2]]
+        if name:
+            scored = sorted(((max(similarity(name, t[0]), max((similarity(name, p) for p in _title_parts(t[0])), default=0)), t)
+                             for t in tabs), key=lambda x: -x[0])
+            best = scored[0]
+            if best[0] < 0.6 or (len(scored) > 1 and scored[1][0] >= best[0] - 0.05 and scored[1][1][0] != best[1][0]):
+                return False, f'No single tab matches "{name}". Nothing closed.'
+            if not best[1][2]:
+                if not self.select_tab(w, best[1], guard):
+                    return False, "The requested tab could not be selected. Nothing closed."
+                tabs = B.tabs(w)
+                active = [t for t in tabs if t[2]]
+            if len(active) != 1 or active[0][0] != best[1][0]:
+                return False, "The active tab doesn't match the requested tab. Nothing closed."
+        if len(active) != 1:
+            return False, "I couldn't tell which tab is active. Nothing closed."
+        label = active[0][0]
+        if len(tabs) < 2:
+            # The last tab closes the whole window: that is a window close, so say it plainly.
+            return False, "That is the browser's last tab; say \"close the browser\" to close the window."
+        guard()
+        chord(VK_CONTROL, ord("W"))
+        ok = _wait(lambda: (s := B.tabs(w)) is not None and len(s) == len(tabs) - 1
+                   and sum(t[0] == label for t in s) < sum(t[0] == label for t in tabs), 2.0, 0.08)
+        if ok:
+            return True, f'Closed the "{label[:50]}" tab (verified).'
+        return False, "I couldn't verify the tab closed. I didn't press the shortcut again."
+
+    def select_tab(self, w, target, guard) -> bool:
+        from . import browser_actions as B
+        from . import uia
+        label, rect, _ = target
+
+        def choose(e, el):
+            if e["layer"] is not None or e["role"] != "AXTab" or e["rect"] != rect or not e["enabled"]:
+                return False
+            if re.split(r" - Memory usage", e["title"], flags=re.I)[0] != label:
+                return False
+            pattern = uia.interface(el, 16, (uia.I,), 10010)  # SelectionItem
+            if not pattern:
+                return False
+            try:
+                guard()
+                uia.call(pattern, 3)
+                return True
+            finally:
+                uia.release(pattern)
+        try:
+            if not uia.inspect(w, table=True, documents=True, chrome_only=True, visit=choose)[2]:
+                return False
+        except (OSError, ValueError, TimeoutError):
+            return False
+        return _wait(lambda: any(t[2] and t[0] == label for t in (B.tabs(w) or [])), 1.2, 0.08)
+
+
+# ----------------------------------------------------------------------------- for the planner
+PLANNER_LINE = ('open "minimize ChatGPT" / open "close tab" / open "scroll down" / open "switch to Notepad"  '
+                '(window control for any app: minimize, maximize, restore, close, switch to, scroll, '
+                'new/next/close tab, move to other monitor)\n')
+CLOSE_WORDS = re.compile(r"\b(close|quit|exit|shut|kill|terminate|dismiss)\b", re.I)
+
+
+def planner_action(text: str, task: str, emit, stopped, *, ui_pid: int = 0, focus_hwnd: int = 0) -> dict | None:
+    """Run an `open "..."` line from the planner when it is a desktop operation. Returns None when
+    the text is not one (the caller then opens an app or site as before). Closing is allowed only
+    when the user's own request asked to close something."""
+    ops = parse(text)
+    if not ops or len(ops) != 1:
+        return None
+    r = Runner(emit, stopped, ui_pid=ui_pid, focus_hwnd=focus_hwnd,
+               allow_close=bool(CLOSE_WORDS.search(task or "")))
+    if ops[0].kind in ("close", "close_tab") and not r.allow_close:
+        return {"status": "failed", "summary": "refused: the user did not ask to close anything"}
+    res = r.run(ops)
+    if res["status"] == "asked":
+        res["status"] = "failed"
+    return res
+
+
+# ----------------------------------------------------------------------------- unclear requests
+ACTION = re.compile(
+    r"^(?:open|close|quit|exit|play|pause|resume|stop|search|find|look|type|write|enter|click|press|scroll|"
+    r"minimi[sz]e|maximi[sz]e|restore|go|switch|show|bring|move|snap|send|reply|forward|download|save|copy|paste|"
+    r"cut|undo|redo|select|delete|remove|calculate|compute|read|tell|what|what's|whats|how|why|who|when|where|"
+    r"which|is|are|can|could|do|does|summari[sz]e|explain|describe|check|help|make|create|add|refresh|reload|"
+    r"next|previous|back|zoom|mute|unmute|turn|set|change|drag|fill|launch|start|run|new|skip|rename|sort|"
+    r"translate|write|draft|compose|email|mail|call|book|watch|listen|navigate|visit|focus|activate|hide|"
+    r"reopen|print|share|upload|attach|install|uninstall|lock|log|sign)\b", re.I)
+GREETING = re.compile(r"(?:hi|hello|hey|hey there|hiya|good (?:morning|afternoon|evening)|thanks|thank you|"
+                      r"thanks a lot|cool|nice|great|ok|okay|yes|no|yeah|nope|hmm+|um+|uh+)", re.I)
+CLARIFY_PREFIX = 'I heard "'
+
+
+def unclear(text: str) -> tuple[str, str] | None:
+    """A short utterance with no request in it (often a stray or misheard phrase): reply instead of
+    letting the planner guess an action. Returns (status, message) or None."""
+    if "\n" in text:
+        return None
+    t = clean(text)
+    raw = (text or "").strip().rstrip("?.! ")
+    if not t:
+        if GREETING.fullmatch(raw or "") or not raw:
+            return "done", "Hi! What would you like me to do?"
+        return None
+    if GREETING.fullmatch(t):
+        return "done", "Hi! What would you like me to do?"
+    words = re.findall(r"[\w']+", t)
+    if len(words) <= 2 and not ACTION.match(t) and not L.resolve_app(t) and not L.resolve_url(t) \
+            and _norm(t) not in L.SITES:
+        return "asked", f'{CLARIFY_PREFIX}{t}". What would you like me to do?'
+    return None

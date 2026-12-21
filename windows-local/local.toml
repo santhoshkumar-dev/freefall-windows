@@ -1,0 +1,14 @@
+max_seconds = 300.0
+provider = "openai-compatible:Qwen3.5-9B"
+decider = "local"
+stt = "whisper-local"
+dry_run = true
+confirmations = true
+drive_allowed = false
+risk_check = "mutating"
+grounder = ""
+live_provider = ""
+log_sessions = false
+[base_urls]
+openai-compatible = "http://127.0.0.1:8080/v1"
+whisper-local = "http://127.0.0.1:8178/v1"
