@@ -1,0 +1,37 @@
+{
+  "fast": {
+    "label": "Fast",
+    "alias": "Holo-3.1-4B",
+    "model": "Holo-3.1-4B-q4_k_m.gguf",
+    "projector": "Holo-3.1-4B-f16.mmproj",
+    "config": "fast.toml",
+    "edge": 1024,
+    "prompt": "freefall",
+    "parser": "norm1000",
+    "flags": "--reasoning auto --reasoning-format deepseek --reasoning-budget 512 --temp 0.1 --top-k 20 --top-p 0.95 --min-p 0"
+  },
+  "smart": {
+    "label": "Smart",
+    "alias": "Qwen3.5-9B",
+    "model": "Qwen3.5-9B-Q4_K_M.gguf",
+    "projector": "mmproj-F16.gguf",
+    "config": "local.toml",
+    "edge": 1024,
+    "prompt": "freefall",
+    "parser": "norm1000",
+    "flags": "--reasoning off"
+  },
+  "ui-mate-9b": {
+    "label": "UI-Mate",
+    "alias": "UI-Mate-9B",
+    "model": "UI-Mate-9B.Q5_K_M.gguf",
+    "projector": "UI-Mate-9B.mmproj-f16.gguf",
+    "config": "ui-mate.toml",
+    "edge": 1024,
+    "prompt": "windows-v1",
+    "parser": "computer_use",
+    "flags": "--reasoning off",
+    "modelHash": "8aaef02bce71b9056df67986b67964d10396278689dbcd807b1cd204df4959e7",
+    "projectorHash": "5a8380c4637dddceed9dbc28fffcdfa8601909c0ece9fe218fbd6888ec5d2c16"
+  }
+}

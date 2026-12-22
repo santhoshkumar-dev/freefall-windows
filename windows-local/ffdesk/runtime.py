@@ -34,8 +34,10 @@ SETTINGS_FILE = ROOT / "desk-settings.json"
 NOWIN = sp.CREATE_NO_WINDOW
 user32 = ctypes.windll.user32
 
+from ffdrive.profiles import PROFILES, IDS, migrate, choose
+
 DEFAULTS = {
-    "model": "fast", "mode": "drive", "topmost": True, "takeover": "pause", "strict": False,
+    "model": "smart", "mode": "drive", "topmost": True, "takeover": "pause", "strict": False,
     "voice_autorun": False, "redact_typing": False, "log_runs": False, "auto_background": True,
     "max_edge_fast": 1024, "max_edge_smart": 1024, "max_turns": 14, "seconds": 240, "router": True,
 }
@@ -45,9 +47,9 @@ from .theme import protect as exclude_from_capture
 from .common import icon, label
 def load_settings() -> dict:
     try:
-        return {**DEFAULTS, **json.loads(SETTINGS_FILE.read_text("utf-8"))}
+        return migrate({**DEFAULTS, **json.loads(SETTINGS_FILE.read_text("utf-8-sig"))})
     except Exception:
-        return dict(DEFAULTS)
+        return migrate(DEFAULTS)
 
 
 def round_corners(widget: QWidget) -> None:
@@ -161,7 +163,8 @@ class DriveConsent(Dialog):
         if (self.isVisible() and QApplication.activeModalWidget() is self
                 and time.monotonic()>=self._armed_at
                 and phrase in ("i authorize freefall drive","i authorise freefall drive")):
-            self.accept()
+            # The explicit utterance is the user's decision on this visible sheet.
+            super().accept()
 
     def keyPressEvent(self, e):
         # Enter never accepts; Space/Enter do nothing in the first 0.8 s. Esc still cancels.
@@ -202,7 +205,7 @@ class Bus(QObject):
     host_done = Signal(int)
     task_done = Signal(int)
     gpu = Signal(str)
-    transcript = Signal(str)
+    transcript = Signal(int,str)
     note = Signal(str, str)
     apps = Signal(list)
 
@@ -220,6 +223,7 @@ class Runtime(QWidget):
         self.setWindowIcon(icon(self.theme))
         self.bus = Bus()
         self.host = None          # PanelHost.ps1 (llama, whisper, brain)
+        self.generation=0
         self.task = None          # current task process (Drive host or Background client)
         self.task_kind = ""
         self.ready = False
@@ -235,7 +239,7 @@ class Runtime(QWidget):
         self.closing = False
 
         self.pill = Pill(self)
-        self.s.update(auto_background=False, log_runs=True, strict=True, voice_autorun=False)
+        self.s.update(auto_background=False, strict=True, voice_autorun=False)
         self.pending_q = None
         self._build()
         if not preview:
@@ -286,7 +290,9 @@ class Runtime(QWidget):
         if self.preview:
             return
         try:
-            SETTINGS_FILE.write_text(json.dumps(self.s, indent=1), "utf-8")
+            tmp=SETTINGS_FILE.with_suffix(".tmp")
+            tmp.write_text(json.dumps(self.s, indent=1), "utf-8")
+            tmp.replace(SETTINGS_FILE)
         except OSError:
             pass
 
@@ -338,8 +344,17 @@ class Runtime(QWidget):
         else:
             self.start_services()
 
-    def start_services(self):
-        model = "fast" if self.model.currentIndex() == 0 else "smart"
+    def start_services(self, failed=()):
+        if self.host or self.closing:
+            return
+        self.failed_profiles = tuple(failed)
+        model = choose(self.s["model"], failed)
+        if not model:
+            self.note("No usable model and projector pair. Check Models and logs.", "err")
+            return
+        self.stopping = False
+        self.loading_model = model
+        self.loaded_model = None
         env = {k: v for k, v in os.environ.items() if not k.startswith(("FREEFALL_", "LLAMA_ARG_"))}
         env["PANEL_MODEL"] = model
         env["PANEL_CONFIRMATIONS"] = "false" if self.s.get("auto_background") else "true"
@@ -347,14 +362,25 @@ class Runtime(QWidget):
         self.host = sp.Popen(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ROOT / "PanelHost.ps1")],
                              stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.STDOUT, text=True, errors="replace",
                              creationflags=NOWIN, env=env)
-        self.host.stdin.write(self.key + "\n")
-        self.host.stdin.flush()
-        self.loaded_model = model
+        from .service_group import ServiceGroup
+        try:
+            self.group=ServiceGroup(self.host)
+            self.host.stdin.write(self.key + "\n")
+            self.host.stdin.flush()
+        except OSError:
+            if getattr(self,"group",None):
+                self.group.close()
+            if self.host.poll() is None:
+                self.host.terminate()
+            self.host=None
+            self.note("Could not isolate local services. Startup cancelled.","err")
+            self.controls()
+            return
         self.ready = False
         self.load_t = time.monotonic()
         self.status.setText("● Loading…")
 
-        self.note(f"Loading {self.model.currentText().split('·')[1].strip()} on the RX 6700 XT…")
+        self.note(f"Loading {PROFILES[model]['alias']} on the RX 6700 XT…")
         host = self.host
 
         def watch():
@@ -369,12 +395,19 @@ class Runtime(QWidget):
     def on_host_line(self, line: str):
         if not line:
             return
-        if line == "READY":
+        if getattr(self,"stopping",False):
+            return
+        if line == "MODEL "+PROFILES[self.loading_model]["alias"]:
+            self.loaded_model = self.loading_model
+        elif line == "READY" and self.loaded_model:
+
             self.ready = True
             self.status.setText("● Ready · local")
 
             self.note(f"Ready in {time.monotonic() - self.load_t:.0f} s. Everything runs on this PC.", "ok")
             self.controls()
+            if self.loaded_model != self.s["model"]:
+                self.note(f"Preferred model unavailable. Using {self.loaded_model} locally.", "warn")
             if self.s.get("handsfree_start") and not self.handsfree.mic and not self.closing:
                 self.handsfree.toggle()
         elif line.startswith("GPU layers"):
@@ -385,7 +418,13 @@ class Runtime(QWidget):
             self.log("host: " + line)
 
     def on_host_done(self, code: int):
+        if getattr(self,"group",None):
+            self.group.close()
+            self.group=None
+        if self.task:
+            self.stop_task()
         self.handsfree.off()
+        self.loaded_model = None
         self.host = None
         self.ready = False
         self.status.setText("● Offline")
@@ -396,9 +435,12 @@ class Runtime(QWidget):
         if self.reloading:
             self.reloading = False
             QTimer.singleShot(300, self.start_services)
-        elif code:
+        elif code and not self.stopping and choose(self.s["model"],self.failed_profiles+(self.loading_model,)):
+            self.note(f"{self.loading_model} failed. Trying another installed profile. No task will resume.", "warn")
+            self.start_services(self.failed_profiles+(self.loading_model,))
+        elif code and not self.stopping:
             self.note("Services stopped with an error. Open Logs, or check logs\\llama.log. "
-                      "If a port is busy, close the old launcher (Stop.bat).", "err")
+                      "If a port is busy, check which application owns it.", "err")
         else:
             self.note("Services stopped.")
         self.controls()
@@ -407,17 +449,25 @@ class Runtime(QWidget):
         if self.task:
             self.stop_task()
         if self.host:
+            self.stopping=True
+            self.ready=False
+            self.handsfree.off()
             self.status.setText("● Stopping…")
             try:
                 self.host.stdin.close()
             except OSError:
                 pass
+            host,group=self.host,self.group
+            def finish_shutdown():
+                if self.host is host and self.stopping and group:
+                    group.close()
+            QTimer.singleShot(12000,finish_shutdown)
 
     def change_model(self, idx: int):
-        model = "fast" if idx == 0 else "smart"
+        model = IDS[idx]
         self.s["model"] = model
         self.save()
-        if self.host and model != self.loaded_model:
+        if self.host and model != self.loading_model:
             self.note("Switching to " + self.model.currentText().split("·")[1].strip() + "…")
             self.reloading = True
             self.stop_services()
@@ -464,6 +514,14 @@ class Runtime(QWidget):
         threading.Thread(target=q, daemon=True).start()
 
     # ---- tasks
+    def continuation_for(self, text: str):
+        pending = self.pending_q
+        if not pending or time.monotonic() - pending[2] >= 600 or not pending[0]:
+            return None
+        from ffdrive.window_actions import starts_request
+        from ffdrive.intent import followup
+        return pending if followup(text,pending[1],starts_request) else None
+
     def run(self, text: str | None = None):
         task = (text if isinstance(text, str) else self.entry.toPlainText()).strip()
         if not task or not self.ready or self.task or self.recording or not self.can_run():
@@ -471,7 +529,23 @@ class Runtime(QWidget):
         if len(task) > 4000:
             self.note("Please keep the request under 4,000 characters.", "warn")
             return
+        from ffdrive.intent import correct
+        from ffdrive import documents
+        self.resume_source=""
+        if not self.pending_q:
+            prior=self.handsfree.previous if self.s.get("memory") and not self.s.get("private") and not self.s.get("redact_typing") else ""
+            corrected=correct(task,prior)
+            if corrected!=task and documents.request(prior) and documents.request(corrected):
+                self.resume_source=getattr(self,"file_source","")
+            task=corrected
+        if self.task or not self.ready:
+            return
+        self.generation+=1
+        generation=self.generation
         m = self.mode()
+        from ffdrive.intent import read_only
+        if m=="drive" and read_only(task) and not self.pending_q:
+            m="view"
         if m == "drive" and not self.drive_ok:
             d = DriveConsent(self)
             if not d.exec():
@@ -480,18 +554,25 @@ class Runtime(QWidget):
             self.drive_ok = True
             self.note("Drive session authorised. End it any time with Emergency stop or by switching mode.", "warn")
             self.update_drive_banner()
-        if self.handsfree.mic and self.handsfree.replacement:
+        if generation!=self.generation or (self.handsfree.mic and self.handsfree.replacement):
             return
-        if not self.pending_q:
+        pq = self.continuation_for(task)
+        if not pq:
+            self.pending_q = None
             self.begin_task(task)
         self.entry.clear()
         self.note(f"You · {m.title()}\n{task}", "user")
-        pq = getattr(self, "pending_q", None)
         self.pending_q = None
         self.entry.setPlaceholderText("Ask Freefall to do something")
-        if pq and time.monotonic() - pq[2] < 600 and pq[0]:
+        if pq:
             # Continue the same task with the user's answer (no new instructions for the model).
-            task = f"{pq[0]}\nYou asked: {pq[1]}\nThe user answered: {task}"
+            from ffdrive.intent import fill_answer
+            task = fill_answer(pq[0],pq[1],task)
+        from ffdrive.intent import sensitive
+        if self.s.get("memory") and not self.s.get("private") and m!="background" and not sensitive(task) and not self.s.get("redact_typing"):
+            self.handsfree.previous=task.split("\nYou asked:")[0]
+        else:
+            self.handsfree.previous=""
         self.last_task = task
         self.last_request = task.split("\nThe user answered: ")[-1] if "\nThe user answered: " in task else task
         self.t_start = time.monotonic()
@@ -502,18 +583,21 @@ class Runtime(QWidget):
         self.controls()
 
     def run_host(self, task: str, mode: str, *, launch_only: bool = False):
-        model = self.loaded_model or "fast"
-        cfg = "fast.toml" if model == "fast" else "local.toml"
-        edge = self.s["max_edge_fast"] if model == "fast" else self.s["max_edge_smart"]
+        model = self.loaded_model
+        if not model:
+            return
+        cfg = PROFILES[model]["config"]
+        edge = self.s.get("max_edge_"+model,PROFILES[model]["edge"])
         args = [str(BRAIN_PY), "-I", "-B", str(ROOT / "ffdrive" / "host.py"), "--config", cfg, "--mode", mode,
                 "--text", task, "--max-edge", str(edge), "--ui-pid", str(os.getpid()),
                 "--takeover", self.s["takeover"], "--max-turns", str(self.s["max_turns"]),
                 "--seconds", str(self.s["seconds"])]
-        args += ["--flight", "--pace", str(self.s.get("speed", 1))]
+        args += ["--generation",str(self.generation),"--flight", "--pace", str(self.s.get("speed", 1))]
         if self.s.get("drawing", True):
             args.append("--drawing")
         if self.s.get("private") and mode in ("view", "drive"):
             args += ["--private-app", self.app_pick.currentText().strip(), "--no-router"]
+        self.track_foreground()
         if self.prev_fg:
             args += ["--focus-hwnd", str(self.prev_fg)]
         if self.s.get("strict"):
@@ -525,6 +609,11 @@ class Runtime(QWidget):
         if self.s.get("log_runs"):
             args.append("--log-runs")
         hist = getattr(self, "history", [])[-6:] if self.s.get("memory", False) and not self.s.get("private") else []
+        import re
+        if hist and getattr(self,"resume_source",""):
+            args+=["--source",self.resume_source]
+        if hist and getattr(self,"document","") and re.search(r"\b(?:it|that|this document)\b",task,re.I):
+            args+=["--document",self.document]
         if hist:
             args += ["--context", json.dumps(hist, ensure_ascii=False)]
         env = {k: v for k, v in os.environ.items() if not k.startswith(("FREEFALL_",))}
@@ -532,6 +621,11 @@ class Runtime(QWidget):
         p = sp.Popen(args, stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.PIPE, text=True, encoding="utf8",
                      errors="replace", creationflags=NOWIN, env=env, cwd=str(ROOT))
         self.task, self.task_kind = p, mode
+        def timeout_task():
+            if self.task is p and p.poll() is None:
+                self.stop_task()
+                self.note("The task timed out. No action will be replayed.","warn")
+        QTimer.singleShot(1000*(max(1,int(self.s["seconds"]))+10),timeout_task)
         self.task_status.setText("● Working…")
 
         if mode == "drive":
@@ -541,22 +635,23 @@ class Runtime(QWidget):
             self.pill.show()
             self.hide()
 
+        generation=self.generation
         def read():
             for line in p.stdout:
                 line = line.strip()
                 if not line:
                     continue
                 try:
-                    self.bus.line.emit(json.loads(line))
+                    self.bus.line.emit(dict(json.loads(line),generation=generation))
                 except ValueError:
-                    self.bus.line.emit({"ev": "log", "msg": line})
+                    self.bus.line.emit({"ev":"log","msg":"Invalid task event","generation":generation})
             code = p.wait()
             self.bus.task_done.emit(code)
 
         def errs():
             for line in p.stderr:
                 if line.strip():
-                    self.bus.line.emit({"ev": "stderr", "msg": line.rstrip()})
+                    self.bus.line.emit({"ev":"stderr","msg":"Task diagnostic","generation":generation})
 
         threading.Thread(target=read, daemon=True).start()
         threading.Thread(target=errs, daemon=True).start()
@@ -582,16 +677,20 @@ class Runtime(QWidget):
         self.task_status.setText(f"● Working in {app} (background)…")
 
 
+        generation=self.generation
         def read():
             for line in p.stdout:
                 line = line.rstrip()
                 if line and not line.startswith(("session s_", "brain verified:", "consent: accepted", "hosted services")):
-                    self.bus.line.emit({"ev": "bg", "msg": line})
+                    self.bus.line.emit({"ev":"bg","msg":"Background activity","generation":generation})
             self.bus.task_done.emit(p.wait())
 
         threading.Thread(target=read, daemon=True).start()
 
     def bg_event(self, event):
+        if not self.s.get("log_runs"):
+            return
+        event={k:v for k,v in event.items() if k in ("ev","mode","status","total_ms")}
         try:
             self.bg_file.parent.mkdir(exist_ok=True)
             with self.bg_file.open("a",encoding="utf8") as f:
@@ -610,9 +709,14 @@ class Runtime(QWidget):
 
     def remember(self, outcome: str):
         """Session memory: the last requests and what happened, passed to the next task as context."""
+        if not self.s.get("memory") or self.s.get("private") or self.mode() == "background":
+            return
         if not hasattr(self, "history"):
             self.history = []
+        from ffdrive.intent import sensitive
         req = (getattr(self, "last_request", "") or "")[:300]
+        if sensitive(req) or self.s.get("redact_typing") or outcome.startswith(("asked","stopped")):
+            return
         if req:
             self.history.append({"user": req, "result": outcome[:300]})
             self.history = self.history[-12:]
@@ -621,7 +725,10 @@ class Runtime(QWidget):
         p = self.task
         if not p:
             return
+        self.generation+=1
         self.send({"cmd": "stop"})
+        if self.task_kind=="background" and p.poll() is None:
+            p.terminate()
 
         def finish():
             if p.poll() is None:
@@ -632,6 +739,7 @@ class Runtime(QWidget):
 
     def emergency_stop(self):
         """Stop everything now: the task, held keys and buttons, and end the Drive session."""
+        self.generation+=1
         p = self.task
         if p:
             self.send({"cmd": "stop"})
@@ -677,10 +785,10 @@ class Runtime(QWidget):
                 ctypes.windll.winmm.mciSendStringW("close ffclip", None, 0, None)
             if path.exists():
                 self.note("Transcribing locally…")
-                threading.Thread(target=self.transcribe, args=(path,), daemon=True).start()
+                threading.Thread(target=self.transcribe, args=(path,self.generation), daemon=True).start()
         self.controls()
 
-    def transcribe(self, path: Path):
+    def transcribe(self, path: Path,generation):
         try:
             boundary = uuid.uuid4().hex
             data = (f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="clip.wav"\r\n'
@@ -692,7 +800,7 @@ class Runtime(QWidget):
                                          {"Content-Type": "multipart/form-data; boundary=" + boundary})
             with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=120) as r:
                 text = json.load(r).get("text", "").strip()
-            self.bus.transcript.emit(text)
+            self.bus.transcript.emit(generation,text)
         except Exception as e:
             self.bus.note.emit(f"Transcription failed: {e}", "err")
         finally:
@@ -701,7 +809,9 @@ class Runtime(QWidget):
             except OSError:
                 pass
 
-    def on_transcript(self, text: str):
+    def on_transcript(self,generation,text):
+        if generation!=self.generation or self.handsfree.mic:
+            return
         if not text or text.lower() in ("[blank_audio]", "(silence)"):
             self.note("No speech heard.", "warn")
             return

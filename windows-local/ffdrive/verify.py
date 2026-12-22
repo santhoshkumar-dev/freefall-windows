@@ -46,8 +46,9 @@ class VisionDecider:
         for i, q in enumerate(questions):
             if q.name == "step_done" and images:
                 p, ms = await asyncio.to_thread(self._step_done, text, images[-1])
-                if p is not None:
-                    out[i] = Answer(q.name, q.kind, probability=p, latency_ms=ms, backend=self.name)
+                if p is None:
+                    p=0.0
+                out[i] = Answer(q.name, q.kind, probability=p, latency_ms=ms, backend=self.name)
         return out
 
     def _deterministic(self, text: str) -> float | None:
@@ -62,7 +63,7 @@ class VisionDecider:
 
     def _step_done(self, text: str, frame) -> tuple[float | None, float]:
         t0 = time.perf_counter()
-        det = self._deterministic(text)
+        det = self._deterministic(self.task) if re.fullmatch(r'(?:type|write) "[^"]+"',self.task,re.I) else None
         if det is not None:
             ms = (time.perf_counter() - t0) * 1000
             self.emit("verify", method="window text", p=det, ms=round(ms))

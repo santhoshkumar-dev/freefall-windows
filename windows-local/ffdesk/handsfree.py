@@ -10,19 +10,20 @@ from .live_voice import Microphone,recognize
 from .caption import Caption
 
 
-def correction(text,previous):
-    """Keep the verb for a spoken replacement like 'no, football instead'."""
-    match=re.match(r"^(?:no|actually|instead|i meant|change that to|make that|scratch that)[,.: ]+(.+)",text,re.I)
-    if not match:
-        return text
-    replacement=re.sub(r"\s+instead[.?!]?$","",match[1],flags=re.I).strip()
-    if re.match(r"(?:open|launch|go|search|look|show|switch|find|play|type|stop|cancel|close|calculate|can you|please)\b",replacement,re.I):
-        return replacement
-    verb=re.match(r"(?:(?:can|could|would) you |please )?(search (?:(?:youtube music|google|wikipedia|youtube) )?for|look up|open|play|calculate)\s+",previous,re.I)
-    return f"{verb[1]} {replacement}" if verb else replacement
+# The microphone delivers 100 ms blocks of 16 kHz, 16-bit mono PCM.
+FRAME_BYTES = 3200
+SPEECH_START_FRAMES = 2
+END_PAUSE_FRAMES = 15
+TRAILING_FRAMES = 3
+MAX_UTTERANCE_FRAMES = 300
+
+
+from ffdrive.intent import correct as correction
+from .speech import features,stop_phrase,unfinished
 
 
 class Session(QObject):
+    detector=None
     result=Signal(int,bool,str,str)
 
     def __init__(self,desk,hint):
@@ -40,15 +41,23 @@ class Session(QObject):
         self.replacement=None
         self.interrupted=None
         self.previous=""
+        self.interrupted_request=""
         self.preview=""
         self.context=None
+        self.context_generation=0
+        self.fragment=""
+        self.fragment_at=0
+        self.audio_start=0
         self.reset_audio()
 
     def reset_audio(self):
+        if self.detector is not None:
+            self.detector.reset()
         self.buffer=bytearray()
-        self.lead=deque(maxlen=4)
-        self.loud=self.quiet=self.duration=self.last=0
+        self.lead=deque(maxlen=5)
+        self.loud=self.quiet=self.last=0
         self.finished=None
+        self.discarding=False
 
     def toggle(self):
         if self.mic:
@@ -64,6 +73,13 @@ class Session(QObject):
         except OSError as exc:
             self.d.note(f"Microphone unavailable. {exc}","err")
             return
+        try:
+            from .silero import Silero
+            self.detector=Silero()
+            self.d.log("Hands-free speech detection: Silero 6.2 CPU")
+        except (OSError,AttributeError,ValueError) as exc:
+            self.detector=None
+            self.d.note(f"Silero unavailable ({type(exc).__name__}). Using basic speech detection.","warn")
         self.reset_audio()
         self.paused=False
         self.noise=70
@@ -78,7 +94,9 @@ class Session(QObject):
         self.panel.present("Listening · Speak to interrupt",True)
 
     def cancel(self):
+        self.interrupted_request=""
         self.epoch+=1
+        self.fragment=""
         self.replacement=None
         self.final=False
         self.preview=""
@@ -92,6 +110,9 @@ class Session(QObject):
         self.cancel()
         if not self.mic:
             return
+        if self.detector is not None:
+            self.detector.close()
+            self.detector=None
         self.mic.close()
         self.mic=None
         self.previous=""
@@ -113,11 +134,14 @@ class Session(QObject):
         elif ev=="route":
             self.panel.present(e.get("label") or "Working…")
         elif ev=="result":
-            self.panel.present(str(e.get("summary") or self.preview or e.get("status","Finished")),True)
+            summary=str(e.get("summary") or self.preview or e.get("status","Finished"))
+            self.panel.present(summary+("\n"+e["draft"] if e.get("draft") else ""),True)
             self.preview=""
 
     def interrupt(self):
         if self.d.task and self.interrupted is not self.d.task:
+            # Active task context expires with this utterance even if session history is disabled.
+            self.interrupted_request=getattr(self.d,"last_request","") if getattr(self.d,"task_kind","")=="drive" else ""
             self.interrupted=self.d.task
             self.d.stop_task(voice=True)
 
@@ -136,7 +160,6 @@ class Session(QObject):
         if not self.d.ready or QApplication.activeModalWidget() or self.d.confirmation:
             self.panel.present("Request stopped. Please repeat it when ready.",True)
             return
-        self.previous=text
         self.preview=""
         self.panel.present(text)
         self.d.run(text)
@@ -152,47 +175,79 @@ class Session(QObject):
             return
         if not self.d.ready or self.d.recording:
             return
-        for i in range(0,len(block),3200):
-            frame=block[i:i+3200]
-            samples=memoryview(frame).cast("h")
-            rms=math.sqrt(sum(v*v for v in samples)/max(1,len(samples)))
-            voice=rms>max(220,self.noise*2.8)
+        for i in range(0,len(block),FRAME_BYTES):
+            frame=block[i:i+FRAME_BYTES]
+            if self.detector is not None:
+                try:
+                    voice=self.detector.speech(frame,bool(self.buffer) or self.discarding)
+                except (OSError,ValueError):
+                    self.detector.close()
+                    self.detector=None
+                    self.cancel()
+                    self.d.note("Silero stopped. Using basic detection. Please repeat the request.","warn")
+                    return
+                started=voice
+            else:
+                voice,rms=features(frame,self.noise)
+                self.loud=self.loud+1 if voice else 0
+                started=self.loud>=SPEECH_START_FRAMES
+            if self.discarding:
+                self.quiet=0 if voice else self.quiet+1
+                if self.quiet>=END_PAUSE_FRAMES:
+                    self.reset_audio()
+                continue
             if not self.buffer:
                 self.lead.append(frame)
-                if not voice:
-                    self.noise=.95*self.noise+.05*rms
-                self.loud=self.loud+1 if voice else 0
-                if self.loud<2:
+                if self.detector is None and not voice:
+                    self.noise=.95*self.noise+.05*min(240,rms)
+                if not started:
                     continue
+                previous=self.finished if self.final and not any(self.context or ()) else None
                 self.epoch+=1
+                self.interrupted_request=""
+                self.audio_start=time.monotonic()
                 self.final=False
                 self.finished=None
                 self.replacement=None
+                self.context_generation=self.d.generation
                 self.context=(QApplication.activeModalWidget(),self.d.confirmation)
+                if previous and len(previous)<MAX_UTTERANCE_FRAMES*FRAME_BYTES:
+                    self.buffer.extend(previous)
                 self.buffer.extend(b"".join(self.lead))
-                self.duration=2
+                if not any(self.context) and not self.paused:
+                    self.interrupt()
+                    self.context_generation=self.d.generation
                 self.preview=""
                 if not self.paused:
                     self.panel.clear()
                     self.panel.present("Listening…")
                     self.d.entry.clear()
-                    if not any(self.context):
-                        self.interrupt()
             else:
                 self.buffer.extend(frame)
-                self.duration+=int(voice)
-            self.quiet=0 if voice else self.quiet+1
-            if self.quiet>=6 or len(self.buffer)>=32000*30:
-                self.finished=bytes(self.buffer)
-                self.buffer.clear()
-                self.lead.clear()
-                self.loud=self.quiet=self.duration=self.last=0
+            if voice:
+                self.quiet=0
+            elif not voice:
+                self.quiet+=1
+            if self.quiet>=END_PAUSE_FRAMES:
+                # Keep a short tail for recognition, without sending the whole wait.
+                trim=(END_PAUSE_FRAMES-TRAILING_FRAMES)*FRAME_BYTES
+                finished=bytes(self.buffer[:-trim])
+                self.reset_audio()
+                self.finished=finished
+                self.endpoint=time.monotonic()
                 self.final=True
+                self.d.controls()
+            elif len(self.buffer)>=MAX_UTTERANCE_FRAMES*FRAME_BYTES:
+                self.epoch+=1
+                self.reset_audio()
+                self.discarding=True
+                self.d.entry.clear()
+                self.panel.present("That request was too long. Pause, then try a shorter command.",True)
                 self.d.controls()
             self.schedule()
 
     def schedule(self):
-        if self.running or (not self.final and len(self.buffer)-self.last<48000):
+        if self.running or (not self.final and len(self.buffer)-self.last<(16000 if not self.last else 40000)):
             return
         data=self.finished if self.final else bytes(self.buffer)
         if not data:
@@ -201,6 +256,7 @@ class Session(QObject):
         self.last=len(self.buffer)
         token,final=self.epoch,self.final
         hint=self.hint() if callable(self.hint) else self.hint
+        self.stt_start=time.monotonic()
         def work():
             text=error=""
             try:
@@ -218,12 +274,31 @@ class Session(QObject):
         if token!=self.epoch or not self.mic:
             self.schedule()
             return
+        if getattr(self,"context_generation",None)!=self.d.generation:
+            self.final=False
+            self.finished=None
+            self.replacement=None
+            return
         if not final:
+            if stop_phrase(text) and not self.paused and token==self.epoch:
+                # A late final must not turn a partial stop back into a request.
+                self.epoch+=1
+                self.final=False
+                self.reset_audio()
+                self.discarding=True
+                self.interrupt()
+                self.d.pending_q=None
+                self.replacement=None
+                self.fragment=""
+                self.d.entry.clear()
+                self.panel.present("Stopped · Listening",True)
+                return
             if text and not self.final and not self.paused:
                 self.d.entry.setText(text)
                 self.panel.present(text)
             self.schedule()
             return
+        self.d.log(f"Endpoint {END_PAUSE_FRAMES*100} ms, recognition {round((time.monotonic()-self.stt_start)*1000)} ms")
         self.finished=None
         self.final=False
         self.d.entry.clear()
@@ -254,16 +329,19 @@ class Session(QObject):
                 modal.reject()
             self.interrupt()
             self.d.pending_q=None
+            self.fragment=""
             self.paused=key=="pause listening"
             self.panel.present("Paused · Say resume listening" if self.paused else "Stopped · Listening",True)
             self.d.controls()
             return
+        if self.context_generation!=self.d.generation:
+            return
         if modal is not None:
-            if modal is QApplication.activeModalWidget() and hasattr(modal,"voice_consent"):
+            if modal is QApplication.activeModalWidget() and hasattr(modal,"voice_consent") and self.audio_start>=modal._armed_at:
                 modal.voice_consent(key)
             return
         if confirm is not None:
-            if self.d.confirmation is not confirm:
+            if self.d.confirmation is not confirm or self.audio_start<self.d.armed:
                 return
             if key in ("freefall approve this action","freefall deny this action"):
                 self.d.decide(key=="freefall approve this action")
@@ -272,5 +350,20 @@ class Session(QObject):
             self.interrupt()
         if key in ("freefall approve this action","freefall deny this action","i authorize freefall drive","i authorise freefall drive"):
             return
-        self.replacement=correction(text,self.previous)
+        self.interrupt()
+        if self.fragment and time.monotonic()-self.fragment_at<15 and not re.match(r"^(?:no|actually|instead|open|launch|cancel|stop)\b",text,re.I):
+            text=self.fragment.rstrip(".,!? ")+" "+text
+        self.fragment=""
+        if unfinished(text) and not self.d.pending_q and not re.match(r"^(?:type|write|enter) ",text,re.I):
+            self.fragment=text
+            self.fragment_at=time.monotonic()
+            self.panel.present(text+" …",True)
+            return
+        active=getattr(self,"interrupted_request","")
+        self.interrupted_request=""
+        if active:
+            from ffdrive.intent import sensitive
+            if not sensitive(active) and re.match(r"^(?:actually|no|instead|i meant|change that to)\b",text,re.I):
+                text=correction(text,active)
+        self.replacement=text
         self.dispatch()

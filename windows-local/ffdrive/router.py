@@ -52,6 +52,11 @@ def download_prompts(win):
 
 _CALC_QUESTION = "Which two numbers and operation should I calculate?"
 _CALC_REQUEST = r"(?:open calculator and )?(?:calculate|compute|evaluate)(?: in calculator)?"
+_SEARCH_REQUEST = r"search (?:on )?(" + "|".join(map(re.escape, L.SEARCH)) + r")(?: for)?"
+
+
+def search_question(engine: str) -> str:
+    return f"What should I search for on {engine.title()}?"
 
 
 def parse(task: str) -> Plan | None:
@@ -65,7 +70,21 @@ def parse(task: str) -> Plan | None:
                             r"\nThe user answered: ([0-9]{1,6} *[+*-] *[0-9]{1,6})",t,re.I)
     if followup:
         t = "calculate "+followup[1]
+    original, separator, continuation = t.partition("\nYou asked: ")
+    search = re.fullmatch(_SEARCH_REQUEST, original.rstrip("?.! "), re.I)
+    if search:
+        engine = search[1].lower()
+        question = search_question(engine)
+        if not separator:
+            return Plan("clarify", label=f"Ask for the {engine} search topic", text=question)
+        prompt, answered, topic = continuation.partition("\nThe user answered: ")
+        if answered and prompt == question and 0 < len(topic.strip()) <= 300 and topic.isprintable():
+            url = L.search_url(engine, topic.strip())
+            if url:
+                return Plan("search", app="edge", url=url, label=f"Search {engine}")
     if not t or len(t) > 300 or "\n" in t:
+        return None
+    if re.search(r"\b(?:and then|then|and) (?:go to|navigate|switch|delete|click|send|download|open|launch|close|prepare|draft|summari[sz]e)\b",t,re.I):
         return None
     from . import browser_actions
     operations=browser_actions.intent(t)
@@ -137,7 +156,7 @@ def parse(task: str) -> Plan | None:
     m = re.fullmatch(r"(?:switch|go back|change|return)\s+to\s+(.+)|(?:focus|activate)\s+(.+)", t, re.I)
     if m:
         name = (m.group(1) or m.group(2)).strip()
-        if L.resolve_app(name):
+        if L.normalize(name) in L.APPS and L.resolve_app(name):
             return Plan("switch", app=name, label=f"Switch to {L.normalize(name)}")
         return None
 
@@ -178,6 +197,8 @@ def parse(task: str) -> Plan | None:
     if m:
         target, browser = m.group(1).strip(), (m.group(2) or "").lower()
         target = re.sub(r"^(?:the|my)\s+", "", target, flags=re.I)
+        if re.search(r"\.(?:pdf|docx?|xlsx?|pptx?|txt|jpg|jpeg|zip|png|csv)$",target,re.I) and not target.startswith("https://"):
+            return None
         if re.search(r"\b(and|then|after)\b", target, re.I):
             return None  # multi-step: leave it to the planner
         # Voice transcription sometimes attaches a domain suffix to a spoken site name.
@@ -187,6 +208,12 @@ def parse(task: str) -> Plan | None:
         if site:
             b = "edge" if browser in ("", "browser", "a new tab", "new tab", "microsoft edge") else browser.replace("google ", "")
             return Plan("open_site", app=b, url=site[0], keywords=site[1], label=f"Open {L.normalize(target)}")
+        # Navigation can refer to an in-app destination. Avoid fuzzy Start menu
+        # matches here. Explicit launch requests still use the full resolver.
+        if re.match(r"^(?:go to|goto|navigate to|show|show me)\s", t, re.I):
+            name = L.normalize(target)
+            if L.APP_ALIASES.get(name, name) not in L.APPS:
+                return None
         if not browser and L.resolve_app(target):
             return Plan("open_app", app=target, label=f"Open {L.normalize(target)}")
     return None
@@ -211,7 +238,17 @@ class Router:
     def run(self, p: Plan) -> dict:
         t0 = time.monotonic()
         try:
+            from .intent import Operation
+            op=Operation(p.kind,p.app,vars(p),p.label or p.kind,getattr(wu,"generation",0),0)
+            self._check()
+            if not op.validate(getattr(wu,"generation",0),0,wu.input_desktop().lower()=="default"):
+                return self.fail("The desktop is protected.")
             res = getattr(self, "_" + p.kind)(p)
+            self._check()
+            op.finish(res["status"],"router")
+            self.emit("operation",status=op.state,path=p.kind,source=op.evidence)
+        except _Unexpected as exc:
+            res=self.fail(str(exc))
         except _Stopped:
             wu.release_modifiers()
             res = {"status": "stopped", "summary": "stopped by you"}
@@ -238,6 +275,8 @@ class Router:
     def _chord(self, vk_mod: int, vk: int) -> None:
         user32 = wu.user32
         self._check()
+        if getattr(self,"expected",None):
+            self._guard_fg(self.expected)
         # down mod, tap key, up mod (all tagged)
         items = []
         for code, up in ((vk_mod, False), (vk, False), (vk, True), (vk_mod, True)):
@@ -249,6 +288,10 @@ class Router:
     def _type(self, text: str) -> None:
         from . import a11y
         focused = a11y.focused(self.expected)
+        from . import uia
+        win=wu.foreground()
+        if not win or win.hwnd!=self.expected or uia.focus_info(win) not in uia.FIELDS:
+            raise _Unexpected("Cannot confirm an editable field")
         if focused and focused.get("password"):
             raise _Unexpected("password field")
         for n, ch in enumerate(text):
@@ -257,6 +300,9 @@ class Router:
                 raise _Unexpected("input target changed")
             if n:
                 time.sleep(0.015)
+            self._check()
+            if wu.user32.GetForegroundWindow()!=self.expected:
+                raise _Unexpected("Input focus changed")
             if ch == "\n":
                 wu.key_tap(VK_RETURN)
                 continue
@@ -383,8 +429,12 @@ class Router:
                 self._guard_fg(w.hwnd)
                 if edge and media.address(w,focused=True) is None:
                     raise _Unexpected("Address bar focus changed")
+                self._check()
+                self._guard_fg(w.hwnd)
                 wu.key_tap(0x2E)  # Delete: drop any inline autocomplete suffix
                 self.step("press return")
+                self._check()
+                self._guard_fg(w.hwnd)
                 wu.key_tap(VK_RETURN)
             except _Unexpected as e:
                 wu.release_modifiers()
@@ -449,6 +499,23 @@ class Router:
             if "music.youtube" in p.url and "youtube" in seen and "youtube music" not in seen:
                 return {"status": "unverified", "summary": "Edge is showing YouTube, not YouTube Music: the page did not confirm it loaded. Nothing was played."}
             return {"status": "unverified", "summary": f"Sent {host} to the browser, but the page title never confirmed it loaded (check the browser; navigation may have failed)."}
+        if not got or wu.user32.GetForegroundWindow()!=got.hwnd:
+            return dict(status="unverified",summary="The requested page is not in front.")
+        if got.exe=="msedge.exe":
+            from .media import address
+            from urllib.parse import urlsplit,parse_qs,unquote_plus
+            current=urlsplit(address(got) or "")
+            wanted=urlsplit(p.url)
+            actual=(current.hostname or "").removeprefix("www.")
+            expected=(wanted.hostname or "").removeprefix("www.")
+            query=parse_qs(wanted.query)
+            terms=[v[0] for k,v in query.items() if k in ("q","search","search_query")]
+            visible=unquote_plus(current.path+" "+current.query).replace("_"," ").casefold()
+            if (not actual or actual!=expected or any(t.casefold() not in visible for t in terms)
+                    or (not terms and wanted.path.strip("/") and current.path.rstrip("/")!=wanted.path.rstrip("/"))):
+                return dict(status="unverified",summary="The browser address did not confirm the destination.")
+        elif not p.keywords:
+            return dict(status="unverified",summary="The page changed, but I cannot confirm its address.")
         if reused:
             return {"status": "done", "summary": f"{host} was already open in {got.app}; switched to it (no new tab)."}
         tl = got.title.lower()
@@ -588,11 +655,17 @@ class Router:
             return self.fail(msg)
         if msg.startswith("switched"):
             fg = wu.foreground()
+            if not fg or not owner or fg.exe!=owner:
+                return {"status":"unverified","summary":"I could not confirm which window came forward."}
             return {"status": "done", "summary": f"{name.title()} was already open; it is now in front."}
         w = self._wait_new_window(name, owner, before, 10.0)
         if not w:
             return {"status": "unverified", "summary": f"Started {name}, but no window appeared within 10 s."}
-        wu.focus(w.hwnd, timeout=1.5)
+        self._check()
+        if owner=="calculatorapp.exe" and w.exe=="applicationframehost.exe" and w.title=="Calculator":
+            owner=w.exe
+        if not owner or w.exe!=owner or not wu.focus(w.hwnd, timeout=1.5) or wu.user32.GetForegroundWindow()!=w.hwnd:
+            return {"status":"unverified","summary":"I could not verify the requested application in front."}
         return {"status": "done", "summary": f"{name.title()} is open and in front (verified window).", "hwnd": w.hwnd}
 
     def _wait_new_window(self, name: str, owner: str, before: set[int], timeout: float):
@@ -603,7 +676,11 @@ class Router:
             for w in wu.top_windows():
                 if w.cls in SKIP_CLASSES or w.hwnd in before:
                     continue
-                if (owner and w.exe == owner) or any(x in w.title.lower() for x in words):
+                if owner=="calculatorapp.exe" and w.exe=="applicationframehost.exe" and w.title=="Calculator":
+                    child=wu.info(wu.user32.FindWindowExW(w.hwnd,0,"Windows.UI.Core.CoreWindow",None))
+                    if child and child.exe==owner:
+                        return w
+                if owner and w.exe==owner and (owner!="explorer.exe" or w.cls in ("CabinetWClass","ExploreWClass")):
                     return w
             time.sleep(0.15)
         return None
@@ -617,6 +694,8 @@ class Router:
                  and ((owner and w.exe == owner) or (not owner and name in w.title.lower()))]
         if not cands:
             return self.fail(f"{name} is not open (say \"open {name}\" to start it)")
+        if len(cands)>1:
+            return dict(status="asked",summary="Which window do you mean? Please name the page or document.")
         self.step(f"switch to {cands[0].app}")
         if not wu.focus(cands[0].hwnd):
             return self.fail(f"{name} would not come to the front")
@@ -659,6 +738,7 @@ class Router:
             if not wu.focus(w.hwnd, timeout=3.0):
                 return self.fail("Notepad would not come forward")
             # Never type into the user's open document: start a new tab/document first.
+            self._guard_fg(w.hwnd)
             self.step("press ctrl+n (new document)")
             self._chord(VK_CONTROL, ord("N"))
             time.sleep(0.6)
@@ -673,6 +753,7 @@ class Router:
             time.sleep(0.4)
             if wu.window_text_deep(w.hwnd).strip():
                 # Notepad restored an old session tab: use a fresh one.
+                self._guard_fg(w.hwnd)
                 self.step("press ctrl+n (new document)")
                 self._chord(VK_CONTROL, ord("N"))
                 time.sleep(0.6)
@@ -683,7 +764,7 @@ class Router:
         def blank_editor(entry,el):
             return (entry["role"] in ("AXTextArea","AXTextField") and entry["enabled"]
                     and uia.prop(el,30008) is True and uia.prop(el,30045)=="")
-        if exe=="notepad.exe":
+        if exe in ("notepad.exe","wordpad.exe"):
             deadline = time.monotonic()+2
             while time.monotonic()<deadline:
                 self._check()

@@ -217,6 +217,8 @@ class Overlay:
         self.state("working")
         target = logical(e["x"], e["y"])
         self.token = e.get("flight")
+        self.anchor_hwnd=ctypes.windll.user32.GetForegroundWindow()
+        self.generation=self.d.generation
         if target is None:
             self.d.send(dict(cmd="landed", id=self.token, ok=False))
             self.token = None
@@ -227,6 +229,9 @@ class Overlay:
 
     def step(self):
         now = time.monotonic()
+        if (self.marks or self.flight) and (getattr(self,"anchor_hwnd",None)!=ctypes.windll.user32.GetForegroundWindow()
+                or getattr(self,"generation",None)!=self.d.generation):
+            self.clear()
         down = bool(ctypes.windll.user32.GetAsyncKeyState(27) & 0x8000)
         if down and not self.esc:
             self.clear()
@@ -276,6 +281,8 @@ class Overlay:
             end = logical(spec["x"]+spec.get("w",0),spec["y"]+spec.get("h",0))
             if end is not None:
                 spec = dict(spec,w=abs(end.x()-pt.x()),h=abs(end.y()-pt.y()))
+        self.anchor_hwnd=ctypes.windll.user32.GetForegroundWindow()
+        self.generation=self.d.generation
         mark = Mark(self, spec, pos)
         self.marks.append(mark)
         mark.reveal()
@@ -289,6 +296,11 @@ class Overlay:
             mark.deleteLater()
 
     def clear(self):
+        if self.token:
+            self.d.send(dict(cmd="landed",id=self.token,ok=False))
+        self.token=None
+        self.flight=None
+        self.trail=[]
         for mark in self.marks[:]:
             self.dismiss(mark)
 

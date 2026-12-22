@@ -31,6 +31,7 @@ APPS: dict[str, tuple[str, str]] = {
     "notepad": ("notepad.exe", "notepad.exe"),
     "calculator": ("calc.exe", "calculatorapp.exe"),
     "calc": ("calc.exe", "calculatorapp.exe"),
+    "file manager": ("explorer.exe", "explorer.exe"),
     "file explorer": ("explorer.exe", "explorer.exe"),
     "explorer": ("explorer.exe", "explorer.exe"),
     "files": ("explorer.exe", "explorer.exe"),
@@ -212,10 +213,6 @@ def resolve_app(name: str) -> tuple[str, str, str] | None:
     apps = start_apps()
     if n in apps:
         return "appid", apps[n], APPID_OWNERS.get(n, "")
-    # unique prefix match on Start apps ("visual studio code" -> "visual studio code")
-    hits = [k for k in apps if k.startswith(n + " ") or k == n]
-    if len(hits) == 1:
-        return "appid", apps[hits[0]], ""
     return None
 
 
@@ -227,7 +224,13 @@ def launch_app(name: str) -> tuple[bool, str, str]:
     kind, target, owner = r
     if owner:
         wins = wu.windows_of(owner)
-        if wins and owner != "explorer.exe":
+        if owner=="explorer.exe":
+            wins=[w for w in wins if w.cls in ("CabinetWClass","ExploreWClass")]
+        if len(wins)>1:
+            wins=[w for w in wins if w.hwnd==wu.user32.GetForegroundWindow()]
+            if not wins:
+                return False,"Which open window should I use?",owner
+        if wins:
             ok = wu.focus(wins[0].hwnd)
             return ok, (f"switched to {wins[0].app}" if ok else f"{wins[0].app} is open but would not come forward"), owner
     if kind == "exe":
@@ -242,6 +245,10 @@ def wait_window(owner: str, *, timeout: float = 8.0, exclude: set[int] | None = 
     end = time.monotonic() + timeout
     while time.monotonic() < end:
         for w in wu.windows_of(owner):
+            if owner=="explorer.exe" and w.cls not in ("CabinetWClass","ExploreWClass"):
+                continue
+            if wu.protected_reason(w) or wu.AUTH_TITLE.search(w.title):
+                continue
             if exclude and w.hwnd in exclude:
                 continue
             if title_has and not title_has(w.title):

@@ -48,10 +48,18 @@ def update(d, key, value):
     if key in ("private","private_app","allow_drive"):
         d.drive_ok = False
         d.history = []
+        d.document=""
+        d.handsfree.previous=""
+        d.pending_q=None
+        d.handsfree.cancel()
     if key == "drawing" and not value:
         d.overlay.clear()
     if key == "memory" and not value:
         d.history = []
+        d.document=""
+        d.handsfree.previous=""
+        d.pending_q=None
+        d.handsfree.cancel()
     d.s[key] = value
     d.save()
     if key in ("private","private_app","allow_drive"):
@@ -104,14 +112,17 @@ def privacy(d, l):
     return pick, share
 
 
+from ffdrive.profiles import IDS
+
+
 def models(d, l):
     choices = QButtonGroup(l.parentWidget())
-    paths = [("Fast", "Holo 3.1 4B · Thinking on", "Holo-3.1-4B-q4_k_m.gguf","Holo-3.1-4B-f16.mmproj"),
-             ("Smart","Qwen3.5 9B · More time to plan","Qwen3.5-9B-Q4_K_M.gguf","mmproj-F16.gguf")]
+    from ffdrive.profiles import PROFILES
+    paths = [(p["label"],p["alias"],p["model"],p["projector"]) for p in PROFILES.values()]
     cards = []
     for i,(name, desc, model, projection) in enumerate(paths):
         installed = all((ROOT/"models"/p).is_file() for p in (model, projection))
-        loaded = d.ready and d.loaded_model == name.lower()
+        loaded = d.ready and d.loaded_model == IDS[i]
         card = OBControl(d.theme, "choice", name, detail=desc,
                          footnote="Loaded" if loaded else "Installed" if installed else "Missing model files",
                          icon="bolt" if not i else "spark", checked=d.model.currentIndex()==i)
@@ -380,7 +391,12 @@ class SelfTest(QWidget):
             def health():
                 con = HTTPConnection("127.0.0.1",8080,timeout=4)
                 con.request("GET","/health")
-                return json.loads(con.getresponse().read()).get("status") == "ok"
+                if json.loads(con.getresponse().read()).get("status")!="ok":
+                    return False
+                from ffdrive.profiles import PROFILES
+                con.request("GET","/v1/models")
+                models=json.loads(con.getresponse().read()).get("data",[])
+                return any(m.get("id")==PROFILES.get(self.d.loaded_model,{}).get("alias") for m in models)
             def grab():
                 import subprocess
                 return subprocess.run([str(ROOT/"app/brain/python/python.exe"),"-I","-B","-c",
@@ -447,7 +463,7 @@ class Settings(Sheet):
                 action.setText("Unload" if d.host else "Load")
                 for index,button in enumerate(self.choice.buttons()):
                     if button.isEnabled():
-                        button.footnote = "Loaded" if d.ready and d.model.currentIndex()==index else "Installed"
+                        button.footnote = "Loaded" if d.ready and d.loaded_model==IDS[index] else "Installed"
                         button.update()
             if not d.preview:
                 timer = QTimer(action,interval=500,timeout=refresh)
@@ -488,7 +504,7 @@ class Settings(Sheet):
             logs.setReadOnly(True)
             l.addWidget(logs)
             row(l,btn("Copy diagnostics",lambda: QApplication.clipboard().setText(
-                f"Freefall Windows · Python {sys.version.split()[0]} · {d.s['model']} · ready={d.ready}"),"secondary"),None)
+                f"Freefall Windows · Python {sys.version.split()[0]} · preferred {d.s['model']} · loaded {d.loaded_model} · ready={d.ready}"),"secondary"),None)
         l.addStretch()
 
 

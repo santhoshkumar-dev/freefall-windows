@@ -219,7 +219,14 @@ class _INPUT(ctypes.Structure):
 user32.SendInput.argtypes = [wintypes.UINT, ctypes.POINTER(_INPUT), ctypes.c_int]
 
 
+# One task per host process. Never suppress an input release on cancellation.
+cancelled=lambda:False
+
+
 def _send(items: list[_INPUT]) -> bool:
+    if cancelled() and not all((i.type==INPUT_KEYBOARD and i.ki.dwFlags & KEYEVENTF_KEYUP) or
+                               (i.type==INPUT_MOUSE and i.mi.dwFlags in (4,16,64)) for i in items):
+        raise RuntimeError("Stopped before input")
     arr = (_INPUT * len(items))(*items)
     return user32.SendInput(len(items), arr, ctypes.sizeof(_INPUT)) == len(items)
 
@@ -320,12 +327,16 @@ def _is_front(hwnd: int) -> bool:
 
 def focus(hwnd: int, timeout: float = 2.0) -> bool:
     """Bring a top-level window to the foreground (restoring it if minimised)."""
+    if cancelled():
+        return False
     if user32.IsIconic(hwnd):
         user32.ShowWindow(hwnd, SW_RESTORE)
         time.sleep(0.15)
     end = time.monotonic() + timeout
     attempt = 0
     while time.monotonic() < end:
+        if cancelled():
+            return False
         if _is_front(hwnd) and not user32.IsIconic(hwnd):
             return True
         attempt += 1
@@ -351,6 +362,8 @@ def focus(hwnd: int, timeout: float = 2.0) -> bool:
 
 
 def shell_open(target: str, args: str | None = None) -> bool:
+    if cancelled():
+        return False
     r = shell32.ShellExecuteW(None, "open", target, args, None, SW_SHOWNORMAL)
     return (r or 0) > 32
 
@@ -428,7 +441,7 @@ import re as _re
 
 AUTH_TITLE = _re.compile(
     r"\b(sign[\s-]?in|log[\s-]?in|password|passcode|verify (it'?s|that it'?s) you|two[- ]step|2-?step|"
-    r"authenticat\w*|credential\w*|windows security|user account control)\b", _re.I)
+    r"authenticat\w*|credential\w*|windows security|user account control|payment details|enter payment|card details|security dialog)\b", _re.I)
 
 
 def protected_reason(w: Window | None) -> str | None:

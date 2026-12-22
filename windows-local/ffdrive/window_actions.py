@@ -195,23 +195,15 @@ class Desktop:
         return None
 
     def last(self) -> wu.Window | None:
-        h = self.last_hwnd or _load_state().get("hwnd", 0)
-        t = _load_state().get("t", 0) if not self.last_hwnd else time.time()
-        if h and time.time() - t < 300 and user32.IsWindow(h):
-            w = wu.info(h)
-            if w and w.exe and w.pid != self.ui_pid:
+        if self.last_hwnd and user32.IsWindow(self.last_hwnd):
+            w=wu.info(self.last_hwnd)
+            if w and w.pid!=self.ui_pid:
                 return w
         return None
 
     def remember(self, w: wu.Window | None) -> None:
-        if w is None:
-            return
-        self.last_hwnd = w.hwnd
-        try:
-            STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
-            STATE_FILE.write_text(json.dumps({"hwnd": w.hwnd, "app": display_name(w), "t": time.time()}), "utf-8")
-        except OSError:
-            pass
+        if w:
+            self.last_hwnd=w.hwnd
 
     def resolve(self, phrase: str, *, want: str = "any", strict: bool = False) -> Resolution:
         """Find the window a phrase means. `want` "browser" limits it to browsers. `strict` (closing)
@@ -251,7 +243,8 @@ class Desktop:
             scored.append((best, w, how))
         scored.sort(key=lambda t: (-t[0], 0 if cur and t[1].hwnd == cur.hwnd else 1))
         top, w, how = scored[0]
-        # The runner-up only competes when it is another app (two Edge windows are not ambiguous).
+        if len(scored)>1 and top>=.55 and top-scored[1][0]<.05 and not CURRENT_WORDS.search(raw):
+            return Resolution(None,ask="Which window do you mean? Please give a distinctive title.")
         rival = next((s for s, x, _ in scored[1:] if x.exe != w.exe), 0.0)
         deictic = bool(CURRENT_WORDS.search(raw))
         if deictic and cur:
@@ -373,7 +366,7 @@ def _addref(ptr) -> None:
     ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(_vt(ptr, 1))(ptr)
 
 
-def _uia_scroll(win: wu.Window, direction: str, amount: str) -> tuple[bool | None, str]:
+def _uia_scroll(win: wu.Window, direction: str, amount: str, guard=lambda:None) -> tuple[bool | None, str]:
     """Scroll the window's main scrollable area through ScrollPattern and read the position back.
     None = no usable scrollable element (the caller falls back to the wheel)."""
     from . import uia
@@ -415,7 +408,7 @@ def _uia_scroll(win: wu.Window, direction: str, amount: str) -> tuple[bool | Non
                     return None, "no scrollable area"
                 docs = [f for f in found if f[1]]
                 el = max(docs or found, key=lambda f: f[0])[2]
-                return _scroll_element(uia, el, direction, amount)
+                return _scroll_element(uia, el, direction, amount,guard)
             finally:
                 for *_, ptr in found:
                     uia.release(ptr)
@@ -423,7 +416,7 @@ def _uia_scroll(win: wu.Window, direction: str, amount: str) -> tuple[bool | Non
         return None, "accessibility unavailable"
 
 
-def _scroll_element(uia, el, direction: str, amount: str) -> tuple[bool | None, str]:
+def _scroll_element(uia, el, direction: str, amount: str,guard=lambda:None) -> tuple[bool | None, str]:
     pattern = uia.interface(el, 16, (uia.I,), 10004)   # ScrollPattern
     if not pattern:
         return None, "scroll pattern unavailable"
@@ -431,12 +424,14 @@ def _scroll_element(uia, el, direction: str, amount: str) -> tuple[bool | None, 
         before = uia.prop(el, 30055)                      # VerticalScrollPercent
         if amount in ("top", "bottom"):
             fn = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.c_double, ctypes.c_double)(_vt(pattern, 4))
+            guard()
             if fn(pattern, -1.0, 0.0 if amount == "top" else 100.0) < 0:   # SetScrollPercent(NoScroll, v)
                 return None, "scroll failed"
         else:
             # ScrollAmount: LargeDecrement 0, SmallDecrement 1, NoAmount 2, LargeIncrement 3, SmallIncrement 4
             unit = (4 if amount == "bit" else 3) if direction == "down" else (1 if amount == "bit" else 0)
             for _ in range(3 if amount == "lot" else 1):
+                guard()
                 uia.call(pattern, 3, (uia.I, uia.I), 2, unit)
         after = before
         end = time.monotonic() + 0.6
@@ -539,9 +534,9 @@ def parse_clause(c: str) -> Op | None:
         return Op("select_tab", target="browser", arg=m[1].strip(), text=c)
     # --- page history (browsers)
     if re.fullmatch(r"(?:go|navigate|page) back(?: a page| one page| a step)?|back", t):
-        return Op("back", target="browser", text=c)
+        return Op("back", target="current", text=c)
     if re.fullmatch(r"(?:go|navigate|page) forward(?: a page| one page)?|forward", t):
-        return Op("forward", target="browser", text=c)
+        return Op("forward", target="current", text=c)
     # --- scrolling (any app)
     m = (re.fullmatch(r"(?:scroll|page|move)(?: (?:the )?(?:page|screen|window|view|it|this|that|content))?"
                       r"(?: (?:all the way|right))? (up|down|to the top|to the bottom|top|bottom)"
@@ -600,7 +595,13 @@ def parse_clause(c: str) -> Op | None:
         if re.search(r"\b(?:tab|page|website|site|link|url|top|bottom|and|then)\b", obj) \
                 or re.match(r"https?:|www\.", obj) or re.search(r"\.[a-z]{2,24}(?:/|$)", obj):
             return None
-        # "go to youtube" / "show gmail": a window showing it, else the site opener handles it.
+        # An unqualified destination can be a location inside the current app.
+        # Leave that choice to the planner unless the user names a window explicitly.
+        if verb=="switch" and _named(obj) and not any(obj in names for names in EXE_NAMES.values()) and L.normalize(obj) not in L.APPS and not re.search(r"\b(?:window|app|application|program)$",t):
+            return None
+        if verb in ("go", "go back", "jump", "return", "move", "change", "show", "show me") and _named(obj):
+            if not re.search(r"\b(?:window|app|application|program)$", t):
+                return None
         site = bool(L.resolve_url(obj)) and verb in ("go", "show", "show me", "bring up")
         return Op("focus", target=obj, arg="site" if site else "", text=c)
     if re.fullmatch(r"switch back|go back to (?:the )?(?:previous|last|other) (?:app|window)|previous (?:app|window)|"
@@ -690,6 +691,8 @@ class Runner:
             raise RuntimeError("Windows is showing a secure screen (UAC or lock); Freefall does not act there.")
 
     def _refuse(self, w: wu.Window, kind: str) -> str | None:
+        if wu.AUTH_TITLE.search(w.title):
+            return "I cannot operate a sign-in or security window."
         if w.exe in wu.PROTECTED_EXES or w.cls in wu.PROTECTED_CLASSES:
             return f"{display_name(w)} is a security or credential window; Freefall never operates it."
         if wu.is_elevated(w.pid):
@@ -717,6 +720,9 @@ class Runner:
     def resolve(self, op: Op, override: str = "") -> Resolution:
         want = "browser" if op.kind in ("close_tab", "new_tab", "next_tab", "prev_tab", "reopen_tab",
                                          "select_tab", "back", "forward") else "any"
+        if op.kind in ("back","forward"):
+            cur=self.desk.current()
+            return Resolution(cur,"current",1.0) if cur else Resolution(None,why="no current window")
         phrase = override or op.target
         if want == "browser" and _norm(phrase) in ("browser", "this browser", "the browser", ""):
             cur = self.desk.current()
@@ -726,8 +732,10 @@ class Runner:
             if op.kind == "close_tab" and op.arg:
                 # "close the Gmail tab": the browser window showing that page.
                 hits = [w for w in browsers if any(similarity(op.arg, n) >= 0.85 for n in page_names(w))]
-                if hits:
+                if len(hits)==1:
                     return Resolution(hits[0], "page", 1.0)
+            if len(browsers)>1:
+                return Resolution(None,ask="Which window do you mean? Please name the browser and page.")
             return Resolution(browsers[0], "named", 1.0) if browsers else Resolution(None, why="no browser is open")
         if op.kind == "minimize" and _norm(phrase) == "this browser":
             cur = self.desk.current()
@@ -740,6 +748,8 @@ class Runner:
         """Decide what an unresolved or weak target means: launch an app, hand a site back, or ask."""
         content = _content(override or op.target) or op.target
         strong = res.win is not None and (res.score >= 0.85 or res.how in ("current", "last", "previous"))
+        if res.ask and res.ask.startswith("Which window") and res.score==0 and "distinctive" in res.ask:
+            return {"status":"asked","summary":res.ask}
         if op.kind == "focus" and not strong:
             if op.arg == "site":
                 return {"status": "defer"}
@@ -765,7 +775,7 @@ class Runner:
                 after_router = True
                 pre.append(None)
                 continue
-            if it.kind == "minimize_all" or not _named(it.target):
+            if it.kind in ("minimize_all","back","forward") or not _named(it.target):
                 pre.append(None)
                 continue
             use = pending_override
@@ -809,7 +819,13 @@ class Runner:
                         got["ms"] = ms()
                         return got
                     res = got
+                from .intent import Operation
+                operation=Operation(it.kind,it.target,vars(it),it.label(),getattr(wu,"generation",0),len(done))
+                if not operation.validate(getattr(wu,"generation",0),len(done),not self.stopped()):
+                    raise Stop()
                 ok, msg = self.one(it, res)
+                operation.finish("done" if ok else "unverified","window")
+                self.emit("operation",path="compound",status=operation.state,step=len(done),source="window")
             except Stop:
                 wu.release_modifiers()
                 return {"status": "stopped", "summary": "stopped by you", "ms": ms()}
@@ -839,6 +855,10 @@ class Runner:
                 return False, f"Started {name}, but no window appeared."
             return False, (res.why or "I couldn't find that window") + "."
         w = res.win
+        current=wu.info(w.hwnd)
+        if not current or (current.pid,current.exe,current.title)!=(w.pid,w.exe,w.title):
+            return False,"The target window changed. Please try again."
+        self.check()
         if (why := self._refuse(w, k)):
             return False, why
         name = display_name(w)
@@ -847,6 +867,7 @@ class Runner:
         if k == "minimize":
             if user32.IsIconic(h):
                 return True, f"{name} is already minimized."
+            self.check()
             user32.ShowWindow(h, SW_MINIMIZE)
             ok = _wait(lambda: user32.IsIconic(h) or not user32.IsWindowVisible(h), 1.5)
             return ok, f"Minimized {name} (verified)." if ok else f"Asked Windows to minimize {name}, but it is still showing."
@@ -854,6 +875,7 @@ class Runner:
             if user32.IsZoomed(h) and not user32.IsIconic(h):
                 self._front(w)
                 return True, f"{name} is already maximized."
+            self.check()
             user32.ShowWindow(h, SW_MAXIMIZE)
             ok = _wait(lambda: user32.IsZoomed(h) and not user32.IsIconic(h), 1.5)
             if ok:
@@ -864,6 +886,7 @@ class Runner:
             if not was_min and not user32.IsZoomed(h):
                 self._front(w)
                 return True, f"{name} is already in a normal window."
+            self.check()
             user32.ShowWindow(h, SW_RESTORE)
             ok = _wait(lambda: not user32.IsIconic(h) and (was_min or not user32.IsZoomed(h)), 1.5)
             if ok:
@@ -880,12 +903,27 @@ class Runner:
             return self.snap(w, op.arg)
         if k == "scroll":
             return self.scroll(w, op.arg, op.amount)
+        if k in ("back","forward") and w.exe not in L.BROWSER_EXES:
+            from . import intent,parity
+            before=intent.locations(parity.scan(w) or [])
+            if not before or not self._front(w):
+                return False,"I could not verify a location in the current window."
+            self._keys_to(w,0x12,0x25 if k=="back" else 0x27)
+            def changed():
+                self.check()
+                if user32.GetForegroundWindow()!=w.hwnd:
+                    return False
+                now=intent.locations(parity.scan(w) or [])
+                return bool(now and before!=now)
+            ok=_wait(changed,2)
+            return ok,"Verified a location change." if ok else "I could not verify a location change."
         return self.browser(op, w)
 
     # -- window operations
     def minimize_all(self) -> tuple[bool, str]:
         wins = [w for w in self.desk.windows() if not user32.IsIconic(w.hwnd) and not self._refuse(w, "minimize")]
         for w in wins:
+            self.check()
             self.check()
             user32.ShowWindow(w.hwnd, SW_MINIMIZE)
         ok = _wait(lambda: all(user32.IsIconic(w.hwnd) or not user32.IsWindow(w.hwnd) for w in wins), 2.0)
@@ -902,13 +940,14 @@ class Runner:
         before = {x.hwnd for x in wu.top_windows()}
         self.check()
         user32.PostMessageW(h, WM_CLOSE, 0, 0)
-        if _wait(lambda: not user32.IsWindow(h) or not user32.IsWindowVisible(h), 3.0):
-            return True, f"Closed {name} (verified: the window is gone)."
+        gone=_wait(lambda: not user32.IsWindow(h) or not user32.IsWindowVisible(h), 3.0)
         # Still there: did the app ask something (unsaved changes, close all tabs)? That choice is the user's.
         asking = [x for x in wu.top_windows() if x.hwnd not in before and x.pid == w.pid]
         owned = user32.GetWindow(h, 6)  # GW_ENABLEDPOPUP
-        if asking or owned:
+        if asking or (owned and owned!=h):
             return False, f"{name} is asking a question before it closes (maybe about unsaved work). I left that choice to you."
+        if gone:
+            return True,f"Closed {name} (verified window disappearance)."
         return False, f"Asked {name} to close, but its window is still open."
 
     def move_to_monitor(self, w: wu.Window, which: str) -> tuple[bool, str]:
@@ -934,6 +973,7 @@ class Runner:
         src, dst = mons[idx]["work"], mons[j]["work"]
         was_max = bool(user32.IsZoomed(w.hwnd))
         if was_max or user32.IsIconic(w.hwnd):
+            self.check()
             user32.ShowWindow(w.hwnd, SW_RESTORE)
             time.sleep(0.15)
         r = wintypes.RECT()
@@ -949,6 +989,7 @@ class Runner:
         self.check()
         user32.SetWindowPos(w.hwnd, None, x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE)
         if was_max:
+            self.check()
             user32.ShowWindow(w.hwnd, SW_MAXIMIZE)
         ok = _wait(lambda: monitor_of(w.hwnd) == mons[j]["h"], 1.5)
         if ok:
@@ -964,6 +1005,7 @@ class Runner:
         half = (r - l) // 2
         x = l if side == "left" else l + half
         if user32.IsZoomed(w.hwnd) or user32.IsIconic(w.hwnd):
+            self.check()
             user32.ShowWindow(w.hwnd, SW_RESTORE)
             time.sleep(0.15)
         self.check()
@@ -982,16 +1024,24 @@ class Runner:
         name = display_name(w)
         if not self._front(w):
             return False, f"{name} would not come to the front to scroll."
-        got, msg = _uia_scroll(w, direction, amount or "page")
+        def guard():
+            self.check()
+            if wu.foreground()!=w:
+                raise RuntimeError("The scrolling target changed.")
+        got, msg = _uia_scroll(w, direction, amount or "page",guard)
+        if got is False:
+            return False,msg
         if got:
             return True, msg.replace("Scrolled", f"Scrolled {name}", 1) if msg.startswith("Scrolled") else msg
-        # No scroll pattern (many custom-drawn apps): the wheel over the window's middle, checked by pixels.
+        # For wheel-only panes verify a common displacement of identifiable rows.
         rect = wu.window_rect(w.hwnd)
         cx, cy = (rect[0] + rect[2]) // 2, (rect[1] + rect[3]) // 2 + 30
         hit = wu.window_at(cx, cy)
         if not hit or hit.hwnd != w.hwnd:
             return False, f"Something covers {name}; nothing was scrolled."
-        before = _grab(rect)
+        from . import parity,evidence
+        guard()
+        initial=parity.scan(w)
         self.check()
         if not wu.glide(cx, cy, should_stop=self.stopped):
             raise Stop()
@@ -1000,13 +1050,19 @@ class Runner:
             notches = notches if direction == "down" else -notches
         if user32.GetForegroundWindow() != w.hwnd:
             return False, f"{name} lost focus; nothing was scrolled."
+        guard()
+        hit=wu.window_at(cx,cy)
+        if not hit or hit.hwnd!=w.hwnd:
+            return False,"The scrolling target is covered."
         wheel(notches)
         time.sleep(0.35)
-        diff = _changed(before, _grab(rect))
-        if diff is None:
-            return False, f"Scrolled {name} with the wheel, but couldn't check that it moved."
-        if diff > 1.5:
-            return True, f"Scrolled {name} {direction} (verified: the content moved)."
+        guard()
+        fresh=parity.scan(w)
+        guard()
+        if initial and fresh and amount not in ("top","bottom") and evidence.scrolled(initial,fresh,(cx,cy),direction):
+            return True,f"Verified movement in {name}."
+        if not initial or not fresh or initial!=fresh:
+            return False,"I could not verify scrolling in the intended pane."
         return False, f"{name} did not move; it may already be at the {'bottom' if direction == 'down' else 'top'}."
 
     # -- browser operations (shortcuts are the browser's own; results read from the tab strip)
@@ -1181,6 +1237,16 @@ ACTION = re.compile(
 GREETING = re.compile(r"(?:hi|hello|hey|hey there|hiya|good (?:morning|afternoon|evening)|thanks|thank you|"
                       r"thanks a lot|cool|nice|great|ok|okay|yes|no|yeah|nope|hmm+|um+|uh+)", re.I)
 CLARIFY_PREFIX = 'I heard "'
+
+
+def starts_request(text: str) -> bool:
+    """Recognize a fresh instruction while preserving short clarification answers."""
+    request = clean(text)
+    if not request or not ACTION.match(request):
+        return False
+    return len(request.split()) > 1 or request.casefold() in {
+        "back", "pause", "resume", "refresh", "reload", "undo", "redo",
+    }
 
 
 def unclear(text: str) -> tuple[str, str] | None:

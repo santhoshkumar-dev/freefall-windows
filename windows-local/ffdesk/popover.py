@@ -92,8 +92,9 @@ class Desk(Runtime):
         self.power = btn("Load")
         row(n, (self.problem, 1), self.power)
         self.model = QComboBox()
-        self.model.addItems(["Fast  ·  Holo 3.1 4B", "Smart  ·  Qwen3.5 9B"])
-        self.model.setCurrentIndex(int(self.s["model"] == "smart"))
+        from ffdrive.profiles import IDS, PROFILES
+        self.model.addItems([p["label"]+"  ·  "+p["alias"] for p in PROFILES.values()])
+        self.model.setCurrentIndex(IDS.index(self.s["model"]))
         n.addWidget(self.model)
         l.addWidget(self.notice)
         self.ask = frame("ask")
@@ -247,6 +248,9 @@ class Desk(Runtime):
         if m != self.last_mode:
             self.drive_ok = False
             self.history = []
+            self.document=""
+            self.file_source=""
+            self.handsfree.previous=""
             self.pending_q = None
             self.last_mode = m
         self.s["mode"] = m
@@ -323,7 +327,7 @@ class Desk(Runtime):
             self.hint.setText("Mic on  ·  Speak to interrupt")
         elif not self.recording:
             self.hint.setText("Click mic for hands-free")
-        self.model_hint.setText(self.model.currentText().split("·")[0].strip()+"  ·  Local")
+        self.model_hint.setText((self.loaded_model or self.s["model"])+"  ·  Local")
         self.overlay.state("listening" if self.recording else "waiting" if self.pending_q or self.confirmation
                            else "working" if busy else "idle")
 
@@ -471,6 +475,7 @@ class Desk(Runtime):
         self.entry.setPlaceholderText("Ask Freefall to do something")
         self.overlay.clear()
         if self.task:
+            self.result=("Stopped","Task cancelled.")
             super().stop_task()
         else:
             self.result = ("Stopped", "Task cancelled.")
@@ -478,7 +483,7 @@ class Desk(Runtime):
             self.render()
 
     def on_event(self, e):
-        if self.handsfree.interrupted is not None:
+        if e.get("generation",self.generation)!=self.generation or self.handsfree.interrupted is not None:
             if e.get("ev")=="confirm":
                 self.send(dict(cmd="confirm",id=e.get("id"),ok=False))
             return
@@ -511,9 +516,17 @@ class Desk(Runtime):
             answer = str(e.get("summary") or self.answer)
             self.answer = ""
             self.remember(st + " " + answer)
+            if st=="done" and e.get("draft"):
+                answer+="\n\n"+e["draft"]
+            if self.s.get("memory") and not self.s.get("private") and not self.s.get("redact_typing"):
+                self.document=e.get("document","") if st=="done" else ""
+                self.file_source=e.get("source_key","") if st=="done" else ""
+            else:
+                self.file_source=self.document=""
             if st == "asked":
-                self.pending_q = (self.last_task, answer, time.monotonic())
-                self.entry.setPlaceholderText("Answer Freefall…")
+                # A request to repeat unclear speech has no task to continue.
+                self.pending_q = (self.last_task, answer, time.monotonic()) if e.get("routed") != "clarify" else None
+                self.entry.setPlaceholderText("Answer Freefall…" if self.pending_q else "Ask Freefall to do something")
                 self.steps.append(("waiting", answer, ""))
                 self.result = ("Freefall asks", answer)
             else:
@@ -585,7 +598,7 @@ class Desk(Runtime):
                 prompt=self.sensitive_prompt()
                 if not prompt.exec():
                     return
-        continuing = self.pending_q
+        continuing = self.continuation_for(request)
         super().run(text)
         if continuing and self.task:
             self.steps.append(("done", "Reply received", ""))

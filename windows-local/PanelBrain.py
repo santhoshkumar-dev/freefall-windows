@@ -30,6 +30,21 @@ def _shrink(f):
 _build=_oc.build_payload
 _oc.build_payload=lambda model,messages,images,max_tokens:_build(model,messages,[_shrink(f) for f in images],max_tokens)
 
+# Background retains the bundled private client, consent and wire execution.
+from ffdrive import mate
+_stream=_oc.OpenAICompatibleProvider.stream
+async def adapted(self,messages,*,images=(),tools=(),max_tokens=800):
+    if self.model=="UI-Mate-9B" and images and messages and messages[-1].content.startswith("Task:"):
+        try:
+            line=await mate.Planner().predict(self,messages[-1].content,images[0])
+        except (KeyError,ValueError,IndexError,TypeError):
+            line='say "I could not resolve that private control safely."'
+        yield line+"\n"
+        return
+    async for chunk in _stream(self,messages,images=images,tools=tools,max_tokens=max_tokens):
+        yield chunk
+_oc.OpenAICompatibleProvider.stream=adapted
+
 current=ContextVar("current_command",default=None)
 execute_original=WireSink.execute
 BROWSERS={"msedge","chrome","firefox","brave"}
@@ -43,7 +58,7 @@ async def execute(self,cmd,frame):
         site=L.resolve_url(text)
         if site and target in BROWSERS:
             ok=await asyncio.to_thread(wu.shell_open,target+".exe",site[0])
-            print("Panel open url",site[0].split("/")[2],ok,flush=True)
+            print("Panel browser dispatch",ok,flush=True)
             return ExecResult(cmd,error=None if ok else "the browser could not open the page")
         if L.normalize(text) in (target,{"msedge":"edge"}.get(target,target)) or (L.resolve_app(text) or ("","",""))[2]==target+".exe":
             return ExecResult(cmd)  # already the app this session controls
@@ -92,7 +107,7 @@ async def request(self,key,kind,timeout,**data):
         answer,_=await asyncio.wait_for(child.communicate(payload),min(timeout,60))
         return (child.returncode==0 and answer.strip()==nonce.encode() and self.cmd_id==command and self.owner)
     except Exception as e:
-        print("Confirmation unavailable:",type(e).__name__,str(e),file=sys.stderr,flush=True)
+        print("Confirmation unavailable:",type(e).__name__,file=sys.stderr,flush=True)
         return False
     finally:
         if child and child.returncode is None:
