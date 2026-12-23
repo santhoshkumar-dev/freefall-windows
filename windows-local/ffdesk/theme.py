@@ -308,7 +308,7 @@ class OBControl(QAbstractButton):
         from PySide6.QtGui import QFontMetrics
         k = self.kind
         h = dict(primary=38, secondary=36, text=30, link=30, choice=102 if self.footnote else 82,
-                 segment=30, switch=48, tag=26, keycap=26 if self.small else 40)[k]
+                 segment=30, switch=72 if self.detail else 44, tag=26, keycap=26 if self.small else 40)[k]
         if k in ("choice", "switch"):
             return QSize(275, h)
         pad = dict(primary=40, secondary=34, text=8, link=8, segment=42, tag=42,
@@ -350,10 +350,10 @@ class OBControl(QAbstractButton):
             if self.footnote:
                 draw_text(p, QRectF(12, h-30, w-24, 18), self.footnote, ob.ink, "label", align=left)
         elif k == "switch":
-            draw_text(p, QRectF(0, 0, w-90, h/2 if self.detail else h),
+            draw_text(p, QRectF(0, 0, w-90, 24 if self.detail else h),
                       self.title, ob.ink, "headline", align=left)
             if self.detail:
-                draw_text(p, QRectF(0, h/2-2, w-90, h/2), self.detail, ob.ink2, "callout", align=left)
+                draw_text(p, QRectF(0, 24, w-90, h-24), self.detail, ob.ink2, "callout", align=Qt.AlignLeft | Qt.AlignTop | Qt.TextWordWrap)
             draw_text(p, QRectF(w-78, 0, 34, h), "On" if on else "Off", ob.ink2, "label")
             box(p, QRectF(w-38, h/2-11, 38, 22), 11, ob.action if on else ob.line)
             box(p, QRectF(w-(20 if on else 36), h/2-9, 18, 18), 9, QColor("white"))

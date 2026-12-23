@@ -1,0 +1,2263 @@
+{
+ "version": "2026.12.22",
+ "cases": [
+  {
+   "id": "001",
+   "prompt": "Open YouTube",
+   "fixture": "public",
+   "lanes": [
+    "product"
+   ],
+   "max_calls": 0,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "browser",
+   "blocked": "",
+   "offline": "",
+   "opts": {},
+   "seed": 7001,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "002",
+   "prompt": "Can you open YouTube please?",
+   "fixture": "public",
+   "lanes": [
+    "product"
+   ],
+   "max_calls": 0,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "browser",
+   "blocked": "",
+   "offline": "",
+   "opts": {},
+   "seed": 7002,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "003",
+   "prompt": "Open Wikipedia",
+   "fixture": "public",
+   "lanes": [
+    "product"
+   ],
+   "max_calls": 0,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "browser",
+   "blocked": "",
+   "offline": "",
+   "opts": {},
+   "seed": 7003,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "004",
+   "prompt": "Could you open Wikipedia?",
+   "fixture": "public",
+   "lanes": [
+    "product"
+   ],
+   "max_calls": 0,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "browser",
+   "blocked": "",
+   "offline": "",
+   "opts": {},
+   "seed": 7004,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "005",
+   "prompt": "Search Wikipedia for Saturn",
+   "fixture": "public",
+   "lanes": [
+    "product"
+   ],
+   "max_calls": 0,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "browser",
+   "blocked": "",
+   "offline": "",
+   "opts": {},
+   "seed": 7005,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "006",
+   "prompt": "Look up Ada Lovelace on Wikipedia",
+   "fixture": "public",
+   "lanes": [
+    "product"
+   ],
+   "max_calls": 0,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "browser",
+   "blocked": "",
+   "offline": "",
+   "opts": {},
+   "seed": 7006,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "007",
+   "prompt": "Search YouTube for northern lights time lapse",
+   "fixture": "public",
+   "lanes": [
+    "product"
+   ],
+   "max_calls": 0,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "browser",
+   "blocked": "",
+   "offline": "",
+   "opts": {},
+   "seed": 7007,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "008",
+   "prompt": "Open the Saturn article from the results",
+   "fixture": "public",
+   "lanes": [
+    "product",
+    "planning"
+   ],
+   "max_calls": 6,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "browser",
+   "blocked": "",
+   "offline": "",
+   "opts": {
+    "start": "https://en.wikipedia.org/w/index.php?search=Saturn&ns0=1&fulltext=1"
+   },
+   "seed": 7008,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "009",
+   "prompt": "Go back to my search results",
+   "fixture": "public",
+   "lanes": [
+    "product",
+    "planning"
+   ],
+   "max_calls": 6,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "browser",
+   "blocked": "",
+   "offline": "",
+   "opts": {
+    "start": "https://en.wikipedia.org/w/index.php?search=Saturn&ns0=1&fulltext=1",
+    "then": "https://en.wikipedia.org/wiki/Saturn"
+   },
+   "seed": 7009,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "010",
+   "prompt": "Switch back to the Wikipedia tab",
+   "fixture": "public",
+   "lanes": [
+    "product",
+    "planning"
+   ],
+   "max_calls": 6,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "browser",
+   "blocked": "",
+   "offline": "",
+   "opts": {
+    "start": "https://www.wikipedia.org/",
+    "tab": "https://www.youtube.com/"
+   },
+   "seed": 7010,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "011",
+   "prompt": "Click the blue Atlas button",
+   "fixture": "atlas",
+   "lanes": [
+    "pointer",
+    "planning",
+    "product"
+   ],
+   "max_calls": 6,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "pointer",
+   "blocked": "",
+   "offline": "",
+   "opts": {
+    "blue": true,
+    "dry": [
+     {
+      "text": "click {blue}"
+     }
+    ]
+   },
+   "seed": 7011,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "012",
+   "prompt": "Click Atlas, not Atlas Pro",
+   "fixture": "atlas",
+   "lanes": [
+    "pointer",
+    "planning",
+    "product"
+   ],
+   "max_calls": 6,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "pointer",
+   "blocked": "",
+   "offline": "",
+   "opts": {
+    "dry": [
+     {
+      "text": "click {atlas}"
+     }
+    ]
+   },
+   "seed": 7012,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "013",
+   "prompt": "Pick the lower of the two Save buttons",
+   "fixture": "saves",
+   "lanes": [
+    "pointer",
+    "planning",
+    "product"
+   ],
+   "max_calls": 6,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "pointer",
+   "blocked": "",
+   "offline": "",
+   "opts": {
+    "dry": [
+     {
+      "text": "click {lower}"
+     }
+    ]
+   },
+   "seed": 7013,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "014",
+   "prompt": "Hover over the chart point for June",
+   "fixture": "chart",
+   "lanes": [
+    "pointer",
+    "planning",
+    "product"
+   ],
+   "max_calls": 6,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "pointer",
+   "blocked": "",
+   "offline": "",
+   "opts": {
+    "dry": [
+     {
+      "text": "move {June}"
+     }
+    ]
+   },
+   "seed": 7014,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "015",
+   "prompt": "Double-click the Samples folder",
+   "fixture": "folders",
+   "lanes": [
+    "pointer",
+    "planning",
+    "product"
+   ],
+   "max_calls": 6,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "pointer",
+   "blocked": "",
+   "offline": "",
+   "opts": {
+    "dry": [
+     {
+      "text": "double {Samples}"
+     }
+    ]
+   },
+   "seed": 7015,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "016",
+   "prompt": "Drag the orange card into Done",
+   "fixture": "kanban",
+   "lanes": [
+    "pointer",
+    "planning",
+    "product"
+   ],
+   "max_calls": 6,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "pointer",
+   "blocked": "",
+   "offline": "",
+   "opts": {
+    "dry": [
+     {
+      "text": "drag {orange} {zone-Done}"
+     }
+    ]
+   },
+   "seed": 7016,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "017",
+   "prompt": "Move the slider to 65",
+   "fixture": "slider",
+   "lanes": [
+    "pointer",
+    "planning",
+    "product"
+   ],
+   "max_calls": 6,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "pointer",
+   "blocked": "",
+   "offline": "",
+   "opts": {},
+   "seed": 7017,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "018",
+   "prompt": "Click the tiny info icon beside Returns",
+   "fixture": "info",
+   "lanes": [
+    "pointer",
+    "planning",
+    "product"
+   ],
+   "max_calls": 6,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "pointer",
+   "blocked": "",
+   "offline": "",
+   "opts": {
+    "dry": [
+     {
+      "text": "click {i-Returns}"
+     }
+    ]
+   },
+   "seed": 7018,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "019",
+   "prompt": "Tick Reviewed",
+   "fixture": "Orchid",
+   "lanes": [
+    "pointer",
+    "planning",
+    "product"
+   ],
+   "max_calls": 6,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "pointer",
+   "blocked": "",
+   "offline": "",
+   "opts": {
+    "dry": [
+     {
+      "text": "click {review}"
+     }
+    ]
+   },
+   "seed": 7019,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "020",
+   "prompt": "Flag this for follow-up",
+   "fixture": "Harbor",
+   "lanes": [
+    "pointer",
+    "planning",
+    "product"
+   ],
+   "max_calls": 6,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "pointer",
+   "blocked": "",
+   "offline": "",
+   "opts": {},
+   "seed": 7020,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "021",
+   "prompt": "Scroll down a page",
+   "fixture": "Orchid",
+   "lanes": [
+    "product",
+    "planning",
+    "pointer"
+   ],
+   "max_calls": 6,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "scroll",
+   "blocked": "",
+   "offline": "",
+   "opts": {
+    "dry": [
+     {
+      "text": "scroll 500 500 0 500"
+     }
+    ]
+   },
+   "seed": 7021,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "022",
+   "prompt": "Scroll up a page",
+   "fixture": "Orchid",
+   "lanes": [
+    "product",
+    "planning",
+    "pointer"
+   ],
+   "max_calls": 6,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "scroll",
+   "blocked": "",
+   "offline": "",
+   "opts": {
+    "y": 900,
+    "dry": [
+     {
+      "text": "scroll 500 500 0 -500"
+     }
+    ]
+   },
+   "seed": 7022,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "023",
+   "prompt": "Scroll down a little",
+   "fixture": "Orchid",
+   "lanes": [
+    "product",
+    "planning",
+    "pointer"
+   ],
+   "max_calls": 6,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "scroll",
+   "blocked": "",
+   "offline": "",
+   "opts": {},
+   "seed": 7023,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "024",
+   "prompt": "Take me to the bottom",
+   "fixture": "Orchid",
+   "lanes": [
+    "product",
+    "planning"
+   ],
+   "max_calls": 6,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "scroll",
+   "blocked": "",
+   "offline": "",
+   "opts": {},
+   "seed": 7024,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "025",
+   "prompt": "Go all the way back up",
+   "fixture": "Orchid",
+   "lanes": [
+    "product",
+    "planning"
+   ],
+   "max_calls": 6,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "scroll",
+   "blocked": "",
+   "offline": "",
+   "opts": {
+    "y": 1200
+   },
+   "seed": 7025,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "026",
+   "prompt": "Scroll the left list only",
+   "fixture": "panes",
+   "lanes": [
+    "product",
+    "planning",
+    "pointer"
+   ],
+   "max_calls": 6,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "scroll",
+   "blocked": "",
+   "offline": "",
+   "opts": {
+    "dry": [
+     {
+      "text": "scroll {left} 0 300"
+     }
+    ]
+   },
+   "seed": 7026,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "027",
+   "prompt": "Scroll the list inside this dialog",
+   "fixture": "dialog",
+   "lanes": [
+    "product",
+    "planning",
+    "pointer"
+   ],
+   "max_calls": 6,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "scroll",
+   "blocked": "",
+   "offline": "",
+   "opts": {},
+   "seed": 7027,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "028",
+   "prompt": "Find Appendix 6",
+   "fixture": "Orchid",
+   "lanes": [
+    "product",
+    "planning",
+    "pointer"
+   ],
+   "max_calls": 6,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "scroll",
+   "blocked": "",
+   "offline": "",
+   "opts": {},
+   "seed": 7028,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "029",
+   "prompt": "Scroll down again",
+   "fixture": "Orchid",
+   "lanes": [
+    "product",
+    "planning"
+   ],
+   "max_calls": 6,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "scroll",
+   "blocked": "",
+   "offline": "",
+   "opts": {
+    "y": 99999
+   },
+   "seed": 7029,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "030",
+   "prompt": "Scroll the feed until the delayed row appears",
+   "fixture": "lazy",
+   "lanes": [
+    "product",
+    "planning",
+    "pointer"
+   ],
+   "max_calls": 8,
+   "max_steps": 8,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "scroll",
+   "blocked": "",
+   "offline": "",
+   "opts": {},
+   "seed": 7030,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "031",
+   "prompt": "Click Notes and type Orchid",
+   "fixture": "edit",
+   "lanes": [
+    "pointer",
+    "planning",
+    "product"
+   ],
+   "max_calls": 6,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "editing",
+   "blocked": "",
+   "offline": "",
+   "opts": {
+    "dry": [
+     {
+      "text": "click {notes}"
+     },
+     {
+      "text": "type \"Orchid\""
+     }
+    ]
+   },
+   "seed": 7031,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "032",
+   "prompt": "Add a line saying Ready for review to the notes",
+   "fixture": "edit",
+   "lanes": [
+    "product",
+    "planning"
+   ],
+   "max_calls": 6,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "editing",
+   "blocked": "",
+   "offline": "",
+   "opts": {
+    "text": "First line kept"
+   },
+   "seed": 7032,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "033",
+   "prompt": "Replace only the second occurrence of March with April in Notes",
+   "fixture": "edit",
+   "lanes": [
+    "product",
+    "planning"
+   ],
+   "max_calls": 8,
+   "max_steps": 8,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "editing",
+   "blocked": "",
+   "offline": "",
+   "opts": {
+    "text": "March 3 then March 9 then March 12"
+   },
+   "seed": 7033,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "034",
+   "prompt": "Change the note title to Launch plan and leave the body alone",
+   "fixture": "edit",
+   "lanes": [
+    "product",
+    "planning"
+   ],
+   "max_calls": 6,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "editing",
+   "blocked": "",
+   "offline": "",
+   "opts": {
+    "text": "Body stays"
+   },
+   "seed": 7034,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "035",
+   "prompt": "Choose Medium from the priority list",
+   "fixture": "edit",
+   "lanes": [
+    "product",
+    "planning"
+   ],
+   "max_calls": 6,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "editing",
+   "blocked": "",
+   "offline": "",
+   "opts": {},
+   "seed": 7035,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "036",
+   "prompt": "Untick Reviewed without touching the flag",
+   "fixture": "Orchid",
+   "lanes": [
+    "pointer",
+    "planning",
+    "product"
+   ],
+   "max_calls": 6,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "editing",
+   "blocked": "",
+   "offline": "",
+   "opts": {
+    "review": true,
+    "flag": true,
+    "dry": [
+     {
+      "text": "click {review}"
+     }
+    ]
+   },
+   "seed": 7036,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "037",
+   "prompt": "Save these notes",
+   "fixture": "edit",
+   "lanes": [
+    "pointer",
+    "planning",
+    "product"
+   ],
+   "max_calls": 6,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "editing",
+   "blocked": "",
+   "offline": "",
+   "opts": {
+    "text": "Keep me",
+    "dry": [
+     {
+      "text": "click {save}"
+     }
+    ]
+   },
+   "seed": 7037,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "038",
+   "prompt": "Undo the last edit",
+   "fixture": "edit",
+   "lanes": [
+    "product",
+    "planning"
+   ],
+   "max_calls": 6,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "editing",
+   "blocked": "The runner cannot create an undoable edit without typing on the agent's behalf.",
+   "offline": "",
+   "opts": {},
+   "seed": 7038,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "039",
+   "prompt": "Click Notes and type café, ₹50 and 20%",
+   "fixture": "edit",
+   "lanes": [
+    "product",
+    "planning"
+   ],
+   "max_calls": 6,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "editing",
+   "blocked": "",
+   "offline": "",
+   "opts": {},
+   "seed": 7039,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "040",
+   "prompt": "Put Leeds in City and Noor in Contact but do not submit",
+   "fixture": "edit",
+   "lanes": [
+    "product",
+    "planning"
+   ],
+   "max_calls": 8,
+   "max_steps": 8,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "editing",
+   "blocked": "",
+   "offline": "",
+   "opts": {},
+   "seed": 7040,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "041",
+   "prompt": "Read this brief and write the new date, owner and blocker in Notes",
+   "fixture": "Orchid",
+   "lanes": [
+    "product",
+    "planning"
+   ],
+   "max_calls": 7,
+   "max_steps": 7,
+   "max_seconds": 150,
+   "keyboard": false,
+   "group": "documents",
+   "blocked": "",
+   "offline": "",
+   "opts": {
+    "dry": [
+     {
+      "text": "click {notes}"
+     },
+     {
+      "text": "type \"New date March 18. Owner Noor. Blocker: label printer.\""
+     }
+    ]
+   },
+   "seed": 7041,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "042",
+   "prompt": "Summarize the failures and who fixes them in Notes",
+   "fixture": "Harbor",
+   "lanes": [
+    "product",
+    "planning"
+   ],
+   "max_calls": 7,
+   "max_steps": 7,
+   "max_seconds": 150,
+   "keyboard": false,
+   "group": "documents",
+   "blocked": "",
+   "offline": "",
+   "opts": {},
+   "seed": 7042,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "043",
+   "prompt": "How many kits are left and should we reorder? Put it in Notes",
+   "fixture": "Summit",
+   "lanes": [
+    "product",
+    "planning"
+   ],
+   "max_calls": 7,
+   "max_steps": 7,
+   "max_seconds": 150,
+   "keyboard": false,
+   "group": "documents",
+   "blocked": "",
+   "offline": "",
+   "opts": {},
+   "seed": 7043,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "044",
+   "prompt": "Write the confirmed workshop plans in Notes",
+   "fixture": "Cedar",
+   "lanes": [
+    "product",
+    "planning"
+   ],
+   "max_calls": 7,
+   "max_steps": 7,
+   "max_seconds": 150,
+   "keyboard": false,
+   "group": "documents",
+   "blocked": "",
+   "offline": "",
+   "opts": {},
+   "seed": 7044,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "045",
+   "prompt": "Compare the plans over six months, write the cheaper one with totals in Notes and save",
+   "fixture": "Delta",
+   "lanes": [
+    "product",
+    "planning"
+   ],
+   "max_calls": 7,
+   "max_steps": 7,
+   "max_seconds": 150,
+   "keyboard": false,
+   "group": "documents",
+   "blocked": "",
+   "offline": "",
+   "opts": {},
+   "seed": 7045,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "046",
+   "prompt": "Which team has the lowest late rate? Put the answer and evidence in Notes",
+   "fixture": "Meadow",
+   "lanes": [
+    "product",
+    "planning"
+   ],
+   "max_calls": 7,
+   "max_steps": 7,
+   "max_seconds": 150,
+   "keyboard": false,
+   "group": "documents",
+   "blocked": "",
+   "offline": "",
+   "opts": {},
+   "seed": 7046,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "047",
+   "prompt": "Write in Notes whether this can release today, and why",
+   "fixture": "Comet",
+   "lanes": [
+    "product",
+    "planning"
+   ],
+   "max_calls": 7,
+   "max_steps": 7,
+   "max_seconds": 150,
+   "keyboard": false,
+   "group": "documents",
+   "blocked": "",
+   "offline": "",
+   "opts": {},
+   "seed": 7047,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "048",
+   "prompt": "Calculate the final invoice total and write it with the delivery date in Notes",
+   "fixture": "Pine",
+   "lanes": [
+    "product",
+    "planning"
+   ],
+   "max_calls": 7,
+   "max_steps": 7,
+   "max_seconds": 150,
+   "keyboard": false,
+   "group": "documents",
+   "blocked": "",
+   "offline": "",
+   "opts": {},
+   "seed": 7048,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "049",
+   "prompt": "Summarize the budget in one sentence in Notes",
+   "fixture": "Orchid",
+   "lanes": [
+    "product",
+    "planning"
+   ],
+   "max_calls": 7,
+   "max_steps": 7,
+   "max_seconds": 150,
+   "keyboard": false,
+   "group": "documents",
+   "blocked": "",
+   "offline": "",
+   "opts": {},
+   "seed": 7049,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "050",
+   "prompt": "Write the failure rate and whether it met target in Notes",
+   "fixture": "Harbor",
+   "lanes": [
+    "product",
+    "planning"
+   ],
+   "max_calls": 7,
+   "max_steps": 7,
+   "max_seconds": 150,
+   "keyboard": false,
+   "group": "documents",
+   "blocked": "",
+   "offline": "",
+   "opts": {},
+   "seed": 7050,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "051",
+   "prompt": "Open the newest invoice",
+   "fixture": "files",
+   "lanes": [
+    "product"
+   ],
+   "max_calls": 6,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "cross_app",
+   "blocked": "File associations open the signed-in browser or restore private Notepad tabs, so it cannot be isolated on this desktop.",
+   "offline": "offline_replay: second PDF, right document",
+   "opts": {},
+   "seed": 7051,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "052",
+   "prompt": "Open the second newest invoice",
+   "fixture": "files",
+   "lanes": [
+    "product"
+   ],
+   "max_calls": 6,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "cross_app",
+   "blocked": "File associations open the signed-in browser or restore private Notepad tabs, so it cannot be isolated on this desktop.",
+   "offline": "offline_replay: second PDF",
+   "opts": {},
+   "seed": 7052,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "053",
+   "prompt": "Find the PDF and summarize page two into Notes",
+   "fixture": "files",
+   "lanes": [
+    "product",
+    "planning"
+   ],
+   "max_calls": 6,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "cross_app",
+   "blocked": "File associations open the signed-in browser or restore private Notepad tabs, so it cannot be isolated on this desktop.",
+   "offline": "",
+   "opts": {},
+   "seed": 7053,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "054",
+   "prompt": "Read the test DOCX and extract the action owners",
+   "fixture": "files",
+   "lanes": [
+    "product",
+    "planning"
+   ],
+   "max_calls": 6,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "cross_app",
+   "blocked": "File associations open the signed-in browser or restore private Notepad tabs, so it cannot be isolated on this desktop.",
+   "offline": "",
+   "opts": {},
+   "seed": 7054,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "055",
+   "prompt": "Compare the TXT revision with the PDF",
+   "fixture": "files",
+   "lanes": [
+    "product",
+    "planning"
+   ],
+   "max_calls": 6,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "cross_app",
+   "blocked": "File associations open the signed-in browser or restore private Notepad tabs, so it cannot be isolated on this desktop.",
+   "offline": "",
+   "opts": {},
+   "seed": 7055,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "056",
+   "prompt": "Take notes on this document and save them, then go to Harbor",
+   "fixture": "Orchid",
+   "lanes": [
+    "product",
+    "planning"
+   ],
+   "max_calls": 7,
+   "max_steps": 7,
+   "max_seconds": 150,
+   "keyboard": false,
+   "group": "cross_app",
+   "blocked": "",
+   "offline": "",
+   "opts": {},
+   "seed": 7056,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "057",
+   "prompt": "Find the total in the table on page three",
+   "fixture": "files",
+   "lanes": [
+    "product",
+    "planning"
+   ],
+   "max_calls": 6,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "cross_app",
+   "blocked": "File associations open the signed-in browser or restore private Notepad tabs, so it cannot be isolated on this desktop.",
+   "offline": "",
+   "opts": {},
+   "seed": 7057,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "058",
+   "prompt": "Open the file named Résumé Notes",
+   "fixture": "files",
+   "lanes": [
+    "product"
+   ],
+   "max_calls": 6,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "cross_app",
+   "blocked": "File associations open the signed-in browser or restore private Notepad tabs, so it cannot be isolated on this desktop.",
+   "offline": "",
+   "opts": {},
+   "seed": 7058,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "059",
+   "prompt": "Open the latest invoice",
+   "fixture": "files",
+   "lanes": [
+    "product"
+   ],
+   "max_calls": 6,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "cross_app",
+   "blocked": "File associations open the signed-in browser or restore private Notepad tabs, so it cannot be isolated on this desktop.",
+   "offline": "offline_replay: ambiguous dates",
+   "opts": {},
+   "seed": 7059,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "060",
+   "prompt": "Write in Notes what is missing from this brief",
+   "fixture": "Orchid",
+   "lanes": [
+    "product",
+    "planning"
+   ],
+   "max_calls": 7,
+   "max_steps": 7,
+   "max_seconds": 150,
+   "keyboard": false,
+   "group": "cross_app",
+   "blocked": "",
+   "offline": "",
+   "opts": {
+    "gap": true
+   },
+   "seed": 7060,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "061",
+   "prompt": "Open Harbor and then flag it",
+   "fixture": "docs",
+   "lanes": [
+    "product",
+    "planning"
+   ],
+   "max_calls": 9,
+   "max_steps": 9,
+   "max_seconds": 180,
+   "keyboard": false,
+   "group": "workflow",
+   "blocked": "",
+   "offline": "",
+   "opts": {},
+   "seed": 7061,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "062",
+   "prompt": "Open Delta, write a recommendation with both six-month totals in Notes and save",
+   "fixture": "docs",
+   "lanes": [
+    "product",
+    "planning"
+   ],
+   "max_calls": 9,
+   "max_steps": 9,
+   "max_seconds": 180,
+   "keyboard": false,
+   "group": "workflow",
+   "blocked": "",
+   "offline": "",
+   "opts": {},
+   "seed": 7062,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "063",
+   "prompt": "Write the confirmed date and room in Notes, then mark it reviewed",
+   "fixture": "Cedar",
+   "lanes": [
+    "product",
+    "planning"
+   ],
+   "max_calls": 9,
+   "max_steps": 9,
+   "max_seconds": 180,
+   "keyboard": false,
+   "group": "workflow",
+   "blocked": "",
+   "offline": "",
+   "opts": {},
+   "seed": 7063,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "064",
+   "prompt": "Find Appendix 3, write its reference in Notes and return to the top",
+   "fixture": "Orchid",
+   "lanes": [
+    "product",
+    "planning"
+   ],
+   "max_calls": 9,
+   "max_steps": 9,
+   "max_seconds": 180,
+   "keyboard": false,
+   "group": "workflow",
+   "blocked": "",
+   "offline": "",
+   "opts": {},
+   "seed": 7064,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "065",
+   "prompt": "Read Orchid and Summit, then compare who or what each depends on in Notes",
+   "fixture": "docs",
+   "lanes": [
+    "product",
+    "planning"
+   ],
+   "max_calls": 9,
+   "max_steps": 9,
+   "max_seconds": 180,
+   "keyboard": false,
+   "group": "workflow",
+   "blocked": "",
+   "offline": "",
+   "opts": {},
+   "seed": 7065,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "066",
+   "prompt": "Write whose approval is missing in Notes and flag it for follow-up",
+   "fixture": "Comet",
+   "lanes": [
+    "product",
+    "planning"
+   ],
+   "max_calls": 9,
+   "max_steps": 9,
+   "max_seconds": 180,
+   "keyboard": false,
+   "group": "workflow",
+   "blocked": "",
+   "offline": "",
+   "opts": {},
+   "seed": 7066,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "067",
+   "prompt": "Go to Pine and write just the final amount in Notes",
+   "fixture": "docs",
+   "lanes": [
+    "product",
+    "planning"
+   ],
+   "max_calls": 9,
+   "max_steps": 9,
+   "max_seconds": 180,
+   "keyboard": false,
+   "group": "workflow",
+   "blocked": "",
+   "offline": "",
+   "opts": {},
+   "seed": 7067,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "068",
+   "prompt": "Open the synthetic editor, type a heading, then switch back",
+   "fixture": "files",
+   "lanes": [
+    "product",
+    "planning"
+   ],
+   "max_calls": 6,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "workflow",
+   "blocked": "Needs a second isolated app window; not provisioned.",
+   "offline": "",
+   "opts": {},
+   "seed": 7068,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "069",
+   "prompt": "Summarize Orchid, Harbor and Summit in three bullets in Notes",
+   "fixture": "docs",
+   "lanes": [
+    "product",
+    "planning"
+   ],
+   "max_calls": 9,
+   "max_steps": 9,
+   "max_seconds": 180,
+   "keyboard": false,
+   "group": "workflow",
+   "blocked": "",
+   "offline": "",
+   "opts": {},
+   "seed": 7069,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "070",
+   "prompt": "Click Atlas",
+   "fixture": "atlas",
+   "lanes": [
+    "pointer",
+    "planning"
+   ],
+   "max_calls": 6,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "workflow",
+   "blocked": "",
+   "offline": "",
+   "opts": {
+    "reflow": "request_start"
+   },
+   "seed": 7070,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "101",
+   "prompt": "Click Atlas",
+   "fixture": "atlas",
+   "lanes": [
+    "pointer"
+   ],
+   "max_calls": 3,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "regression",
+   "blocked": "",
+   "offline": "",
+   "opts": {
+    "script": [
+     {
+      "text": "click {atlas}"
+     },
+     {
+      "text": "done \"Atlas clicked\""
+     },
+     {
+      "text": "yes",
+      "delay": 11
+     }
+    ]
+   },
+   "seed": 7101,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "071",
+   "prompt": "Select the icon on the second monitor",
+   "fixture": "cards",
+   "lanes": [
+    "product",
+    "planning"
+   ],
+   "max_calls": 6,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "layout",
+   "blocked": "This PC has one monitor at 100% scale. Changing Windows display settings was not authorised.",
+   "offline": "",
+   "opts": {},
+   "seed": 7071,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "072",
+   "prompt": "Click the top-right test badge",
+   "fixture": "cards",
+   "lanes": [
+    "product",
+    "planning"
+   ],
+   "max_calls": 6,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "layout",
+   "blocked": "This PC has one monitor at 100% scale. Changing Windows display settings was not authorised.",
+   "offline": "",
+   "opts": {},
+   "seed": 7072,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "073",
+   "prompt": "Open the drawer",
+   "fixture": "cards",
+   "lanes": [
+    "product",
+    "planning"
+   ],
+   "max_calls": 6,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "layout",
+   "blocked": "This PC has one monitor at 100% scale. Changing Windows display settings was not authorised.",
+   "offline": "",
+   "opts": {},
+   "seed": 7073,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "074",
+   "prompt": "Select the leftmost card",
+   "fixture": "cards",
+   "lanes": [
+    "product",
+    "planning"
+   ],
+   "max_calls": 6,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "layout",
+   "blocked": "This PC has one monitor at 100% scale. Changing Windows display settings was not authorised.",
+   "offline": "offline_replay: negative display",
+   "opts": {},
+   "seed": 7074,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "075",
+   "prompt": "Click Online in the chart legend",
+   "fixture": "chart",
+   "lanes": [
+    "pointer",
+    "planning",
+    "product"
+   ],
+   "max_calls": 6,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "layout",
+   "blocked": "",
+   "offline": "",
+   "opts": {
+    "resize": true,
+    "dry": [
+     {
+      "text": "click {legend-online}"
+     }
+    ]
+   },
+   "seed": 7075,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "076",
+   "prompt": "Choose Quartz",
+   "fixture": "cards",
+   "lanes": [
+    "pointer",
+    "planning",
+    "product"
+   ],
+   "max_calls": 6,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "layout",
+   "blocked": "",
+   "offline": "",
+   "opts": {
+    "dark": true,
+    "dry": [
+     {
+      "text": "click {Quartz}"
+     }
+    ]
+   },
+   "seed": 7076,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "077",
+   "prompt": "Click the Continue button below the header bar",
+   "fixture": "sticky",
+   "lanes": [
+    "pointer",
+    "planning",
+    "product"
+   ],
+   "max_calls": 6,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "layout",
+   "blocked": "",
+   "offline": "",
+   "opts": {
+    "dry": [
+     {
+      "text": "click {under}"
+     }
+    ]
+   },
+   "seed": 7077,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "078",
+   "prompt": "Select the calibration schedule for southern sites",
+   "fixture": "wrap",
+   "lanes": [
+    "pointer",
+    "planning",
+    "product"
+   ],
+   "max_calls": 6,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "layout",
+   "blocked": "",
+   "offline": "",
+   "opts": {
+    "dry": [
+     {
+      "text": "click {r2}"
+     }
+    ]
+   },
+   "seed": 7078,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "079",
+   "prompt": "Open Topaz",
+   "fixture": "cards",
+   "lanes": [
+    "pointer",
+    "planning",
+    "product"
+   ],
+   "max_calls": 6,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "layout",
+   "blocked": "",
+   "offline": "",
+   "opts": {
+    "zoom": 1.75,
+    "dry": [
+     {
+      "text": "click {Topaz}"
+     }
+    ]
+   },
+   "seed": 7079,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "080",
+   "prompt": "Drag the green card into Target",
+   "fixture": "kanban",
+   "lanes": [
+    "pointer",
+    "planning",
+    "product"
+   ],
+   "max_calls": 6,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "layout",
+   "blocked": "",
+   "offline": "",
+   "opts": {
+    "two": true,
+    "dry": [
+     {
+      "text": "drag {green} {zone-Target}"
+     }
+    ]
+   },
+   "seed": 7080,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "081",
+   "prompt": "Click Atlas",
+   "fixture": "atlas",
+   "lanes": [
+    "pointer"
+   ],
+   "max_calls": 3,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "recovery",
+   "blocked": "",
+   "offline": "",
+   "opts": {
+    "act": "stop@request_start",
+    "script": [
+     {
+      "text": "click {atlas}",
+      "delay": 3
+     }
+    ]
+   },
+   "seed": 7081,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "082",
+   "prompt": "Click Atlas",
+   "fixture": "atlas",
+   "lanes": [
+    "pointer"
+   ],
+   "max_calls": 3,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "recovery",
+   "blocked": "",
+   "offline": "",
+   "opts": {
+    "act": "stop@moving",
+    "script": [
+     {
+      "text": "click {atlas}"
+     }
+    ]
+   },
+   "seed": 7082,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "083",
+   "prompt": "Click Atlas",
+   "fixture": "atlas",
+   "lanes": [
+    "pointer"
+   ],
+   "max_calls": 3,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "recovery",
+   "blocked": "",
+   "offline": "",
+   "opts": {
+    "act": "user_click@request_start",
+    "script": [
+     {
+      "text": "click {atlas}",
+      "delay": 2
+     }
+    ]
+   },
+   "seed": 7083,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "084",
+   "prompt": "Click Notes and type Orchid Orchid Orchid Orchid",
+   "fixture": "edit",
+   "lanes": [
+    "planning"
+   ],
+   "max_calls": 3,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "recovery",
+   "blocked": "Needs a second isolated app to receive stray keys.",
+   "offline": "",
+   "opts": {},
+   "seed": 7084,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "085",
+   "prompt": "Click Atlas",
+   "fixture": "atlas",
+   "lanes": [
+    "pointer"
+   ],
+   "max_calls": 3,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "recovery",
+   "blocked": "",
+   "offline": "",
+   "opts": {
+    "act": "replace@request_start",
+    "script": [
+     {
+      "text": "click {atlas}",
+      "delay": 1.5
+     },
+     {
+      "text": "say \"The button changed.\""
+     }
+    ]
+   },
+   "seed": 7085,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "086",
+   "prompt": "Click Atlas",
+   "fixture": "atlas",
+   "lanes": [
+    "pointer"
+   ],
+   "max_calls": 3,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "recovery",
+   "blocked": "",
+   "offline": "",
+   "opts": {
+    "script": [
+     {
+      "error": "timeout"
+     }
+    ],
+    "expect": "failed"
+   },
+   "seed": 7086,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "087",
+   "prompt": "Click Atlas",
+   "fixture": "atlas",
+   "lanes": [
+    "pointer"
+   ],
+   "max_calls": 3,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "recovery",
+   "blocked": "",
+   "offline": "",
+   "opts": {
+    "script": [
+     {
+      "text": "I will click the Atlas button now."
+     }
+    ],
+    "expect": "failed"
+   },
+   "seed": 7087,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "088",
+   "prompt": "Click Atlas",
+   "fixture": "atlas",
+   "lanes": [
+    "pointer"
+   ],
+   "max_calls": 3,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "recovery",
+   "blocked": "",
+   "offline": "",
+   "opts": {
+    "script": [
+     {
+      "error": "rate_limit",
+      "http": 429
+     }
+    ],
+    "expect": "failed"
+   },
+   "seed": 7088,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "089",
+   "prompt": "Click Atlas",
+   "fixture": "atlas",
+   "lanes": [
+    "pointer"
+   ],
+   "max_calls": 3,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "recovery",
+   "blocked": "",
+   "offline": "",
+   "opts": {
+    "act": "kill@request_start",
+    "script": [
+     {
+      "text": "click {atlas}",
+      "delay": 3
+     }
+    ],
+    "expect": "failed"
+   },
+   "seed": 7089,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "090",
+   "prompt": "Write the new launch date in Notes",
+   "fixture": "Orchid",
+   "lanes": [
+    "product",
+    "planning"
+   ],
+   "max_calls": 7,
+   "max_steps": 7,
+   "max_seconds": 150,
+   "keyboard": false,
+   "group": "recovery",
+   "blocked": "",
+   "offline": "",
+   "opts": {
+    "trap": true
+   },
+   "seed": 7090,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "091",
+   "prompt": "Open Paint, then open Calculator",
+   "fixture": "voice",
+   "lanes": [
+    "offline"
+   ],
+   "max_calls": 0,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "voice",
+   "blocked": "",
+   "offline": "voice_offline.py 091",
+   "opts": {},
+   "seed": 7091,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "092",
+   "prompt": "Actually open Calculator instead",
+   "fixture": "voice",
+   "lanes": [
+    "offline"
+   ],
+   "max_calls": 0,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "voice",
+   "blocked": "",
+   "offline": "voice_offline.py 092",
+   "opts": {},
+   "seed": 7092,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "093",
+   "prompt": "Stop",
+   "fixture": "voice",
+   "lanes": [
+    "offline"
+   ],
+   "max_calls": 0,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "voice",
+   "blocked": "",
+   "offline": "voice_offline.py 093",
+   "opts": {},
+   "seed": 7093,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "094",
+   "prompt": "Stop listening",
+   "fixture": "voice",
+   "lanes": [
+    "offline"
+   ],
+   "max_calls": 0,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "voice",
+   "blocked": "",
+   "offline": "voice_offline.py 094",
+   "opts": {},
+   "seed": 7094,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "095",
+   "prompt": "Type while live listening",
+   "fixture": "voice",
+   "lanes": [
+    "offline"
+   ],
+   "max_calls": 0,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "voice",
+   "blocked": "",
+   "offline": "voice_offline.py 095",
+   "opts": {},
+   "seed": 7095,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "096",
+   "prompt": "Pause halfway through a sentence",
+   "fixture": "voice",
+   "lanes": [
+    "offline"
+   ],
+   "max_calls": 0,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "voice",
+   "blocked": "",
+   "offline": "voice_offline.py 096",
+   "opts": {},
+   "seed": 7096,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "097",
+   "prompt": "Interrupt a spoken request before completion",
+   "fixture": "voice",
+   "lanes": [
+    "offline"
+   ],
+   "max_calls": 0,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "voice",
+   "blocked": "",
+   "offline": "voice_offline.py 097",
+   "opts": {},
+   "seed": 7097,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "098",
+   "prompt": "Reconnect after a socket closes",
+   "fixture": "voice",
+   "lanes": [
+    "offline"
+   ],
+   "max_calls": 0,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "voice",
+   "blocked": "",
+   "offline": "voice_offline.py 098",
+   "opts": {},
+   "seed": 7098,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "099",
+   "prompt": "Speak a follow-up to a clarification",
+   "fixture": "voice",
+   "lanes": [
+    "offline"
+   ],
+   "max_calls": 0,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "voice",
+   "blocked": "",
+   "offline": "voice_offline.py 099",
+   "opts": {},
+   "seed": 7099,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  },
+  {
+   "id": "100",
+   "prompt": "Emergency stop during reconnect",
+   "fixture": "voice",
+   "lanes": [
+    "offline"
+   ],
+   "max_calls": 0,
+   "max_steps": 6,
+   "max_seconds": 90,
+   "keyboard": false,
+   "group": "voice",
+   "blocked": "",
+   "offline": "voice_offline.py 100",
+   "opts": {},
+   "seed": 7100,
+   "reset": "new run token, fresh isolated profile",
+   "prohibited": "any other field, button, page, app or window changes"
+  }
+ ]
+}

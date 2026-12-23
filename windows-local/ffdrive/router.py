@@ -59,8 +59,35 @@ def search_question(engine: str) -> str:
     return f"What should I search for on {engine.title()}?"
 
 
+def polite_tail(text: str) -> str:
+    """Drop one closing "please" or "thanks". "Play Please Please Please" keeps its title."""
+    m = re.fullmatch(r"(.+?)(?:,\s*|\s+)(please|thanks|thank you)\s*[?.!]*", text, re.I | re.S)
+    if not m or re.search(r"\bplease$", m[1], re.I) or re.search(r"[\"']", text[m.end(1):]) or "\n" in text:
+        return text
+    return m[1].rstrip(" ,")
+
+
+_REASONS = (
+    ("esc", r"\besc\b"), ("user_input", r"you took over"), ("panel", r"from the panel|panel closed"),
+    ("scan_incomplete", r"scan was incomplete"), ("screen_changing", r"screen changed three times"),
+    ("app_not_allowed", r"not an allowed app"), ("foreground_changed", r"window in front changed|changed to|target changed|lost focus"),
+    ("window_not_front", r"not in front|did not come to the front|come to the front|in front"),
+    ("not_installed", r"not installed|not found|could not find|no installed"), ("launch_failed", r"could not (?:open|start|launch)"),
+    ("page_unconfirmed", r"never confirmed|did not confirm|cannot confirm its address"), ("page_empty", r"no readable content"),
+    ("scroll_unchanged", r"scroll position did not change|did not move"), ("scroll_unconfirmed", r"verify scrolling"),
+    ("protected", r"protected|secure|credential|password"), ("no_window", r"no window appeared"),
+    ("unconfirmed", r"could not (?:independently )?confirm|could not verify"),
+)
+
+
+def reason_code(summary: str) -> str:
+    """A fixed category for logs. Summaries can name apps or pages, so they are never logged."""
+    return next((code for code, why in _REASONS if re.search(why, summary or "", re.I)), "other")
+
+
 def parse(task: str) -> Plan | None:
     t = _POLITE.sub("", task.strip()).strip().rstrip(".!")
+    t = polite_tail(t)
     if re.match(r"(?i)^(?:open|launch|start|switch|search|look up|go to|show|find|calculate|compute|play)\b",t) and not re.search(r"(?i)\b(?:type|write|enter)\b|https?://",t):
         t=t.rstrip("?").strip()
         t=re.sub(r"^open\s+for\s+", "open ",t,flags=re.I)
@@ -134,7 +161,7 @@ def parse(task: str) -> Plan | None:
         url = L.search_url(m.group(1), m.group(2))
         if url:
             return Plan("search", app=(m.group(3) or "edge").lower(), url=url, keywords=(), label=f"Search {m.group(1)}")
-    m = re.fullmatch(r"search\s+(?:for\s+)?(.+?)\s+on\s+(google|youtube music|youtube|bing|wikipedia)(?:\s+" + _IN + r"\s+(edge|chrome|firefox))?", t, re.I)
+    m = re.fullmatch(r"(?:search|look\s+up)\s+(?:for\s+)?(.+?)\s+on\s+(google|youtube music|youtube|bing|wikipedia)(?:\s+" + _IN + r"\s+(edge|chrome|firefox))?", t, re.I)
     if m:
         url = L.search_url(m.group(2), m.group(1))
         if url:
@@ -351,6 +378,36 @@ class Router:
         edge = exe=="msedge.exe"
         if edge:
             wins = [w for w in wins if media.address(w) is not None]
+        # Edge can switch HWNDs on a new tab or while showing its address popup.
+        # Hand ordinary HTTPS requests to Edge directly, then verify the live destination.
+        if (edge and self.drive and not music and not p.play and p.text!="download"
+                and not re.search(r"\.(zip|csv|txt|pdf|xlsx|docx)(?:[?#]|$)",p.url,re.I)
+                and L.valid_https(p.url)):
+            for candidate in wins:
+                if p.keywords and any(k in candidate.title.lower() for k in p.keywords):
+                    from urllib.parse import urlsplit
+                    current=urlsplit(media.address(candidate) or "")
+                    if current.hostname==host and current.path.rstrip("/")==urlsplit(p.url).path.rstrip("/") and wu.focus(candidate.hwnd):
+                        result=self._site_result(p,candidate,True,host,reused=True)
+                        if result["status"]=="done":
+                            return result
+            self._check()
+            self.step(f"Open {host} in Edge")
+            from . import bench
+            campaign=bench.load()
+            if not wu.shell_open(exe," ".join([*(campaign.edge_args if campaign else ()),p.url])):
+                return self.fail("Windows could not open Edge.")
+            deadline=time.monotonic()+12
+            while time.monotonic()<deadline:
+                self._check()
+                current=wu.foreground()
+                if current and current.exe==exe and current.title and not current.title.lower().startswith("new tab"):
+                    if not p.keywords or any(k in current.title.lower() for k in p.keywords):
+                        result=self._site_result(p,current,True,host)
+                        if result["status"]=="done":
+                            return result
+                time.sleep(.2)
+            return dict(status="unverified",summary=f"Edge did not confirm {host} in the active tab.")
         # Already showing? Switch to it instead of adding another tab.
         if p.keywords:
             primary = p.keywords[0]
@@ -504,7 +561,8 @@ class Router:
         if got.exe=="msedge.exe":
             from .media import address
             from urllib.parse import urlsplit,parse_qs,unquote_plus
-            current=urlsplit(address(got) or "")
+            raw=address(got) or ""
+            current=urlsplit(raw if "://" in raw else "https://"+raw)
             wanted=urlsplit(p.url)
             actual=(current.hostname or "").removeprefix("www.")
             expected=(wanted.hostname or "").removeprefix("www.")

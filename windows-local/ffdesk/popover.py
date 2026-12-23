@@ -1,4 +1,4 @@
-"""360 logical-pixel Windows command popover."""
+"""Floating command bar and expandable task activity."""
 import time
 from datetime import datetime
 from PySide6.QtCore import QEvent, QTimer, Qt, QRectF, QSize
@@ -66,8 +66,8 @@ class Desk(Runtime):
     def _build(self):
         from .overlay import Overlay
         self.overlay = Overlay(self)
-        self.setFixedWidth(360)
-        self.resize(360, 412)
+        self.setFixedWidth(min(556, self.screen().availableGeometry().width()-16))
+        self.resize(self.width(), 168)
         self.floating = self.s.get("floating", False)
         self.setWindowFlag(Qt.WindowStaysOnTopHint, True)
         self.confirmation = None
@@ -78,14 +78,18 @@ class Desk(Runtime):
         self.last_mode = None
         self.panel = frame("panel")
         layout(self).addWidget(self.panel)
-        l = layout(self.panel, gap=9, inset=14)
+        l = layout(self.panel, gap=8, inset=14)
         self.mark = label("")
         self.status = label("Not connected", "muted")
         self.dot = label("●")
         self.gear = btn("\uE713", hint="Settings")
         self.gear.setStyleSheet("font-family:'Segoe Fluent Icons'; font-size:14px;")
         self.pin = btn("↗", self.float_toggle, hint="Float or dock")
-        row(l, self.mark, label("Freefall", "headline"), None, self.dot, self.status, self.pin, self.gear, gap=5)
+        self.model_hint = btn("", self.open_models, hint="Change provider or model")
+        self.history_btn = btn("History", self.open_history)
+        self.close_btn = btn("✕", self.hide, hint="Hide Freefall   Ctrl+Alt+F")
+        row(l, self.mark, label("Freefall", "title"), self.dot, self.status, None,
+            self.model_hint, self.history_btn, self.pin, self.gear, self.close_btn, gap=6)
         self.notice = frame()
         n = layout(self.notice, inset=8)
         self.problem = label("Start the local brain to ask a question.", "muted", True)
@@ -98,9 +102,9 @@ class Desk(Runtime):
         n.addWidget(self.model)
         l.addWidget(self.notice)
         self.ask = frame("ask")
-        self.ask.setFixedHeight(40)
+        self.ask.setFixedHeight(54)
         self.mic = btn("\ue720", name="mic", hint="Start hands-free listening")
-        self.mic.setFixedSize(28, 28)
+        self.mic.setFixedSize(34, 34)
         self.entry = Ask()
         self.entry.setMaxLength(4000)
         self.entry.setObjectName("entry")
@@ -108,15 +112,15 @@ class Desk(Runtime):
         self.entry.setAccessibleName("Ask Freefall")
         self.entry.installEventFilter(self)
         self.entry.returnPressed.connect(self.run)
-        self.run_btn = btn("↑", hint="Run")
-        h = layout(self.ask, True, 6, 5)
+        self.run_btn = btn("↑", name="run", hint="Run   Enter")
+        self.run_btn.setFixedSize(36, 36)
+        self.run_btn.setStyleSheet("font-size:20px;padding:0;border-radius:18px")
+        h = layout(self.ask, True, 10, 8)
         h.addWidget(self.mic)
         h.addWidget(self.entry, 1)
         h.addWidget(self.run_btn)
         l.addWidget(self.ask)
         self.hint = label("", "muted")
-        self.model_hint = btn("", self.open_settings, hint="Models and settings")
-        row(l, self.hint, None, self.model_hint)
         self.modes = QButtonGroup(self)
         self.mode_btns = {}
         seg = frame("segments")
@@ -128,7 +132,19 @@ class Desk(Runtime):
             self.mode_btns[key] = b
             h.addWidget(b, 1)
         self.mode_btns.get(self.s["mode"], self.mode_btns["view"]).setChecked(True)
-        l.addWidget(seg)
+        self.share = btn("Include window", name="seg", hint="Attach one window to your next typed question")
+        self.share.setCheckable(True)
+        self.share.setFixedWidth(114)
+        self.share.toggled.connect(self.update_drive_banner)
+        self.benchmark = btn("Benchmark", name="seg", hint="Use model planning for every Drive step")
+        self.benchmark.setCheckable(True)
+        self.benchmark.setFixedWidth(112)
+        self.benchmark.clicked.connect(self.toggle_benchmark)
+        seg.setFixedHeight(32)
+        self.seg = seg
+        self.emerg = btn("Ctrl+Alt+X", name="stop", hint="Emergency stop")
+        self.stop_btn = btn("■  Stop", name="stop")
+        row(l, seg, self.share, self.benchmark, None, self.hint, self.emerg, self.stop_btn)
         self.app_row = QWidget()
         h = layout(self.app_row, True)
         self.app_pick = QComboBox()
@@ -138,11 +154,10 @@ class Desk(Runtime):
         h.addWidget(self.refresh_btn)
         l.addWidget(self.app_row)
         self.drive_banner = label("", "muted", True)
+        self.drive_banner.setSizePolicy(QSizePolicy.Preferred,QSizePolicy.Fixed)
         l.addWidget(self.drive_banner)
-        line = frame()
-        line.setFixedHeight(1)
-        l.addWidget(line)
         self.activity = scroll(l)
+        self.activity_area = l.itemAt(l.count()-1).widget()
         self.confirm_box = frame()
         cb = layout(self.confirm_box, inset=9)
         self.explain = QPlainTextEdit()
@@ -154,13 +169,6 @@ class Desk(Runtime):
         row(cb, self.clock, None, btn("Cancel", self.cancel_confirm), self.allow)
         self.confirm_box.hide()
         l.addWidget(self.confirm_box)
-        self.emerg = btn("Ctrl+Alt+X", name="stop", hint="Emergency stop")
-        self.stop_btn = btn("■  Stop", name="stop")
-        sep = frame()
-        sep.setFixedHeight(1)
-        l.addWidget(sep)
-        row(l, btn("Settings", self.open_settings), btn("History", self.open_history),
-            None, self.emerg, self.stop_btn, gap=6)
         self.logs = QPlainTextEdit(self)
         self.logs.setMaximumBlockCount(500)
         self.logs.hide()
@@ -178,11 +186,7 @@ class Desk(Runtime):
         QApplication.instance().setStyleSheet(stylesheet(t))
         self.mark.setPixmap(icon(t).pixmap(19, 19))
         self.pill.dot.setStyleSheet("color:"+t.p.canopy.name())
-        if not self.preview and backdrop(self, t, True):
-            c = t.p.materialTint
-            self.panel.setStyleSheet(f"QFrame#panel{{background:rgba({c.red()},{c.green()},{c.blue()},{c.alpha()});}}")
-        else:
-            self.panel.setStyleSheet("")
+        self.panel.setStyleSheet("")
         self.controls()
 
     def eventFilter(self, obj, e):
@@ -215,15 +219,18 @@ class Desk(Runtime):
 
     def anchor(self):
         self.pin.setText("↙" if self.floating else "↗")
-        if self.floating and self.isVisible():
-            return
-        g = self.tray.geometry()
-        point = g.center() if g.isValid() else QCursor.pos()
-        screen = QApplication.screenAt(point) or QApplication.primaryScreen()
-        a = screen.availableGeometry()
-        self.resize(360, min(a.height()-16, 510 if self.active_task or not self.ready else 412))
-        x = point.x()-180 if g.isValid() else a.right()-368
-        self.move(max(a.left()+6, min(a.right()-366, x)), a.bottom()-self.height()-6)
+        screen = self.screen() if self.floating else QApplication.screenAt(QCursor.pos())
+        a = (screen or QApplication.primaryScreen()).availableGeometry()
+        expanded = not self.activity_area.isHidden()
+        self.panel.layout().activate()
+        self.layout().activate()
+        height = self.panel.layout().minimumSize().height() + 2
+        target = min(a.height()-24, max(height, 462 if expanded else 0))
+        if self.floating and getattr(self, "placed", False):
+            x, y = self.x(), min(self.y(), a.bottom()-target-10)
+        else:
+            x, y = a.center().x()-self.width()//2, a.bottom()-target-20
+        self.setGeometry(max(a.left(),min(a.right()-self.width(),x)),max(a.top(),y),self.width(),target)
 
     def toggle_panel(self):
         if self.isVisible():
@@ -235,17 +242,24 @@ class Desk(Runtime):
             self.entry.setFocus()
 
     def show(self):
+        if not self.preview and not self.isVisible():
+            self.track_foreground()
         if not self.isVisible() and (not self.floating or not getattr(self, "placed", False)):
             self.anchor()
             self.placed = True
         protect(self)
         super().show()
+        QTimer.singleShot(0,self.anchor)
 
     def mode_changed(self):
+        if self.mode()=="background" and self.s.get("cloud_mode")=="Cloud":
+            self.mode_btns["view"].setChecked(True)
         if self.mode() == "drive" and not self.s.get("allow_drive", True):
             self.mode_btns["view"].setChecked(True)
         m = self.mode()
         if m != self.last_mode:
+            self.listener.end()
+            self.share.setChecked(False)
             self.drive_ok = False
             self.history = []
             self.document=""
@@ -268,11 +282,37 @@ class Desk(Runtime):
         self.app_pick.addItems(names)
         self.app_pick.setCurrentIndex(self.app_pick.findText(cur))
 
+    def toggle_benchmark(self, enabled):
+        self.s["benchmark_planner"] = bool(enabled)
+        self.save()
+        self.update_drive_banner()
+
     def update_drive_banner(self):
-        self.drive_banner.setText({"view": "Answers only. You do the clicking.",
-            "background": "Works in one app. Your pointer stays put.",
-            "drive": "Drive active  ·  Esc twice to stop" if self.drive_ok else
-                     "Uses your mouse and keyboard. Move to take over."}[self.mode()])
+        drive = self.mode() == "drive"
+        cloud = self.s.get("cloud_mode") == "Cloud"
+        self.benchmark.setVisible(drive)
+        self.benchmark.setChecked(bool(self.s.get("benchmark_planner")))
+        self.benchmark.setText("✓ Benchmark" if self.benchmark.isChecked() else "Benchmark")
+        self.share.setVisible(cloud and self.mode()=="view")
+        self.share.setText("✓ Window" if self.share.isChecked() else "+ Window")
+        self.share.setFixedWidth(91)
+        if not self.pending_q:
+            self.entry.setPlaceholderText("What should I do on your computer?" if drive else
+                "Ask about this window…" if self.share.isChecked() else "Ask a question…" if self.mode()=="view" else "Describe a task…")
+        self.drive_banner.setText("Model benchmark · A fresh window image for each planning turn" if
+            drive and cloud and self.s.get("benchmark_planner") else
+            "Drive uses your mouse and keyboard. Press Esc twice to stop." if drive else
+            "One window image with your next typed question. Voice uses audio only." if self.share.isChecked() else
+            "Text only · Add a window to ask about your screen." if cloud else
+            "Answers only. You do the clicking." if self.mode()=="view" else "Works in one app without moving the pointer.")
+        if cloud and not self.inference_ready():
+            self.drive_banner.setText("Cloud sharing paused")
+        elif self.direct_gemini():
+            owner = "Foundry" if self.s.get("cloud_provider")=="foundry" else "Gemini"
+            self.drive_banner.setText(("Auto Drive" if self.automatic_drive() else "Drive") +
+                f"   ·   {owner} receives task windows and labels   ·   Esc twice to stop" if drive else
+                f"{owner} receives your question and one window image." if self.share.isChecked() else
+                f"{owner} receives text only. Add a window to share an image.")
         self.tray.setIcon(icon(self.theme, "working" if self.drive_ok else "idle"))
 
     def can_run(self):
@@ -297,46 +337,95 @@ class Desk(Runtime):
     def controls(self):
         live = bool(self.handsfree.mic)
         busy = bool(self.task)
+        listening = self.listener.active
         locked = busy or self.recording or bool(self.pending_q)
-        self.run_btn.setEnabled(self.ready and not busy and not self.recording and not live)
-        self.stop_btn.setEnabled(busy or bool(self.pending_q))
-        self.emerg.setVisible(self.drive_ok)
-        self.mic.setEnabled(live or self.ready and not busy and not self.recording)
+        self.run_btn.setEnabled(self.inference_ready() and not busy and not self.recording and not live)
+        self.benchmark.setEnabled(not locked)
+        self.share.setEnabled(not locked)
+        self.stop_btn.setVisible(busy or bool(self.pending_q) or self.cloud_mic is not None or self.cloud_sound is not None or listening)
+        self.stop_btn.setEnabled(busy or bool(self.pending_q) or self.cloud_mic is not None or self.cloud_sound is not None or listening)
+        self.emerg.setVisible(self.drive_ok and not self.automatic_drive())
+        gemini_voice = self.gemini_voice_ready()
+        self.mic.setEnabled(listening or live or (gemini_voice and not busy) or
+                            (self.s.get("cloud_mode") != "Cloud" and self.ready and not busy and not self.recording))
+        self.mic.setProperty("recording",self.recording or listening)
+        self.mic.style().polish(self.mic)
         self.model.setEnabled(not locked)
         self.gear.setEnabled(not locked)
         self.model_hint.setEnabled(not locked)
         self.app_row.setEnabled(not locked)
         for k, b in self.mode_btns.items():
             b.setEnabled(not locked and (k != "drive" or self.s.get("allow_drive", True)))
-        self.notice.setVisible(not self.ready)
+        cloud = self.s.get("cloud_mode") == "Cloud"
+        self.mode_btns["background"].setVisible(not cloud)
+        self.seg.setFixedWidth(146 if cloud else 244)
+        self.notice.setVisible(not self.inference_ready())
+        self.app_row.setVisible(not cloud and (self.mode()=="background" or bool(self.s.get("private"))))
+        self.model.setVisible(not cloud)
+        self.power.setVisible(not cloud)
         self.power.setText("Stop" if self.host else "Retry")
-        self.power.setEnabled(not locked)
-        self.problem.setText("Starting the local brain…" if self.host else "Brain not connected. Check the local model.")
+        self.power.setEnabled(not locked and (self.host is not None or self.s.get("cloud_mode") != "Cloud"))
+        self.problem.setText("Cloud sharing is disabled. Check Privacy or Models in Settings." if cloud else "Starting the local brain…" if self.host else "Brain not connected. Check the local model.")
         self.status.setStyleSheet("")
         word = ("Listening" if self.recording else "Waiting for you" if self.pending_q or self.confirmation
-                else "Working" if busy else "Ready" if self.ready else "Connecting" if self.host else "Not connected")
+                else "Working" if busy else "Ready" if self.inference_ready() else "Connecting" if self.host else "Not connected")
         if live and not busy and not self.confirmation:
             word="Paused" if self.handsfree.paused else "Transcribing" if self.handsfree.final else "Listening"
+        if cloud and word=="Ready" and not self.preview:
+            from ffdrive.cloud import credential, endpoint, CloudError, valid_model
+            code = self.s.get("cloud_provider")
+            try:
+                if not valid_model(self.s.get("cloud_models",{}).get(code)):
+                    word = "Pick model"
+                elif not credential(code, endpoint(code,self.s.get("cloud_endpoints",{}).get(code,""))):
+                    word = "Add key"
+            except (KeyError,OSError,CloudError):
+                word = "Check setup"
+        if listening:
+            word = self.listener.state if not busy else "Working · Mic on"
         self.status.setText(word)
         p = self.theme.p
         self.dot.setStyleSheet("color:"+(p.hold if self.pending_q or self.confirmation else
-            p.canopy if busy or self.recording else p.landed if self.ready else p.ink3).name())
+            p.canopy if busy or self.recording else p.landed if word=="Ready" else p.ink3).name())
         key = self.s.get("talk_key", 32)
         self.hint.setText("Hold Ctrl+Alt+" + ("Space" if key == 32 else chr(key)) + " to talk")
-        if live:
+        if self.continuous_enabled() or listening:
+            shortcut="Ctrl+Alt+"+("Space" if key==32 else chr(key))
+            self.hint.setText(("Mic on" if listening else "Start live")+
+                              ("" if getattr(self,"talk_unavailable",False) else "   ·   "+shortcut))
+            self.mic.setToolTip("End live listening" if listening else "Start continuous listening · "+("Each phrase goes to Azure until stopped" if self.live_engine()=="whisper" else "Audio streams to Google until stopped"))
+            self.mic.setAccessibleName(self.mic.toolTip())
+        elif gemini_voice:
+            self.hint.setText("Click mic to finish" if self.recording else ("Foundry Whisper" if self.s.get("cloud_provider")=="foundry" else "Gemini Live") + "   ·   Ctrl+Alt+" + ("Space" if key == 32 else chr(key)))
+            if getattr(self,"talk_unavailable",False):
+                self.hint.setText("Click the mic to talk")
+            self.mic.setToolTip("Finish and send voice" if self.recording else "Record with Foundry Whisper" if self.s.get("cloud_provider")=="foundry" else "Record with Gemini Live")
+        elif cloud:
+            self.hint.setText("Type a command")
+        elif live:
             self.hint.setText("Mic on  ·  Speak to interrupt")
         elif not self.recording:
             self.hint.setText("Click mic for hands-free")
-        self.model_hint.setText((self.loaded_model or self.s["model"])+"  ·  Local")
+        self.hint.setVisible(not busy and not self.pending_q and (not self.drive_ok or self.automatic_drive()) and (cloud or self.mode()!="drive"))
+        self.mic.setVisible(not cloud or gemini_voice or live)
+        cloud_mode = self.s.get("cloud_mode", "Local")
+        if cloud or (cloud_mode=="Hybrid" and self.mode()=="view" and not self.s.get("private") and not self.s.get("redact_typing")):
+            model = self.s.get("cloud_models", {}).get(self.s.get("cloud_provider"))
+            title = "Gemini Helium" if model == "gemini-helium" else model or "Select model"
+            self.model_hint.setText(self.fontMetrics().elidedText(title,Qt.ElideRight,133)+"  ▾")
+            self.model_hint.setToolTip(f"{cloud_mode} · {model or 'Select model'}")
+        else:
+            self.model_hint.setText((self.loaded_model or self.s["model"])+"  ·  Local")
+        self.update_drive_banner()
+        if listening:
+            self.drive_banner.setText(("Phrases go to Azure" if self.live_engine()=="whisper" else "Live audio to Gemini")+"   ·   Say “stop” to cancel or “stop listening” to mute")
+        self.anchor()
         self.overlay.state("listening" if self.recording else "waiting" if self.pending_q or self.confirmation
                            else "working" if busy else "idle")
 
     def begin_task(self, task):
         self.active_task = task
         self.overlay.clear()
-        self.resize(360,min(548,self.screen().availableGeometry().height()-16))
-        if not self.floating:
-            self.anchor()
         self.steps = []
         self.result = None
         self.answer = ""
@@ -351,6 +440,8 @@ class Desk(Runtime):
     def render(self):
         l = self.activity
         clear(l)
+        self.activity_area.setVisible(bool(self.result or self.answer or self.active_task))
+        self.anchor()
         self.elapsed = None
         if self.result or self.answer:
             section, answer = self.result or ("Answer", self.answer)
@@ -369,12 +460,14 @@ class Desk(Runtime):
             l.addWidget(label("Now" if running else "Steps","section"))
             card = Timeline(self.theme)
             inner = layout(card,inset=10,gap=0)
-            title = label(self.fontMetrics().elidedText(self.active_task,Qt.ElideRight,188 if running else 286),"headline")
+            title = label(self.fontMetrics().elidedText(self.active_task,Qt.ElideRight,345 if running else 430),"headline")
             title.setToolTip(self.active_task)
             stop = btn("■  Stop",self.stop_task,"stop")
-            stop.setVisible(bool(running))
             stop.setStyleSheet("QPushButton#stop {background:"+self.theme.p.surface.name()+";border-radius:11px;padding:3px 8px}")
             row(inner,(title,1),self.elapsed,stop)
+            # Only once it has a parent: showing it earlier opens a stray window that takes
+            # the foreground from the app being controlled.
+            stop.setVisible(bool(running))
             inner.addSpacing(8)
             steps = list(self.steps)
             if self.task and not self.result:
@@ -382,32 +475,11 @@ class Desk(Runtime):
                               "Waiting for you" if self.confirmation else "Working…", ""))
             for state, line, duration in steps:
                 role = "headline" if state in ("active","waiting") else "muted" if state=="todo" else ""
-                text = label(self.fontMetrics().elidedText(line,Qt.ElideRight,212),role)
+                text = label(self.fontMetrics().elidedText(line,Qt.ElideRight,384),role)
                 text.setFixedHeight(24)
                 text.setToolTip(line)
                 row(inner,Glyph(self.theme,state),(text,1),label(duration,"mono"))
             l.addWidget(card)
-        row(l, label("Recent", "section"), None, btn("See all", self.open_history))
-        recent = self.samples if self.preview else list(runs(4))
-        count = 0
-        for events in recent:
-            first, last = events[0], events[-1]
-            if last.get("ev") != "result":
-                continue
-            name = str(first.get("task") or "Local task")
-            ago = max(0, time.time()-last.get("t", 0))
-            when = (str(max(1, int(ago/60)))+" m" if ago < 3600 else str(int(ago/3600))+" h"
-                    if ago < 86400 else datetime.fromtimestamp(last.get("t",0)).strftime("%a"))
-            b = btn(self.fontMetrics().elidedText(name.replace("\n"," "), Qt.ElideRight, 233),
-                    lambda e=events: self.open_history(e))
-            b.setStyleSheet("text-align:left;")
-            row(l, Glyph(self.theme, "done" if last.get("status")=="done" else "failed"),
-                (b, 1), label(when, "mono"))
-            count += 1
-            if count == 3:
-                break
-        if not count:
-            l.addWidget(label("Nothing yet. Ask for something above.", "muted"))
         l.addStretch()
 
     @property
@@ -422,6 +494,9 @@ class Desk(Runtime):
                                   ("Show me the search field", 7200), ("Open Notepad", 14400)]]
 
     def dismiss(self):
+        if not self.task and not self.pending_q:
+            self.active_task = ""
+            self.steps = []
         self.answer = ""
         self.result = None
         self.render()
@@ -468,6 +543,9 @@ class Desk(Runtime):
         self.decide(False)
 
     def stop_task(self,checked=False,*,voice=False):
+        if not voice:
+            self.listener.end()
+        self.stop_gemini_audio()
         if not voice:
             self.handsfree.cancel()
         self.cancel_confirm()
@@ -534,23 +612,38 @@ class Desk(Runtime):
                     (e.get("routed") is True and "verified" in answer.lower() and "unverified" not in answer.lower()))
                 title = ("Answer" if self.task_kind == "view" and st == "done" else
                          "Done (verified)" if verified else {"done":"Done", "unverified":"Not verified",
-                         "stopped":"Stopped"}.get(st, "What happened"))
+                         "stopped":"Stopped", "blocked":"Blocked"}.get(st, "What happened"))
                 self.result = (title, answer)
+                calls = e.get("calls")
+                if calls is not None and self.task_kind == "drive":
+                    done = e.get("actions") or 0
+                    by = {"windows":"Windows shortcut", "model":"Gemini planning" if self.s.get("cloud_provider")=="gemini"
+                          else "Model planning", "mixed":"Shortcut and model"}.get(e.get("planned_by"), "Drive")
+                    self.steps.append(("done" if st=="done" else "waiting",
+                        f"{by} · {calls} model call{'' if calls==1 else 's'}" + (f" · {done} input action{'' if done==1 else 's'} sent" if done else ""),
+                        f"{e['total_ms']/1000:.1f} s" if e.get("total_ms") else ""))
                 if self.task_kind == "view" and st == "done" and self.s.get("drawing",True):
                     self.overlay.draw(dict(shape="answer", text=answer))
                 self.overlay.state("done" if st == "done" else "error")
+        elif ev=="phase":
+            self.pill.text.setText(("Mic on · " if self.listener.active else "")+str(e.get("phase"))+"   ·   Esc twice to stop")
+            return
+        elif ev=="cloud_usage":
+            self.steps.append(("done", f"{e.get('model','Cloud')} · {e.get('role','inference')}",
+                               f"{e.get('prompt_n') or 0} in / {e.get('gen_n') or 0} out"))
         elif ev in ("action","verify","infer","route","bg"):
             value = e.get("p")
             status = e.get("status", "ok")
             line = str(e.get("line") or e.get("label") or e.get("msg") or
-                       ("Checked the screen" if ev=="verify" else "Planned the next step"))
+                       ("Checked the screen" if ev=="verify" else "Next step" if ev=="infer" else "Windows shortcut"))
             if ev == "verify":
                 line += " · " + (f"{value:.0%}" if value is not None else "no verdict")
             if e.get("why"):
                 line += " · "+str(e["why"])
             self.steps.append(("done" if status=="ok" else "waiting" if status=="stale" else "failed",
                                line, f"{e['ms']/1000:.1f} s" if e.get("ms") else ""))
-            self.pill.text.setText("Drive active   ·   "+self.fontMetrics().elidedText(line, Qt.ElideRight, 210))
+            owner = self.s.get("cloud_provider","Cloud") if self.s.get("cloud_mode")=="Cloud" else "Drive"
+            self.pill.text.setText(("Mic on · " if self.listener.active else "")+owner+"   ·   "+self.fontMetrics().elidedText(line, Qt.ElideRight, 210))
         else:
             return
         self.render()
@@ -566,11 +659,15 @@ class Desk(Runtime):
         self.task = None
         self.handsfree.task_done()
         self.task_kind = ""
-        self.pill.hide()
+        if not self.listener.active:
+            self.pill.hide()
         self.controls()
         if self.result:
             self.overlay.state("error" if self.result[0]=="What happened" else "waiting" if self.pending_q else "done")
         self.render()
+        if self.listener.active:
+            self.listener.finished()
+            return
         if not self.closing and not self.handsfree.mic:
             self.show()
             if self.pending_q:
@@ -605,12 +702,20 @@ class Desk(Runtime):
             self.result = None
         self.render()
 
-    def open_settings(self):
+    def open_models(self):
+        self.open_settings(2)
+
+    def open_settings(self, page=0):
         if self.task or self.recording or self.pending_q:
             return
+        self.listener.end()
         from .pages import Settings
-        Settings(self).exec()
+        dialog = Settings(self)
+        dialog.nav.setCurrentRow(int(page))
+        dialog.exec()
+        self.mode_changed()
 
     def open_history(self, selected=None):
+        self.listener.end()
         from .pages import History
         History(self, selected).exec()

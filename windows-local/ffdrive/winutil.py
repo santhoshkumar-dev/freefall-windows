@@ -252,13 +252,34 @@ def _move_input(x: float, y: float) -> _INPUT:
     return i
 
 
+last_glide = None
+
+
 def glide(x: float, y: float, *, speed_px_s: float = 2600.0, min_s: float = 0.12, max_s: float = 0.45,
           should_stop=None) -> bool:
-    """Move the real cursor visibly to (x, y) along an eased path. Returns False if stopped."""
+    """Move the real cursor visibly to (x, y) along an eased path.
+
+    Returns False if stopped, if Windows refused the input, or if the cursor is not
+    where it was sent. last_glide holds what the OS cursor actually did."""
+    global last_glide
     sx, sy = cursor()
     dist = math.hypot(x - sx, y - sy)
+    trace = last_glide = dict(start=(sx, sy), target=(round(x), round(y)), path=[], sent=True, landed=None)
+
+    def arrive():
+        # SendInput is asynchronous: give the cursor a moment to reach the last point.
+        end = time.perf_counter() + .1
+        while True:
+            at = trace["landed"] = cursor()
+            if math.hypot(at[0] - x, at[1] - y) <= 3:
+                return True
+            if time.perf_counter() > end:
+                return False
+            time.sleep(.005)
+
     if dist < 2:
-        return _send([_move_input(x, y)])
+        trace["sent"] = _send([_move_input(x, y)])
+        return trace["sent"] and arrive()
     dur = max(min_s, min(max_s, dist / speed_px_s))
     steps = max(6, int(dur / 0.008))
     t0 = time.perf_counter()
@@ -267,12 +288,17 @@ def glide(x: float, y: float, *, speed_px_s: float = 2600.0, min_s: float = 0.12
             return False
         f = i / steps
         e = 1 - (1 - f) ** 3  # ease-out cubic
-        _send([_move_input(sx + (x - sx) * e, sy + (y - sy) * e)])
+        if not _send([_move_input(sx + (x - sx) * e, sy + (y - sy) * e)]):
+            trace["sent"] = False
+            return False
+        at = cursor()
+        if not trace["path"] or trace["path"][-1] != at:
+            trace["path"].append(at)
         target = t0 + dur * f
         delay = target - time.perf_counter()
         if delay > 0:
             time.sleep(delay)
-    return True
+    return arrive()
 
 
 def chord(vk_mod: int, vk: int) -> bool:

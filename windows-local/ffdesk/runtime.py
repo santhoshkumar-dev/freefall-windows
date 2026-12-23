@@ -37,6 +37,7 @@ user32 = ctypes.windll.user32
 from ffdrive.profiles import PROFILES, IDS, migrate, choose
 
 DEFAULTS = {
+    "cloud_mode":"Local", "cloud_provider":"gemini", "cloud_models":{"gemini":"gemini-helium"},
     "model": "smart", "mode": "drive", "topmost": True, "takeover": "pause", "strict": False,
     "voice_autorun": False, "redact_typing": False, "log_runs": False, "auto_background": True,
     "max_edge_fast": 1024, "max_edge_smart": 1024, "max_turns": 14, "seconds": 240, "router": True,
@@ -45,6 +46,22 @@ DEFAULTS = {
 
 from .theme import protect as exclude_from_capture
 from .common import icon, label
+def record_lost_result(pid, mode, code, stopped, folder=None):
+    """The host died without a result. Close its run log so the run is never left open-ended."""
+    from ffdrive import bench
+    try:
+        campaign = bench.load()
+    except bench.BenchError:
+        campaign = None
+    folder = folder or (campaign.logs if campaign and campaign.logs else ROOT / "logs" / "runs")
+    logs = sorted(folder.glob(f"*-{pid}-{mode}.jsonl"), key=lambda path: path.stat().st_mtime)
+    if logs:
+        with logs[-1].open("a", encoding="utf-8") as out:
+            out.write(json.dumps(dict(ev="result", t=round(time.time(), 3), task_id=pid, source="watchdog",
+                status="stopped" if stopped else "incomplete", reason="host_exit", path=str(code),
+                summary="No result was reported")) + "\n")
+
+
 def load_settings() -> dict:
     try:
         return migrate({**DEFAULTS, **json.loads(SETTINGS_FILE.read_text("utf-8-sig"))})
@@ -67,6 +84,8 @@ class Pill(QWidget):
         super().__init__(None, Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.desk = desk
+        self.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.setWindowFlag(Qt.WindowDoesNotAcceptFocus,True)
         box = QFrame(self)
         box.setObjectName("panel")
 
@@ -77,7 +96,7 @@ class Pill(QWidget):
         self.text = QLabel("Drive active    ·    Esc twice to stop")
         self.text.setTextFormat(Qt.PlainText)
         self.text.setMinimumWidth(260)
-        stop = QPushButton("Stop  (Esc Esc)")
+        self.stop_button = stop = QPushButton("Stop  Ctrl+Alt+X")
         stop.setObjectName("emergency")
         stop.clicked.connect(desk.emergency_stop)
         lay.addWidget(self.dot)
@@ -117,27 +136,32 @@ class Dialog(QDialog):
         round_corners(self)
 
 
+# Gemini Live listens for both. With Foundry, the Whisper deployment on the same Azure resource is the backup,
+# and it also handles single recordings.
+VOICE_PROVIDERS = ("gemini", "foundry")
 VOICE_HINT = "Open Notepad. Open Gmail in Edge. Open YouTube Music in Edge. Calculator, File Explorer, new tab."
 
 
 class DriveConsent(Dialog):
     def __init__(self, parent):
         super().__init__(parent, "Allow Drive mode for this session?")
+        sharing = (("Foundry receives task window images and control labels when needed. The Azure account may be charged." if parent.s.get("cloud_provider")=="foundry" else "Gemini receives task window images and control labels when needed. Google may charge for each call.") if parent.direct_gemini() else "Approved tasks can share window images and visible labels with your cloud provider."
+                   if parent.s.get("cloud_mode")=="Cloud" else "Drive uses your local model on this PC.")
         msg = QLabel(
-            "Freefall will move your real mouse pointer and type with your keyboard in the apps on your screen, "
-            "so you can watch it work.\n\n"
+            "Freefall can move the pointer, click and type in your apps.\n\n"
             "•  Auto can send verified self-addressed drafts and save requested downloads. Other sensitive actions require review.\n"
             "•  It never operates UAC prompts, password or credential windows, command shells or admin windows.\n"
-            "•  Screenshots and typed text go only to the local model on this PC (127.0.0.1).\n"
+            f"•  {sharing}\n"
             "•  Press Esc twice, click Stop, or use the Emergency stop hotkey (Ctrl+Alt+X) to stop instantly. "
             "Taking over the mouse or keyboard interrupts it.\n\n"
             "Close windows with private information you don't want the model to see.")
+        msg.setTextFormat(Qt.PlainText)
         msg.setWordWrap(True)
         msg.setMinimumWidth(460)
         self.lay.addWidget(msg)
         if getattr(getattr(parent,"handsfree",None),"mic",None):
             self.lay.addWidget(QLabel('Say “I authorize Freefall Drive” or “Cancel”.'))
-        self.ok = QCheckBox("I authorise Freefall to control my mouse and keyboard until I end this session")
+        self.ok = QCheckBox("Allow mouse and keyboard control for this session")
         self.lay.addWidget(self.ok)
         row = QHBoxLayout()
         no = QPushButton("Not now")
@@ -204,6 +228,7 @@ class Bus(QObject):
     host_line = Signal(str)
     host_done = Signal(int)
     task_done = Signal(int)
+    cloud_done = Signal(object, int, object, object)
     gpu = Signal(str)
     transcript = Signal(int,str)
     note = Signal(str, str)
@@ -226,6 +251,9 @@ class Runtime(QWidget):
         self.generation=0
         self.task = None          # current task process (Drive host or Background client)
         self.task_kind = ""
+        self.cloud_usage = {}
+        self.cloud_mic = None
+        self.cloud_sound = None
         self.ready = False
         self.key = ""
         self.loaded_model = None
@@ -234,6 +262,8 @@ class Runtime(QWidget):
         self.recording = False
         from .handsfree import Session
         self.handsfree=Session(self,self.voice_hint)
+        from .continuous import Continuous
+        self.listener=Continuous(self)
         self.prev_fg = 0
         self.t_start = 0.0
         self.closing = False
@@ -249,9 +279,11 @@ class Runtime(QWidget):
     def _wire(self):
         b = self.bus
         b.line.connect(self.on_event)
+        b.line.connect(self.on_cloud_usage)
         b.host_line.connect(self.on_host_line)
         b.host_done.connect(self.on_host_done)
         b.task_done.connect(self.on_task_done)
+        b.cloud_done.connect(self.finish_cloud)
         b.gpu.connect(self.gpu.setText)
         b.transcript.connect(self.on_transcript)
         b.note.connect(self.note)
@@ -263,7 +295,7 @@ class Runtime(QWidget):
         self.model.currentIndexChanged.connect(self.change_model)
         self.modes.buttonClicked.connect(lambda _: self.mode_changed())
         self.refresh_btn.clicked.connect(self.refresh_apps)
-        self.mic.clicked.connect(self.handsfree.toggle)
+        self.mic.clicked.connect(self.toggle_microphone)
         self.gear.clicked.connect(self.open_settings)
         self.gpu_timer = QTimer(self, interval=4000, timeout=self.poll_gpu)
         self.gpu_timer.start()
@@ -345,6 +377,8 @@ class Runtime(QWidget):
             self.start_services()
 
     def start_services(self, failed=()):
+        if self.s.get("cloud_mode") == "Cloud":
+            return
         if self.host or self.closing:
             return
         self.failed_profiles = tuple(failed)
@@ -402,9 +436,9 @@ class Runtime(QWidget):
         elif line == "READY" and self.loaded_model:
 
             self.ready = True
-            self.status.setText("● Ready · local")
+            self.status.setText("● Ready · local services")
 
-            self.note(f"Ready in {time.monotonic() - self.load_t:.0f} s. Everything runs on this PC.", "ok")
+            self.note(f"Ready in {time.monotonic() - self.load_t:.0f} s. Cloud requests require your approval.", "ok")
             self.controls()
             if self.loaded_model != self.s["model"]:
                 self.note(f"Preferred model unavailable. Using {self.loaded_model} locally.", "warn")
@@ -495,7 +529,7 @@ class Runtime(QWidget):
 
     # ---- GPU
     def poll_gpu(self):
-        if getattr(self, "_gpu_busy", False):
+        if self.s.get("cloud_mode") == "Cloud" or getattr(self, "_gpu_busy", False):
             return
         self._gpu_busy = True
 
@@ -524,10 +558,12 @@ class Runtime(QWidget):
 
     def run(self, text: str | None = None):
         task = (text if isinstance(text, str) else self.entry.toPlainText()).strip()
-        if not task or not self.ready or self.task or self.recording or not self.can_run():
+        if not task or not self.inference_ready() or self.task or self.recording or not self.can_run():
             return
         if len(task) > 4000:
             self.note("Please keep the request under 4,000 characters.", "warn")
+            return
+        if self.start_cloud(task):
             return
         from ffdrive.intent import correct
         from ffdrive import documents
@@ -582,8 +618,257 @@ class Runtime(QWidget):
             self.run_host(task, m)
         self.controls()
 
-    def run_host(self, task: str, mode: str, *, launch_only: bool = False):
-        model = self.loaded_model
+    def direct_gemini(self):
+        return (self.s.get("cloud_mode")=="Cloud" and self.s.get("cloud_provider") in VOICE_PROVIDERS
+                and self.s.get(self.s["cloud_provider"]+"_direct_tasks") is True   # a separate yes per destination
+                and not self.s.get("private") and not self.s.get("redact_typing"))
+
+    def automatic_drive(self):
+        return (self.direct_gemini() and self.s.get("gemini_auto_drive") is True
+                and self.mode()=="drive" and self.s.get("allow_drive",True)
+                and not getattr(self,"emergency_unavailable",False))
+
+    def inference_ready(self):
+        if self.s.get("cloud_mode") == "Cloud":
+            return self.mode() in ("view", "drive") and not self.s.get("private") and not self.s.get("redact_typing")
+        return self.ready or (self.mode() == "view" and self.s.get("cloud_mode") == "Hybrid"
+                              and not self.s.get("private") and not self.s.get("redact_typing"))
+
+    def start_cloud(self, text):
+        """Route an explicitly approved cloud request without starting a local model."""
+        from ffdrive.cloud import PROVIDERS, permits_text, valid_model, endpoint, CloudError
+        from ffdrive.cloud_drive import named_apps
+        from ffdrive import winutil
+        from .common import Sheet, btn, row
+
+        mode = self.s.get("cloud_mode", "Local")
+        desk_mode = self.mode()
+        if mode not in ("Cloud", "Hybrid") or self.s.get("private") or self.s.get("redact_typing"):
+            return False
+        if desk_mode == "background" or (mode == "Hybrid" and desk_mode == "drive"):
+            return False
+        drive = desk_mode == "drive"
+        attached = mode=="Cloud" and not drive and self.share.isChecked()
+        previous = self.continuation_for(text) if drive else None
+        if previous:
+            from ffdrive.intent import fill_answer
+            text = fill_answer(previous[0], previous[1], text)
+        if not permits_text(text):
+            self.note("Remove credentials or sensitive financial details before sending.", "warn")
+            return True
+        window = winutil.foreground()
+        self.track_foreground()
+        if self.prev_fg and not user32.IsWindow(self.prev_fg):
+            self.prev_fg = 0
+        original_focus = self.prev_fg
+        source = winutil.info(original_focus) if original_focus else None
+        if (winutil.input_desktop().lower() != "default" or
+                any(w and (winutil.protected_reason(w) or winutil.AUTH_TITLE.search(w.title))
+                    for w in (window, source) if w and w.pid != os.getpid())):
+            self.note("Cloud sharing is blocked while a protected window is active.", "warn")
+            return True
+
+        provider = self.s.get("cloud_provider")
+        model = self.s.get("cloud_models", {}).get(provider)
+        if provider not in PROVIDERS or not valid_model(model):
+            self.note("Choose a cloud provider and model in Settings → Models.", "warn")
+            return True
+        if (drive or attached) and PROVIDERS[provider].protocol in ("cohere", "perplexity"):
+            self.note("Choose a provider and model with image support for Cloud Drive.", "warn")
+            return True
+        try:
+            base = endpoint(provider, self.s.get("cloud_endpoints", {}).get(provider, ""))
+            from ffdrive.cloud import credential
+            if not credential(provider,base):
+                self.note("Save your API key in Settings → Models first.", "warn")
+                return True
+        except CloudError as exc:
+            self.note(str(exc), "warn")
+            return True
+
+        self.generation += 1
+        generation = self.generation
+        if drive and not self.drive_ok:
+            if not self.automatic_drive() and not DriveConsent(self).exec():
+                return True
+            if generation != self.generation:
+                return True
+            self.drive_ok = True
+            self.update_drive_banner()
+
+        if attached and (not source or not source.exe or source.pid==os.getpid()):
+            self.note("Switch to the window you want to share, then press Ctrl+Alt+F.", "warn")
+            return True
+        name = PROVIDERS[provider].name
+        destination = base if not PROVIDERS[provider].base else name
+        if provider == "openrouter":
+            destination += " and the model host it routes to"
+        apps = named_apps(text) if drive else set()
+        if drive and source:
+            if source.exe:
+                apps.add(source.exe)
+        if drive and not apps:
+            self.note("Select a foreground app or name the app you want Cloud Drive to use.", "warn")
+            return True
+        disclosure = (f"Send the request, visible control labels and redacted window screenshots to {destination} "
+                      f"using {model}? Screenshots may show visible document contents. "
+                      f"Approved apps: {', '.join(sorted(apps))}. Multiple calls may be billed."
+                      if drive else f"Send the text below to {destination} using {model}? The provider may charge.")
+        if attached:
+            disclosure = (f"Send one image of {source.exe} and your question to {destination} using {model}? "
+                          "Visible documents may be included. This request may be billed.")
+            from ffdrive.cloud_drive import window_ticket
+            ticket = window_ticket(source)
+        if not self.direct_gemini():
+            prompt = Sheet(self, "Review Drive task" if drive else "Ask about this window" if attached else "Review question", 506, 334)
+            prompt.lay.addWidget(label(disclosure, wrap=True))
+            preview = QPlainTextEdit(text)
+            preview.setReadOnly(True)
+            prompt.lay.addWidget(preview)
+            row(prompt.lay, btn("Cancel", prompt.reject), None, btn("Start task" if drive else "Send once", prompt.accept, "run"))
+            QTimer.singleShot(20000, prompt.reject)
+            if not prompt.exec():
+                return True
+        if self.generation != generation or self.mode() != desk_mode or not self.can_run():
+            return True
+        self.track_foreground()
+        source = winutil.info(original_focus) if original_focus else None
+        if (self.prev_fg != original_focus or winutil.input_desktop().lower() != "default"
+                or (original_focus and (not source or winutil.protected_reason(source)
+                                        or winutil.AUTH_TITLE.search(source.title)))):
+            self.note("The active window changed. Run the request again.", "warn")
+            return True
+        if drive:
+            self.begin_task(text)
+            self.pending_q = None
+            self.entry.clear()
+            self.handsfree.previous = ""
+            self.last_task = self.last_request = text
+            self.t_start = time.monotonic()
+            try:
+                self.run_host(text, "drive", cloud=(provider, model, base, apps))
+            except OSError:
+                self.note("Could not start the Cloud Drive executor.", "err")
+            self.controls()
+            return True
+        job = {"kind": "answer", "provider": provider,
+               "endpoint": base, "model": model, "text": text}
+        if attached:
+            if not source or ticket != window_ticket(source):
+                self.note("The window changed. Review it before sharing again.", "warn")
+                return True
+            job.update(kind="window", ticket=ticket)
+            self.share.setChecked(False)
+        self.run_cloud_job(job, generation, original_focus, text, name)
+        return True
+
+    def run_cloud_job(self, job, generation, original_focus, display, name):
+        try:
+            proc = sp.Popen([str(BRAIN_PY), "-I", "-B", str(ROOT / "ffdrive/cloud_worker.py")],
+                            stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.DEVNULL, encoding="utf8",
+                            creationflags=NOWIN, cwd=str(ROOT))
+        except OSError:
+            self.note("Could not start the cloud worker.", "err")
+            return
+        self.begin_task(display)
+        self.entry.clear()
+        self.handsfree.previous = ""
+        self.task, self.task_kind = proc, "cloud"
+        self.render()
+        self.task_status.setText(f"● Waiting for {name}…")
+        self.controls()
+
+        def read():
+            try:
+                limit = 40 if job["kind"] == "voice" else 65
+                output, _ = proc.communicate(json.dumps(job) + "\n", timeout=limit)
+                result = json.loads(output)
+            except sp.TimeoutExpired:
+                proc.kill()
+                proc.communicate()
+                result = {"error": "Cloud inference timed out. The provider may still charge for it."}
+            except (ValueError, OSError):
+                result = {"error": "Cloud inference stopped or failed."}
+            context = {key: value for key, value in job.items() if key != "audio"}
+            self.bus.cloud_done.emit(proc, generation, context, (result, original_focus))
+
+        threading.Thread(target=read, daemon=True).start()
+
+    def record_cloud_usage(self, meters):
+        for field, value in meters.items():
+            self.cloud_usage[field] = self.cloud_usage.get(field, 0) + value
+        if meters:
+            totals = self.s.setdefault("cloud_usage", {})
+            for period, date in (("daily", time.strftime("%Y-%m-%d")), ("monthly", time.strftime("%Y-%m"))):
+                total = totals.get(period, {})
+                if total.get("date") != date:
+                    total = totals[period] = {"date": date}
+                for field, value in meters.items():
+                    total[field] = total.get(field, 0) + value
+            self.save()
+
+    def on_cloud_usage(self, event):
+        if event.get("ev") == "cloud_usage":
+            self.record_cloud_usage(event.get("usage", {}))
+
+    def finish_cloud(self, proc, generation, job, outcome):
+        if self.task is not proc:
+            return
+        result, original_focus = outcome
+        self.record_cloud_usage(result.get("usage", {}))
+        if self.generation != generation or self.closing or self.handsfree.interrupted is not None:
+            self.on_task_done(1)
+            return
+        error = result.get("error")
+        if (error and job["kind"] == "answer" and self.s.get("cloud_mode") != "Cloud"
+                and self.s.get("cloud_local_fallback")
+                and self.ready and self.mode() == "view"):
+            self.task = None
+            self.last_task = self.last_request = job["text"]
+            self.t_start = time.monotonic()
+            self.note("Cloud request failed. Trying the local View model.", "warn")
+            self.result = None
+            try:
+                self.run_host(job["text"], "view", isolated=True)
+            except OSError:
+                error = "Cloud inference failed and local View could not start."
+            if self.task:
+                return
+        if not error and job["kind"] == "voice":
+            if job.get("transcribe_only"):
+                from ffdrive.cloud import permits_text
+                transcript = result.get("transcript", "")
+                if permits_text(transcript):
+                    self.entry.setPlainText(transcript)
+                    self.track_foreground()
+                    if (self.automatic_drive() and self.prev_fg == original_focus and
+                            self.s.get("gemini_auto_voice") and self.can_run()):
+                        # Hand the finished recording over to the same typed command path.
+                        # A cancelled generation never reaches this branch.
+                        self.task = None
+                        self.task_kind = ""
+                        self.active_task = ""
+                        self.result = None
+                        self.controls()
+                        self.run(transcript)
+                        if not self.task and not self.closing:
+                            self.show()
+                        return
+                    self.result = ("Voice command", "Review the transcription, then run the command.")
+                else:
+                    self.result = ("What happened", "No shareable command was transcribed.")
+            else:
+                self.result = ("Gemini Live", result.get("answer") or "Voice response")
+                self.play_cloud_audio(result.get("audio", ""))
+            self.on_task_done(0)
+            return
+        response = error or result.get("answer", "No response.")
+        self.handsfree.handle_reply({"ev": "result", "summary": response})
+        self.result = ("What happened" if error else "Cloud answer", response)
+        self.on_task_done(1 if error else 0)
+
+    def run_host(self, task: str, mode: str, *, cloud=None, isolated: bool = False):
+        model = self.loaded_model or ((self.s.get("model") or "smart") if cloud else None)
         if not model:
             return
         cfg = PROFILES[model]["config"]
@@ -593,6 +878,12 @@ class Runtime(QWidget):
                 "--takeover", self.s["takeover"], "--max-turns", str(self.s["max_turns"]),
                 "--seconds", str(self.s["seconds"])]
         args += ["--generation",str(self.generation),"--flight", "--pace", str(self.s.get("speed", 1))]
+        if cloud:
+            provider, cloud_model, base, apps = cloud
+            args += ["--cloud-provider", provider, "--cloud-model", cloud_model, "--cloud-endpoint", base,
+                     "--cloud-apps", *sorted(apps)]
+        if mode == "drive" and self.s.get("benchmark_planner"):
+            args.append("--benchmark-planner")
         if self.s.get("drawing", True):
             args.append("--drawing")
         if self.s.get("private") and mode in ("view", "drive"):
@@ -606,10 +897,12 @@ class Runtime(QWidget):
             args.append("--no-router")
         if self.s.get("redact_typing"):
             args.append("--redact-typing")
-        if self.s.get("log_runs"):
+        if self.s.get("log_runs") and not isolated:
             args.append("--log-runs")
         hist = getattr(self, "history", [])[-6:] if self.s.get("memory", False) and not self.s.get("private") else []
         import re
+        if cloud or isolated:
+            hist = []
         if hist and getattr(self,"resume_source",""):
             args+=["--source",self.resume_source]
         if hist and getattr(self,"document","") and re.search(r"\b(?:it|that|this document)\b",task,re.I):
@@ -621,6 +914,7 @@ class Runtime(QWidget):
         p = sp.Popen(args, stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.PIPE, text=True, encoding="utf8",
                      errors="replace", creationflags=NOWIN, env=env, cwd=str(ROOT))
         self.task, self.task_kind = p, mode
+        self.render()
         def timeout_task():
             if self.task is p and p.poll() is None:
                 self.stop_task()
@@ -629,7 +923,7 @@ class Runtime(QWidget):
         self.task_status.setText("● Working…")
 
         if mode == "drive":
-            self.pill.text.setText("Drive active    ·    Esc twice to stop")
+            self.pill.text.setText("Mic on   ·   Gemini working" if self.listener.active else ("Sharing with "+provider+"    ·    " if cloud else "Drive active    ·    ")+"Esc twice to stop")
             self.pill.place()
             exclude_from_capture(self.pill)
             self.pill.show()
@@ -637,15 +931,24 @@ class Runtime(QWidget):
 
         generation=self.generation
         def read():
+            reported = False
             for line in p.stdout:
                 line = line.strip()
                 if not line:
                     continue
                 try:
-                    self.bus.line.emit(dict(json.loads(line),generation=generation))
+                    event = json.loads(line)
+                    reported |= event.get("ev") == "result"
+                    self.bus.line.emit(dict(event,generation=generation))
                 except ValueError:
                     self.bus.line.emit({"ev":"log","msg":"Invalid task event","generation":generation})
             code = p.wait()
+            if not reported:
+                stopped = generation != self.generation
+                record_lost_result(p.pid, mode, code, stopped)
+                self.bus.line.emit(dict(ev="result", generation=generation, status="stopped" if stopped else "failed",
+                    reason="host_exit", summary="Stopped." if stopped else
+                    "The task ended before it reported a result. Check the window before trying again."))
             self.bus.task_done.emit(code)
 
         def errs():
@@ -727,7 +1030,7 @@ class Runtime(QWidget):
             return
         self.generation+=1
         self.send({"cmd": "stop"})
-        if self.task_kind=="background" and p.poll() is None:
+        if self.task_kind in ("background", "cloud") and p.poll() is None:
             p.terminate()
 
         def finish():
@@ -740,10 +1043,15 @@ class Runtime(QWidget):
     def emergency_stop(self):
         """Stop everything now: the task, held keys and buttons, and end the Drive session."""
         self.generation+=1
+        self.listener.end()
+        self.stop_gemini_audio()
         p = self.task
         if p:
             self.send({"cmd": "stop"})
-            QTimer.singleShot(400, lambda: (p.poll() is None and p.kill()))
+            if self.task_kind == "cloud" and p.poll() is None:
+                p.kill()
+            else:
+                QTimer.singleShot(400, lambda: (p.poll() is None and p.kill()))
         self.handsfree.off()
         release_input()
         if self.drive_ok:
@@ -756,6 +1064,159 @@ class Runtime(QWidget):
         self.note("Emergency stop: task ended, keys and buttons released, Drive session closed.", "err")
 
     # ---- voice
+    def gemini_voice_ready(self):
+        return (self.s.get("cloud_mode") == "Cloud" and self.s.get("cloud_provider") in VOICE_PROVIDERS
+                and self.inference_ready())
+
+    def live_engine(self):
+        """Who hears the live microphone. Google only with the audio permission given for it."""
+        if self.listener.active:
+            return "whisper" if self.listener.whisper else "gemini"
+        return "gemini" if self.s.get("gemini_send_voice_on_finish") else "whisper"
+
+    def continuous_enabled(self):
+        return (self.gemini_voice_ready() and self.s.get("gemini_continuous",True)
+                and (self.s.get("cloud_provider") == "foundry" or self.s.get("gemini_send_voice_on_finish",False)))
+
+    def toggle_microphone(self):
+        if self.listener.active or self.continuous_enabled():
+            self.listener.toggle()
+        elif self.gemini_voice_ready():
+            self.toggle_gemini_recording()
+        elif self.s.get("cloud_mode") != "Cloud":
+            self.handsfree.toggle()
+
+    def stop_gemini_audio(self):
+        if self.cloud_mic is not None:
+            self.cloud_mic.close()
+            self.cloud_mic = None
+            self.cloud_pcm.clear()
+            self.cloud_mic_timer.stop()
+            self.recording = False
+        if self.cloud_sound is not None:
+            import winsound
+            path = self.cloud_sound
+            self.cloud_sound = None
+            try:
+                winsound.PlaySound(None, 0)
+            finally:
+                path.unlink(missing_ok=True)
+
+    def play_cloud_audio(self, encoded):
+        if not encoded:
+            return
+        import base64
+        import wave
+        import winsound
+        self.stop_gemini_audio()
+        pcm = base64.b64decode(encoded)
+        fd, name = tempfile.mkstemp(prefix="freefall-gemini-", suffix=".wav")
+        path = Path(name)
+        try:
+            with os.fdopen(fd, "wb") as file, wave.open(file, "wb") as wav:
+                wav.setparams((1, 2, 24000, 0, "NONE", ""))
+                wav.writeframes(pcm)
+            winsound.PlaySound(str(path), winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
+        except (OSError, RuntimeError):
+            path.unlink(missing_ok=True)
+            return
+        self.cloud_sound = path
+
+        def playback_done():
+            if self.cloud_sound == path:
+                self.stop_gemini_audio()
+                self.controls()
+        QTimer.singleShot(int(len(pcm) / 48) + 500, playback_done)
+
+    def toggle_gemini_recording(self):
+        import base64
+        from .common import Sheet, btn, row
+        from .live_voice import Microphone
+        from ffdrive import winutil
+        if self.cloud_mic is not None:
+            try:
+                self.cloud_pcm.extend(self.cloud_mic.read(last=True))
+                pcm = bytes(self.cloud_pcm[:640000])
+            except OSError:
+                pcm = b""
+            self.stop_gemini_audio()
+            self.controls()
+            if len(pcm) < 3200 or not self.gemini_voice_ready() or not self.can_run():
+                return
+            generation = self.generation
+            desk_mode = self.mode()
+            azure = self.s.get("cloud_provider") == "foundry"
+            if not self.s.get("foundry_direct_tasks" if azure else "gemini_send_voice_on_finish"):
+                prompt = Sheet(self, f"Send this recording to {'Foundry' if azure else 'Gemini'}?", 420, 190)
+                prompt.lay.addWidget(label(("Your Azure account" if azure else "Google") + " receives the recorded audio and may charge for this turn. Cancel if you spoke private information.", wrap=True))
+                row(prompt.lay, btn("Cancel", prompt.reject), None, btn("Send once", prompt.accept, "run"))
+                QTimer.singleShot(20000, prompt.reject)
+                if not prompt.exec():
+                    return
+            if (self.generation != generation or self.mode() != desk_mode
+                    or not self.gemini_voice_ready() or not self.can_run()
+                    or not self.can_share_voice(winutil)):
+                return
+            self.run_cloud_job({"kind": "voice", "provider": "foundry" if azure else "gemini", "audio": base64.b64encode(pcm).decode("ascii"),
+                                "transcribe_only": azure or desk_mode == "drive"},
+                               generation, getattr(self,"recording_focus",self.prev_fg), "Foundry voice" if azure else "Gemini Live voice", "Foundry Whisper" if azure else "Gemini Live 1")
+            return
+        if self.task or self.recording or not self.can_run():
+            return
+        if not self.can_share_voice(winutil):
+            self.note("Switch away from the protected window to use voice.", "warn")
+            return
+        from ffdrive.cloud import CloudError, credential, endpoint
+        try:
+            if self.s.get("cloud_provider") == "foundry":
+                from ffdrive.foundry import config
+                config()      # reports a missing file or setting before recording starts
+            elif not credential("gemini", endpoint("gemini")):
+                self.note("Save your Gemini API key in Settings → Models first.", "warn")
+                return
+        except (CloudError, OSError) as exc:
+            self.note(str(exc) if self.s.get("cloud_provider") == "foundry" else
+                      "Could not read the Gemini key from Windows Credential Manager.", "warn")
+            return
+        self.stop_gemini_audio()
+        try:
+            self.cloud_mic = Microphone()
+        except OSError:
+            self.note("The microphone is unavailable.", "err")
+            return
+        self.generation += 1
+        self.recording_focus = self.prev_fg
+        self.cloud_pcm = bytearray()
+        self.cloud_record_deadline = time.monotonic() + 20
+        if not hasattr(self, "cloud_mic_timer"):
+            self.cloud_mic_timer = QTimer(self, interval=50, timeout=self.poll_gemini_recording)
+        self.cloud_mic_timer.start()
+        self.recording = True
+        self.controls()
+
+    def can_share_voice(self, winutil):
+        self.track_foreground()
+        source = winutil.info(self.prev_fg) if self.prev_fg else None
+        return (winutil.input_desktop().lower() == "default"
+                and (not self.prev_fg or (source and not winutil.protected_reason(source)
+                                         and not winutil.AUTH_TITLE.search(source.title))))
+
+    def poll_gemini_recording(self):
+        if self.cloud_mic is None:
+            return
+        try:
+            self.cloud_pcm.extend(self.cloud_mic.read())
+        except OSError:
+            self.stop_gemini_audio()
+            self.note("Microphone capture stopped.", "err")
+            self.controls()
+            return
+        if len(self.cloud_pcm) >= 640000 or time.monotonic() >= self.cloud_record_deadline:
+            self.stop_gemini_audio()
+            self.ptt_timer.stop()
+            self.note("The recording reached 20 seconds and was discarded. Try a shorter request.", "warn")
+            self.controls()
+
     def toggle_record(self):
         if not self.recording:
             try:
@@ -822,6 +1283,17 @@ class Runtime(QWidget):
             self.run(text)
 
     def ptt_down(self):
+        if self.listener.active or self.continuous_enabled():
+            self.listener.toggle()
+            return
+        if self.gemini_voice_ready():
+            if not self.recording and not self.task:
+                self.toggle_gemini_recording()
+                if self.recording:
+                    self.ptt_timer.start()
+            return
+        if self.s.get("cloud_mode") == "Cloud":
+            return
         if self.handsfree.mic:
             self.handsfree.off()
             return
@@ -834,7 +1306,10 @@ class Runtime(QWidget):
         if not (user32.GetAsyncKeyState(0x12) & 0x8000) or not (user32.GetAsyncKeyState(self.s.get("talk_key", 32)) & 0x8000) or not (user32.GetAsyncKeyState(0x11) & 0x8000):
             self.ptt_timer.stop()
             if self.recording:
-                self.toggle_record()
+                if self.cloud_mic is not None:
+                    self.toggle_gemini_recording()
+                else:
+                    self.toggle_record()
 
     # ---- hotkeys / quit
     def on_hotkey(self, hid: int):
@@ -848,6 +1323,8 @@ class Runtime(QWidget):
             self.emergency_stop()
 
     def quit(self):
+        self.listener.end()
+        self.stop_gemini_audio()
         self.handsfree.off()
         self.closing = True
         self.emergency_stop() if self.task else None

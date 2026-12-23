@@ -14,3 +14,8 @@ when Turbo fails to start or exits. Launch FreefallDesk.pyw with pythonw.exe.
 
 The fork contains source only. Runtime binaries, model weights, local settings,
 captured audio, screenshots and live run logs are excluded.
+
+## Benchmark
+
+See [tests/benchmark/README.md](tests/benchmark/README.md) for the 100 cases and how to run them, and
+[ARCHITECTURE-AUDIT.md](ARCHITECTURE-AUDIT.md) for the design review.

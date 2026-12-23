@@ -69,7 +69,18 @@ def main():
     app.installNativeEventFilter(filt)
     for hid,vk in ((1,desk.s.get("talk_key",32)),(2,ord("F")),(3,ord("X"))):
         if not user32.RegisterHotKey(None,hid,0x4003,vk):
-            desk.note(f"Shortcut {hid} is already in use.", "err")
+            if hid==1:
+                alternative = next((key for key in map(ord,"JVMGT") if key!=vk and
+                                    user32.RegisterHotKey(None,1,0x4003,key)),None)
+                if alternative is not None:
+                    desk.s["talk_key"] = alternative
+                    desk.save()
+                    desk.controls()
+                    continue
+                desk.talk_unavailable = True
+                desk.controls()
+            title = {1:"Push to talk",2:"Ctrl+Alt+F",3:"Emergency stop (Ctrl+Alt+X)"}[hid]
+            desk.note(f"{title} is already in use.", "err")
             if hid==3:
                 desk.mode_btns["view"].setChecked(True)
                 desk.emergency_unavailable = True
@@ -81,8 +92,10 @@ def main():
     tray.show()
     desk.show()
     desk.entry.setFocus()
-    if desk.s.get("autoload",True):
+    if desk.s.get("autoload",True) and desk.s.get("cloud_mode") != "Cloud":
         QTimer.singleShot(200,desk.start_services)
+    if desk.continuous_enabled() and desk.s.get("cloud_provider")=="gemini" and desk.s.get("gemini_live_start") and not getattr(desk,"emergency_unavailable",False):
+        QTimer.singleShot(250,lambda: None if desk.listener.active or not desk.continuous_enabled() else desk.listener.toggle())
     if os.getenv("FFDESK_SNAP"):
         QTimer.singleShot(1800,lambda:desk.grab().save(os.environ["FFDESK_SNAP"]))
     code = app.exec()

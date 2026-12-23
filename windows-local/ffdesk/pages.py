@@ -45,7 +45,7 @@ def update(d, key, value):
         except OSError as e:
             d.note(str(e), "err")
             return
-    if key in ("private","private_app","allow_drive"):
+    if key in ("private","private_app","allow_drive","gemini_auto_drive","gemini_direct_tasks","foundry_direct_tasks","redact_typing"):
         d.drive_ok = False
         d.history = []
         d.document=""
@@ -62,7 +62,7 @@ def update(d, key, value):
         d.handsfree.cancel()
     d.s[key] = value
     d.save()
-    if key in ("private","private_app","allow_drive"):
+    if key in ("private","private_app","allow_drive","gemini_auto_drive","gemini_direct_tasks","foundry_direct_tasks","redact_typing"):
         d.mode_changed()
 
 
@@ -91,7 +91,17 @@ def apps(d):
 
 def privacy(d, l):
     heading(l, "What leaves your PC",
-            "Screenshots, speech and planning stay on this PC. Websites you open still receive normal browser requests.")
+            "Cloud Drive can send approved window images and control labels. View sends text or one attached window. Gemini Live receives voice clips. Private mode blocks cloud sharing.")
+    if d.s.get("cloud_mode") == "Cloud":
+        if d.s.get("cloud_provider")=="gemini":
+            toggle(d,l,"gemini_direct_tasks","Send tasks directly to Gemini",
+                   "Run sends text, attached images and Drive window context to Google. Multiple calls may be billed. Turn off to review each request.")
+        elif d.s.get("cloud_provider")=="foundry":
+            toggle(d,l,"foundry_direct_tasks","Send tasks directly to Foundry",
+                   "Runs typed and spoken tasks without a review. Text, window images and control labels go to the Azure account in your .env file, which is billed.")
+        toggle(d,l,"private","Block cloud sharing","Pause cloud requests and voice until you turn this off.")
+        toggle(d,l,"redact_typing","Redact typed actions","Also blocks cloud requests while enabled.")
+        return
     share = OBSegments(d.theme, "Share", ["Whole screen", "One app"], int(d.s.get("private", False)))
     row(l, share, None)
     pick = QComboBox()
@@ -165,6 +175,7 @@ class Recorder(OBControl):
                     self.title = "Already in use"
                     self.update()
                     return
+                self.d.talk_unavailable = False
                 update(self.d, "talk_key", k)
                 self.d.controls()
         self.listening = False
@@ -178,6 +189,49 @@ class Recorder(OBControl):
 
 
 def voice(d, l):
+    if d.s.get("cloud_mode") == "Cloud":
+        foundry = d.s.get("cloud_provider") == "foundry"
+        heading(l, "Gemini Live 1 with Foundry" if foundry else "Gemini Live 1",
+                "While the mic is on, audio streams to Google, which turns it into text. Foundry then does the task. Nearby speech can trigger actions, and both can incur charges."
+                if foundry else "Google receives the audio. Live mode streams audio to Google until stopped. Nearby speech can trigger actions and listening can incur charges.")
+        from .runtime import VOICE_PROVIDERS
+        if d.s.get("cloud_provider") not in VOICE_PROVIDERS:
+            l.addWidget(label("Select Google Gemini in Models to use voice.", "accent"))
+            return
+        if foundry:
+            l.addWidget(label("If Gemini Live is unavailable, Freefall tells you and uses Azure Whisper, up to 3 phrases a minute. "
+                              "To run spoken tasks without a review, turn on Send tasks directly to Foundry in Privacy.", "muted", True))
+        key_label = label("", "headline")
+        def show_shortcut():
+            key = d.s.get("talk_key",32)
+            key_label.setText("Choose a free shortcut" if getattr(d,"talk_unavailable",False) else
+                              ("Toggle live mic   ·   " if d.continuous_enabled() else "Hold to talk   ·   ") +
+                              "Ctrl + Alt + " + ("Space" if key==32 else chr(key)))
+        show_shortcut()
+        timer = QTimer(key_label, interval=350, timeout=show_shortcut)
+        timer.start()
+        l.addWidget(key_label)
+        if foundry:
+            toggle(d,l,"gemini_continuous","Continuous listening",
+                   "Start once and speak naturally. Say “stop listening” or click the mic to end. Turn off to record one clip at a time.",True)
+            toggle(d,l,"gemini_send_voice_on_finish","Listen with Gemini Live",
+                   "Streams microphone audio to Google with your saved Gemini key. Turn off to use only Azure Whisper.")
+            toggle(d,l,"voice_replies","Speak short replies","Uses the Windows voice on this PC. The mic ignores you while it talks.",True)
+            toggle(d,l,"gemini_auto_voice","Run spoken Drive commands immediately",
+                   "Automatic Drive and direct sending must be on. A misheard command can cause an unintended action.")
+            l.addWidget(Recorder(d))
+            return
+        toggle(d,l,"gemini_continuous","Continuous listening",
+               "Start once and speak naturally. Say “stop listening” or click the mic to end. Requires direct audio below.",True)
+        toggle(d,l,"voice_replies","Speak short replies","In live listening. Uses the Windows voice on this PC. The mic ignores you while it talks.",True)
+        toggle(d,l,"gemini_send_voice_on_finish","Send audio directly to Gemini",
+               "Allow live streaming or send a finished clip immediately. Turn off for single clips with review.")
+        toggle(d,l,"gemini_auto_voice","Run spoken Drive commands immediately",
+               "Automatic Drive and direct sending must be on. A misheard command can cause an unintended action.")
+        toggle(d,l,"gemini_live_start","Start listening when Freefall opens",
+               "With continuous listening on, audio streams to Google at launch. Nearby voices may control Drive.")
+        l.addWidget(Recorder(d))
+        return
     heading(l, "Local Whisper", "Speak to interrupt a task. Replies appear in a temporary caption. Say Stop listening to turn the microphone off.")
     toggle(d,l,"handsfree_start","Listen when Freefall starts","Starts local microphone capture when ready. Nearby speech can trigger commands.")
     installed = (ROOT/"models"/"ggml-base.bin").exists()
@@ -200,36 +254,32 @@ class Sky(QWidget):
     def __init__(self, theme):
         super().__init__()
         self.t = theme
-        self.index = 0
-        self.setFixedHeight(156)
+        self.setFixedHeight(148)
         theme.changed.connect(self.update)
 
     def paintEvent(self, event):
+        from PySide6.QtGui import QPainterPath
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        r = QRectF(self.rect())
-        box(p, r, 12, gradient(r, self.t.sky))
-        c = self.t.ob.heroInk
-        for i, title in enumerate(["Agent","Privacy","Permissions","Voice","Practice"]):
-            x = 18+i*(self.width()-36)/5
-            on = self.index == i
-            box(p, QRectF(x, 16, 23, 23), 12, self.t.ob.action if on else self.t.ob.surface)
-            draw_text(p, QRectF(x,16,23,23), "✓" if i<self.index else str(i+1),
-                      self.t.ob.actionText if on else self.t.ob.ink, "label")
-            draw_text(p, QRectF(x+29,10,106,35), title, c, "label", align=Qt.AlignLeft|Qt.AlignVCenter)
-        title = ["Pick your agent","What is sent, and to whom","Let Freefall see, hear and act","Talk to it","Try it safely"][self.index]
-        draw_text(p, QRectF(22,66,515,43), title, c, "display", align=Qt.AlignLeft|Qt.AlignVCenter)
-        draw_text(p, QRectF(22,106,470,28), ["Choose a local model to plan each step.",
-            "Pick exactly what the model can see.", "You stay in control.", "Speech stays on this PC.",
-            "Practice here without moving your mouse."][self.index], c, "body", align=Qt.AlignLeft|Qt.AlignVCenter)
-        p.translate(self.width()-156, 60)
-        box(p, QRectF(0,0,117,75), 9, self.t.ob.surface, self.t.ob.line)
-        for x in (9,16,23):
-            box(p, QRectF(x,7,4,4), 2, self.t.ob.line)
-        for i in range(3):
-            box(p, QRectF(10,21+15*i,93-16*i,8), 3, self.t.ob.action if i==self.index%3 else self.t.ob.line)
-        p.translate(68, 33)
-        drop(p, self.t, "idle", 52)
+        path = QPainterPath()
+        rect = QRectF(self.rect())
+        path.addRoundedRect(rect, 18, 18)
+        p.setClipPath(path)
+        p.fillRect(rect, gradient(rect, self.t.sky))
+        p.setPen(Qt.NoPen)
+        w = self.width()
+        for r, a in [(85,26),(65,44),(44,205)]:
+            p.setBrush(QColor(255,248,226,a))
+            p.drawEllipse(QRectF(w*.5-r,92-r,r*2,r*2))
+        for y, color in [(88,"#9e99bd"),(109,"#747ba8"),(128,"#424e80")]:
+            hills = QPainterPath()
+            hills.moveTo(0, y-18)
+            hills.cubicTo(w*.35, y-55 if y==109 else y+60, w*.65, y+50, w, y-32)
+            hills.lineTo(w,160)
+            hills.lineTo(0,160)
+            p.fillPath(hills,QColor(color).darker(160 if self.t.dark else 100))
+        p.translate(w*.5-28,45)
+        drop(p,self.t,"idle",56)
         p.end()
 
 
@@ -284,68 +334,68 @@ class Practice(QWidget):
 
 class Onboarding(Sheet):
     def __init__(self, d):
-        super().__init__(d, "Freefall", 720, min(700, d.screen().availableGeometry().height()-16))
+        super().__init__(d, "Freefall", 564, min(566, d.screen().availableGeometry().height()-24))
         self.d = d
-        self.sky = Sky(d.theme)
-        self.lay.addWidget(self.sky)
+        self.lay.setContentsMargins(26,18,26,22)
         self.content = scroll(self.lay)
-        self.back = OBControl(d.theme, "text", "Back")
-        self.next = OBControl(d.theme, "primary", "I understand")
-        self.skip = OBControl(d.theme, "text", "Skip")
-        row(self.lay, self.back, None, self.skip, self.next)
-        self.back.clicked.connect(lambda: self.page(self.i-1))
-        self.next.clicked.connect(self.forward)
-        self.skip.clicked.connect(self.forward)
+        self.back = btn("Back", lambda:self.page(self.i-1))
+        self.progress = label("", "muted")
+        self.next = btn("Continue", self.forward, "run")
+        self.next.setMinimumSize(126,40)
+        row(self.lay,self.back,self.progress,None,self.next)
         self.page(0)
 
     def keyPressEvent(self, e):
         if e.key()==Qt.Key_Escape and self.i:
             self.page(self.i-1)
-        elif e.key() in (Qt.Key_Return, Qt.Key_Enter) and self.next.isEnabled():
+        elif e.key() in (Qt.Key_Return, Qt.Key_Enter):
             self.forward()
         else:
             super().keyPressEvent(e)
 
     def forward(self):
-        if not self.next.isEnabled():
-            return
         if self.i == 4:
-            update(self.d, "onboarded", True)
+            update(self.d,"onboarded",True)
             self.accept()
         else:
             self.page(self.i+1)
 
-    def page(self, i):
-        self.i = self.sky.index = max(0, i)
-        self.sky.update()
+    def page(self,i):
+        self.i = i
+        self.progress.setText(f"{i+1}  /  5")
         self.back.setVisible(i>0)
-        self.next.title = "I understand" if i==1 else "Done" if i==4 else "Continue"
-        self.next.setAccessibleName(self.next.title)
-        self.next.setEnabled(True)
-        self.next.update()
-        self.skip.setVisible(i in (2,3))
-        l, d = self.content, self.d
+        self.next.setText(["Get started","Continue","Continue","Continue","Open Freefall"][i])
+        l,d = self.content,self.d
         clear(l)
+        l.setSpacing(14)
+        def copy(title, detail):
+            l.addWidget(label(title,"display",True))
+            l.addWidget(label(detail,"body",True))
+        def item(title,detail):
+            card = frame()
+            inner = layout(card,inset=14,gap=4)
+            inner.addWidget(label(title,"headline"))
+            inner.addWidget(label(detail,"body",True))
+            l.addWidget(card)
         if i==0:
-            self.choice = models(d, l)
-            heading(l, "Everything runs locally", "No cloud account, API key or new download is required.")
+            l.addWidget(Sky(d.theme))
+            copy("Meet Freefall","Ask about a window or let Freefall use your mouse and keyboard to get something done.")
+            item("Ctrl + Alt + F","Bring up the command bar from any app. Press it again to hide.")
         elif i==1:
-            pick, share = privacy(d,l)
-            def valid(*_):
-                self.next.setEnabled(not share.group.checkedId() or bool(pick.currentText()))
-            pick.currentTextChanged.connect(valid)
-            share.selected.connect(valid)
-            valid()
-            l.addWidget(label("Run history is stored locally in logs/runs. It can include task text and results. Freefall windows are excluded from screenshots.", "muted", True))
+            copy("Choose your model","Use Gemini for desktop tasks and voice, or choose a different provider. You can change this later.")
+            from .cloud_settings import controls
+            controls(d,l,setup=True)
         elif i==2:
-            heading(l, "Microphone", "Windows controls access for desktop apps.")
-            row(l,btn("Open microphone settings",lambda:os.startfile("ms-settings:privacy-microphone"),"secondary"),None)
-            toggle(d,l,"startup","Open Freefall at login")
-            toggle(d,l,"allow_drive","Allow Drive mode","Real input still needs your explicit consent each session.",True)
-            heading(l,"Esc twice, always on","Ctrl+Alt+X ends the Drive session and releases input.")
+            cloud = d.s.get("cloud_mode") == "Cloud"
+            copy("Choose how to work","Switch modes from the command bar whenever you need to.")
+            item("View", "Ask a text question, or attach one window for an answer about what you see." if cloud else "Ask questions without giving Freefall control.")
+            item("Drive","The provider can see task windows, visible documents and control labels. Automatic Drive starts immediately. Multiple calls may be billed." if cloud else "Freefall uses your mouse and keyboard. The local model plans each step.")
+            item("Stop anytime","Press Esc twice or Ctrl + Alt + X. Moving the pointer interrupts Drive.")
         elif i==3:
+            copy("Use your voice","You can always type instead. This step does not record audio.")
             voice(d,l)
         else:
+            copy("Try a task","Search this sample directory or watch a demonstration. No requests leave this practice screen.")
             self.practice = Practice(d)
             l.addWidget(self.practice)
         l.addStretch()
@@ -358,7 +408,7 @@ class SelfTest(QWidget):
         super().__init__()
         self.d = d
         l = layout(self)
-        heading(l, "Self-test", "Checks input readiness, capture protection and loopback services. No real input or microphone recording.")
+        heading(l, "Self-test", "Checks desktop access, capture protection and model setup without sending input or recording audio.")
         self.results = QPlainTextEdit()
         self.results.setReadOnly(True)
         self.report.connect(self.results.appendPlainText)
@@ -402,8 +452,15 @@ class SelfTest(QWidget):
                 return subprocess.run([str(ROOT/"app/brain/python/python.exe"),"-I","-B","-c",
                     "import mss; s=mss.MSS(); g=s.grab((0,0,1,1)); assert len(g.rgb)==3; s.close()"],
                     creationflags=subprocess.CREATE_NO_WINDOW,timeout=6).returncode==0
-            for name, fn in [("Default input desktop",lambda:input_desktop().lower()=="default"),
-                             ("Capture API",grab),("Model health",health),("Whisper · silent WAV",whisper)]:
+            checks = [("Default input desktop",lambda:input_desktop().lower()=="default")]
+            if self.d.s.get("cloud_mode")=="Cloud":
+                from ffdrive.cloud import credential,endpoint,valid_model
+                code = self.d.s.get("cloud_provider")
+                checks += [("Model ID", lambda:valid_model(self.d.s.get("cloud_models",{}).get(code))),
+                           ("Saved API key",lambda:bool(credential(code,endpoint(code,self.d.s.get("cloud_endpoints",{}).get(code,"")))))]
+            else:
+                checks += [("Capture API",grab),("Model health",health),("Whisper · silent WAV",whisper)]
+            for name, fn in checks:
                 start = time.monotonic()
                 try:
                     ok = fn()
@@ -420,11 +477,12 @@ class Settings(Sheet):
     names = ["General", "Voice", "Models", "Safety", "Shortcuts", "Privacy", "Self-test", "About"]
 
     def __init__(self, d):
-        super().__init__(d, "Settings")
+        super().__init__(d, "Settings", 804, min(674,d.screen().availableGeometry().height()-24))
         self.d = d
         self.nav = QListWidget()
         self.nav.addItems(self.names)
-        self.nav.setFixedWidth(136)
+        self.nav.setFixedWidth(158)
+        self.nav.setObjectName("navigation")
         body = QWidget()
         self.content = scroll(layout(body))
         row(self.lay,self.nav,(body,1),gap=20)
@@ -434,8 +492,9 @@ class Settings(Sheet):
     def page(self, i):
         d,l = self.d,self.content
         clear(l)
+        l.addWidget(label(self.names[i],"display"))
         if i==0:
-            heading(l,"Behaviour")
+            heading(l,"Pointer movement")
             pace = QSlider(Qt.Horizontal)
             pace.setRange(0,2)
             pace.setValue(d.s.get("speed",1))
@@ -454,13 +513,25 @@ class Settings(Sheet):
             row(l,btn("Run onboarding again", lambda: Onboarding(d).exec(),"secondary"),None)
         elif i==1:
             voice(d,l)
-            heading(l,"Transcription","16 kHz mono · Offline · Review before submitting")
+            if d.s.get("cloud_mode") != "Cloud":
+                heading(l,"Transcription","16 kHz mono · Offline · Review before submitting")
         elif i==2:
-            heading(l,"Brain", "Connected to 127.0.0.1" if d.ready else "Local services are offline or loading.")
+            from .cloud_settings import controls as cloud_controls
+            cloud_controls(d, l, on_mode=lambda:self.page(2))
+            heading(l,"Benchmark")
+            toggle(d,l,"benchmark_planner","Benchmark model planning",
+                   "Use the selected model for Drive action selection. Windows safety and outcome checks still apply.")
+            toggle(d,l,"log_runs","Save benchmark metrics locally",
+                   "Keep model, turn times, token counts and outcomes in the local run log.")
+            if d.s.get("cloud_mode") == "Cloud":
+                l.addStretch()
+                return
+            heading(l,"Local model", "Connected to 127.0.0.1" if d.ready else "Local services are offline or loading.")
             self.choice = models(d,l)
             action = btn("Unload" if d.host or d.ready else "Load", d.toggle_services, "secondary")
             def refresh():
                 action.setText("Unload" if d.host else "Load")
+                action.setEnabled(bool(d.host or d.s.get("cloud_mode") != "Cloud"))
                 for index,button in enumerate(self.choice.buttons()):
                     if button.isEnabled():
                         button.footnote = "Loaded" if d.ready and d.loaded_model==IDS[index] else "Installed"
@@ -473,6 +544,9 @@ class Settings(Sheet):
             l.addWidget(label(d.gpu.text(),"muted",True))
         elif i==3:
             heading(l,"Safety","Passwords, sign-ins and UAC are blocked. Payments and unverified sensitive actions still require review.")
+            if d.s.get("cloud_mode")=="Cloud" and d.s.get("cloud_provider") in ("gemini","foundry"):
+                toggle(d,l,"gemini_auto_drive","Automatic Drive",
+                       "Start cloud tasks without session approval when direct sending is on in Privacy. Press Ctrl+Alt+X to interrupt.")
             toggle(d,l,"auto_verified","Auto for verified actions","Send verified plain-text Gmail drafts to yourself and save requested downloads without another prompt. Drive consent still applies.")
             seconds = QSpinBox()
             seconds.setRange(3,55)
@@ -481,25 +555,28 @@ class Settings(Sheet):
             seconds.valueChanged.connect(lambda n:update(d,"countdown",n))
             row(l,label("Confirmation countdown"),None,seconds)
             l.addWidget(label("If you do not choose Now, the action is denied.","muted"))
-            toggle(d,l,"allow_drive","Allow Drive mode","A separate consent is required each session.",True)
+            toggle(d,l,"allow_drive","Allow Drive mode","Turn off to keep Freefall in View mode.",True)
             heading(l,"Esc twice, always on","Ctrl+Alt+X ends Drive immediately. Clicking or typing takes over.")
             move = OBSegments(d.theme,"Pointer movement",["Pause","Stop"],int(d.s["takeover"]=="stop"))
             move.selected.connect(lambda n:update(d,"takeover",["pause","stop"][n]))
             row(l,label("When I move the mouse"),None,move)
         elif i==4:
-            heading(l,"Push to talk")
-            voice(d,l)
+            key = d.s.get("talk_key",32)
+            row(l,label("Toggle live microphone" if d.continuous_enabled() else "Push to talk"),None,label("Ctrl + Alt + "+("Space" if key==32 else chr(key)),"headline"))
             for title,key in [("Open command box","Ctrl + Alt + F"),("Stop everything","Esc  Esc"),("Emergency stop","Ctrl + Alt + X")]:
                 row(l,label(title),None,OBControl(d.theme,"keycap",key,small=True))
         elif i==5:
             privacy(d,l)
+            if d.s.get("cloud_mode")=="Cloud":
+                l.addStretch()
+                return
             toggle(d,l,"memory","Remember recent requests","Use local session context outside private mode.")
             toggle(d,l,"redact_typing","Redact typed actions in logs","Task results can still include private information.")
         elif i==6:
             self.test = SelfTest(d)
             l.addWidget(self.test)
         else:
-            heading(l,"Freefall for Windows","Local Python client · Vulkan · Whisper")
+            heading(l,"Freefall for Windows",d.s.get("cloud_mode","Local")+" · Desktop assistant")
             logs = QPlainTextEdit(d.logs.toPlainText())
             logs.setReadOnly(True)
             l.addWidget(logs)
@@ -513,7 +590,7 @@ class History(Sheet):
         super().__init__(d, "History", 780, 520)
         self.items = d.samples if d.preview else list(runs())
         self.find = QLineEdit()
-        self.find.setPlaceholderText("Search tasks")
+        self.find.setPlaceholderText("Search tasks or models")
         self.lay.addWidget(self.find)
         self.list = QListWidget()
         self.list.setFixedWidth(265)
@@ -528,12 +605,12 @@ class History(Sheet):
 
     def filter(self,text):
         self.list.clear()
-        self.matches = [ev for ev in self.items if text.lower() in str(ev[0].get("task","")).lower()]
+        self.matches = [ev for ev in self.items if text.lower() in (str(ev[0].get("task", ""))+" "+str(ev[0].get("model", ""))).lower()]
         for ev in self.matches:
             date = datetime.fromtimestamp(ev[0].get("t",0))
             delta = (datetime.now().date()-date.date()).days
             day = {0:"Today",1:"Yesterday"}.get(delta, "Earlier")
-            self.list.addItem(f"{day}    {date:%H:%M}   ·   {ev[0].get('mode','')}\n{str(ev[0].get('task','Local task'))[:80]}")
+            self.list.addItem(f"{day}    {date:%H:%M}   ·   {ev[0].get('mode','')}\n{str(ev[0].get('model') or ev[0].get('task') or 'Task')[:80]}")
         self.list.setCurrentRow(0)
         if not self.matches:
             self.show_run(-1)
@@ -546,10 +623,15 @@ class History(Sheet):
             return
         ev = self.matches[i]
         first, last = ev[0],ev[-1]
-        l.addWidget(label(str(first.get("task") or "Local task"),"title",True))
+        l.addWidget(label(str(first.get("model") or first.get("task") or "Task"),"title",True))
         seconds = (last.get("total_ms") or 0)/1000
         l.addWidget(label(f"{last.get('status','Incomplete').title()}   ·   {seconds:.2f} s" if seconds else "Timing unavailable","mono"))
         l.addWidget(label(str(last.get("summary","No result recorded.")), wrap=True))
+        calls = [x for x in ev if x.get("ev")=="cloud_usage"]
+        if calls:
+            heading(l,"Cloud usage",f"{len(calls)} calls  ·  {sum(x.get('prompt_n') or 0 for x in calls)} input tokens  ·  {sum(x.get('gen_n') or 0 for x in calls)} output tokens")
+        elif str(first.get("model","")).startswith("gemini:"):
+            heading(l,"No completed model calls","Windows shortcut" if any(e.get("ev")=="route" for e in ev) else "No usage recorded")
         heading(l, "Steps")
         for e in ev:
             kind = e.get("ev")

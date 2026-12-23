@@ -366,7 +366,22 @@ def _addref(ptr) -> None:
     ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(_vt(ptr, 1))(ptr)
 
 
+LAZY_TREES = ("msedge.exe", "chrome.exe", "brave.exe", "firefox.exe")
+
+
 def _uia_scroll(win: wu.Window, direction: str, amount: str, guard=lambda:None) -> tuple[bool | None, str]:
+    """Browsers build the page's accessibility tree only after the first query, so the
+    first walk can see the toolbar and no page. Ask again before giving up on it."""
+    end = time.monotonic() + (1.5 if win.exe in LAZY_TREES else 0)
+    while True:
+        got, msg = _uia_scroll_once(win, direction, amount, guard)
+        if msg != "no scrollable area" or time.monotonic() >= end:
+            return got, msg
+        guard()
+        time.sleep(.1)
+
+
+def _uia_scroll_once(win: wu.Window, direction: str, amount: str, guard=lambda:None) -> tuple[bool | None, str]:
     """Scroll the window's main scrollable area through ScrollPattern and read the position back.
     None = no usable scrollable element (the caller falls back to the wheel)."""
     from . import uia
@@ -434,11 +449,13 @@ def _scroll_element(uia, el, direction: str, amount: str,guard=lambda:None) -> t
                 guard()
                 uia.call(pattern, 3, (uia.I, uia.I), 2, unit)
         after = before
-        end = time.monotonic() + 0.6
+        # Smooth scrolling and slow pages can take longer than half a second to report.
+        end = time.monotonic() + 1.2
         while time.monotonic() < end:
             time.sleep(0.06)
             after = uia.prop(el, 30055)
-            if after != before:
+            if after != before or (isinstance(after, float) and
+                                   abs(after - (100 if direction == "down" else 0)) < 0.5):
                 break
     finally:
         uia.release(pattern)

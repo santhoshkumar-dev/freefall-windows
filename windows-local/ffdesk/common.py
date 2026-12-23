@@ -131,17 +131,21 @@ def stylesheet(t):
     return f"""
     * {{font-family:'Segoe UI Variable','Segoe UI'; font-size:13px; color:{ink};}}
     QWidget#root, QDialog, QScrollArea, QScrollArea>QWidget>QWidget, QLabel {{background:transparent}}
-    QFrame#panel {{background:{base};border:1px solid {line};border-radius:14px}}
+    QFrame#panel {{background:{base};border:1px solid {line};border-radius:20px}}
     QFrame#card, QFrame#segments, QFrame#ask {{background:{low}; border-radius:10px}}
     QFrame#segments {{border-radius:7px}}
-    QFrame#ask {{border:1px solid {line};border-radius:8px}}
+    QFrame#ask {{border:1px solid {line};border-radius:17px}}
     QFrame#ask[active="true"] {{border:1px solid {p.canopy.name()}}}
-    QLabel#title {{font-size:15px;font-weight:600}}
+    QLabel#body {{font-size:15px;color:{sub}}}
+    QListWidget#navigation {{padding:8px;border:none;border-radius:14px}}
+    QListWidget#navigation::item {{padding:11px 8px;margin-bottom:3px;font-size:14px}}
+    QListWidget#navigation::item:selected {{background:{base};color:{accent};font-weight:600}}
+    QLabel#title {{font-size:17px;font-weight:600}}
     QLabel#headline {{font-size:13px;font-weight:600}}
     QLabel#display {{font-size:26px;font-weight:600}}
     QLabel#section {{font-size:12px;font-weight:600;color:{sub}}}
-    QLabel#muted, QLabel[muted="true"] {{font-size:11px;color:{sub}}}
-    QLabel#mono {{font-family:'Cascadia Mono';font-size:11px;color:{sub}}}
+    QLabel#muted, QLabel[muted="true"] {{font-size:12px;color:{sub}}}
+    QLabel#mono {{font-family:'Cascadia Mono';font-size:12px;color:{sub}}}
     QLabel#accent {{color:{accent};font-size:12px;font-weight:600}}
     QPushButton {{background:{low};border:none;border-radius:7px;padding:6px 10px;font-weight:500}}
     QPushButton#link,QPushButton#stop {{background:transparent;color:{sub};font-size:12px;padding:4px}}
@@ -149,16 +153,17 @@ def stylesheet(t):
     QPushButton:hover {{background:{line}}}
     QPushButton#link:hover {{color:{accent};background:{low}}}
     QPushButton#seg {{background:transparent;padding:5px 0;font-size:12px;color:{sub}}}
-    QPushButton#seg:checked {{background:{base};color:{ink};font-weight:600}}
-    QPushButton#run,QPushButton#emergency {{background:{o.action.name()};color:white;font-weight:600}}
+    QPushButton#seg:checked {{background:{base};color:{accent};font-weight:600}}
+    QPushButton#run,QPushButton#emergency {{padding:8px 16px;border-radius:10px;background:{o.action.name()};color:white;font-weight:600}}
+    QPushButton#run:hover {{background:{accent}}}
     QPushButton:disabled {{color:{sub};background:{low}}}
     QPushButton#mic {{font-family:'Segoe Fluent Icons','Segoe MDL2 Assets';font-size:14px;
-       background:transparent;color:{accent};border:1px solid {p.canopy.name()};border-radius:14px;padding:0}}
+       background:transparent;color:{accent};border:1px solid {p.canopy.name()};border-radius:17px;padding:0}}
     QPushButton#mic[recording="true"] {{background:{o.action.name()};color:white}}
     QPushButton:focus {{outline:1px solid {accent}}}
     QComboBox,QSpinBox,QLineEdit,QTextEdit,QPlainTextEdit,QListWidget,QTextBrowser {{
         background:{low};border:1px solid {line};border-radius:8px;padding:6px;selection-background-color:{o.action.name()};selection-color:white}}
-    QLineEdit#entry {{border:none;padding:0;background:transparent}}
+    QLineEdit#entry {{border:none;padding:0;font-size:16px;background:transparent}}
     QListWidget::item {{padding:6px;border-radius:6px}}
     QListWidget::item:selected {{background:{o.cardOn.name()};color:{accent}}}
     QMenu,QAbstractItemView,QToolTip {{background:{base};color:{ink};border:1px solid {line};padding:5px}}
@@ -174,12 +179,19 @@ class Sheet(QDialog):
         super().__init__(parent, Qt.Dialog | Qt.FramelessWindowHint)
         self.setWindowTitle(title)
         self.setAttribute(Qt.WA_TranslucentBackground)
-        self.resize(width, height)
+        a = self.screen().availableGeometry()
+        self.resize(min(width,a.width()-24),min(height,a.height()-24))
         self.panel = frame("panel")
         layout(self).addWidget(self.panel)
         self.lay = layout(self.panel, inset=16, gap=12)
         row(self.lay, label(title, "title"), None, btn("✕", self.reject, hint="Close"))
         protect(self)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        parent = self.parentWidget()
+        area = (parent.screen() if parent else self.screen()).availableGeometry()
+        self.move(area.center()-self.rect().center())
 
     def mousePressEvent(self, e):
         if e.position().y() < 55:

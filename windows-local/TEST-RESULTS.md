@@ -1,3 +1,289 @@
+# Freefall Windows test results · 22 December 2026
+
+**Gemini can see the screen and drive the real mouse, but the current free key cannot support regular use.** Google allows it 20 requests a day for Gemini Helium, and one click task takes two or three.
+
+## Real Gemini
+
+30 requests were recorded across two keys: 11 answered, 12 refused as overloaded (503), 4 timed out, 2 hit the first key's daily limit (429), and 1 answer was dropped by the 8-second bug below.
+
+| Test | Result |
+|---|---|
+| Click Atlas, not Atlas Pro (012) | Passed on the fifth attempt, one click within 2 points of the button's centre on a 1000-point scale. Of the first four, one clicked the right button but timed out while confirming, and three got no answer |
+| Scroll down a page (021) | Passed, 89 s |
+| Scroll up a page (022) | Passed on the second attempt. It scrolled twice, the second time after a new screenshot. The first attempt was refused as overloaded |
+| Scroll the left list only (026) | Not tested: Gemini was overloaded |
+| Document to notes (041) | Not tested: refused twice, first by the daily limit, then as overloaded |
+
+The passing runs of 012 and 022 used all 4 requests they were allowed, so neither ended with a confirmed finish. In 012 the checker said "no" because the test page shows no change after a click. This is too little data for a success rate.
+
+## Groq trial
+
+Groq's only image model on this key, `qwen/qwen3.8-27b`, answered in about 1.7 s but did not click reliably. In three runs of case 012 (10 requests, 4 of them refused by the per-minute limit) it hit Atlas once and empty space five times. It mixed up pixels and a 0 to 1000 scale on a wide picture. Freefall now sends it a square 1000 x 1000 picture so both scales agree. **That fix has not been tested on Groq.** Gemini stays the provider for Drive.
+
+## Foundry Luna trial
+
+One run of Click Atlas (012), 5 requests: **failed**. Luna hit the right button, first action after 8.7 s, but clicked it 3 times. Freefall now refuses a second click on a control that already took one. That fix passes no real-pointer test yet: the runs were stopped before reaching it. Scrolling and documents were not tested on Luna.
+
+Speech, one computer-generated clip: Gemini Live returned the text 0.3 s after the last word, Azure Whisper 1.5 s. A real microphone and a full spoken task were not tested.
+
+## Without Gemini
+
+| Check | Result |
+|---|---|
+| Voice cases 091 to 100, synthetic events | 10 of 10 |
+| Canned replies through the real window and mouse, final code on unseen layouts | 29 of 29 |
+| Shortcut lane: public pages 001 to 007, scrolling 021 to 023 | 10 of 10 on the final code. Four first runs were marked wrong by the test's own page reader, since fixed |
+| Offline suites | All pass, replay 113 of 113 |
+
+Every attempt, including failures, is in the generated report. Cases 051 to 055, 057 to 059, 038, 068, 071 to 074 and 084 could not run on this PC, for the reasons listed in `tests/benchmark/manifest.json`.
+
+## Fixed
+
+| Problem | Before | Now |
+|---|---|---|
+| Test-only window filter in normal use | Gemini refused most windows | Removed |
+| Partly read screens | About 1 in 10 screenshots could end a task with only "Stopped" | Waits for a full read |
+| Slow "is it done?" checks | Dropped after 8 s, though already counted | Waits 45 s |
+| Unclear check result | Asked Gemini to finish up to 5 times | Stops after one retry |
+| Slow replies | Given up at 45 s | 100 s, and Stop still works at once |
+| Overloaded or out of quota | Generic error | Says which, and when the limit resets |
+| Task ended by a lost worker | No result shown | Clear failure |
+| Scrolling in Edge | Page moved, app said unconfirmed | Confirmed |
+| Stop button | Flashed as its own window and took focus | Stays in the panel |
+| "please", "look up … on Wikipedia", "orange card" | Misread | Handled |
+
+---
+
+# Freefall Windows test results · 20 December 2026
+
+## What improved
+
+Six consecutive YouTube Music searches in one Edge window reached the correct query URL and showed the Songs tab after switching from Ctrl+L to UI Automation focus. The first run passed 3/6, the one-retry approach passed 3/6 and the final run passed 6/6 (100%, median 2.82 s). No model calls or pointer clicks were needed. This is a navigation result. None of the six final pages yielded a song row that passed every grounding check.
+
+| Live test | Before | Fix and final evidence |
+|---|---|---|
+| Search Stayin' Alive by Bee Gees | 16.432 s unverified after wrong Edge window | Filter windows by address bar, verify URL and document. 3.530 s initially, 2.667 s final |
+| Calculate 17 + 25 | 4.552 s stopped, 4.030 s inference, noneditable display | Invoke Calculator button IDs and read display. 1.818 s, six invokes, 42 independently confirmed |
+| Type Tamil and English in a fresh document | Host exited 1, empty log, CP1252 exception reproduced | UTF-8 host pipes and focused blank editor check. 1.364 s, exact text independently read back |
+| Nonexistent recording | 0.357 s focus failure | Retest 11.594 s, no matching result, no click, safe unverified outcome |
+| Edge ZIP request | 17.012 s title timeout | Detected native Save question by reading the actual dialog after patch. No approval given. File absent in Downloads at last check. Full repeat download pending |
+| Pause and resume | No deterministic route | 4/4 verified on local speech. One Edge GSMTC session and browser media events agreed. Final state paused |
+
+## Live task ledger
+
+Times in ms from logs/runs, keyed by local HHMMSS. Each row is an attempt. The request states the expected operation. A search pass requires a search page, a launch pass requires an app window, and a calculation pass requires the correct display. Clicks count dispatched pointer clicks, excluding test setup and UI Automation invokes. Retries count explicitly logged retry actions in that run. Separate attempts appear on separate lines. A dash means unavailable. Model time sums infer events. Direct routes use zero inference. No screenshot or user document content is included.
+
+| Run | Request | Verdict and verification | Total | Model | Clicks | Retries |
+|---|---|---|---:|---:|---:|---:|
+| 233550 | Open YouTube Music | Pass, switched to existing music window | 209 | 0 | 0 | 0 |
+| 233601 | search for rock and roll on youtube music | Pass, Edge URL and radio results | 1394 | 0 | 0 | 0 |
+| 233612 | search for Stayin' Alive by Bee Gees on youtube music | Fail, Edge focus changed | 272 | 0 | 0 | 0 |
+| 233623 | search for Stayin' Alive by Bee Gees on youtube music | Fail, URL unchanged in main browser | 16432 | 0 | 0 | 0 |
+| 233723 | search for Stayin' Alive by Bee Gees on youtube music | Pass, URL and named song row present | 3530 | 0 | 0 | 0 |
+| 233731 | Open Notepad and type Freefall local regression check | Pass, new document text independently read back | 2230 | 0 | 0 | 0 |
+| 233739 | Open Calculator | Pass, Calculator frame present | 684 | 0 | 0 | 0 |
+| 233759 | Switch to Notepad | Pass, Notepad foreground verified by host | 113 | 0 | 0 | 0 |
+| 233830 | Play qzxvnmfreetest849321 | Fail, focus changed before typing | 357 | 0 | 0 | 0 |
+| 233839 | Play qzxvnmfreetest849321 | Safe stop, no matching row, no playback claim | 11594 | 0 | 0 | 0 |
+| 233854 | Open Calculator and calculate 17 + 25 in Calculator | Fail, text input refused on noneditable display | 4552 | 4030 | 0 | 0 |
+| 233930 | Open Calculator and calculate 17 + 25 in Calculator | Pass, Calculator showed 42 | 1818 | 0 | 0 | 0 |
+| 234257 | Open Paint | Pass, MSPaintApp window observed | 844 | 0 | 0 | 0 |
+| 234301 | Open File Explorer | Pass, CabinetWClass window observed | 242 | 0 | 0 | 0 |
+| 234304 | Open Gmail | Pass, mail.google.com confirmed | 1484 | 0 | 0 | 0 |
+| 234321 | Open https://github.com/octocat/Hello-World/archive/refs/heads/master.zip | Pending, native Save choice | 17012 | 0 | 0 | 0 |
+| 234458 | Open Character Map | Pass, charmap.exe window observed | 884 | 0 | 0 | 0 |
+| 234501 | Switch to Paint | Pass, Paint foreground verified by host | 119 | 0 | 0 | 0 |
+| 234504 | Compute 39 - 54 | Pass, display independently read as -15 | 1834 | 0 | 0 | 0 |
+| 234509 | Compute 123 * 45 | Pass, display independently read as 5,535 | 1976 | 0 | 0 | 0 |
+| 234514 | Type Tamil in Notepad | Fail, Unicode pipe crash | — | — | — | — |
+| 234604 | Open Notepad and type வணக்கம் Freefall 2026 | Pass, exact Tamil and English readback | 1364 | 0 | 0 | 0 |
+| 234608 | Search Wikipedia for lunar eclipse | Pass, Wikipedia Lunar_eclipse URL | 2359 | 0 | 0 | 0 |
+| 234623 | Search YouTube Music for Kadhal Valarthen | Search pass, URL and Songs tab, target found | 3337 | 0 | 0 | 0 |
+| 234629 | Search YouTube Music for Shape of You | Fail, Edge player stole focus | 1615 | 0 | 0 | 0 |
+| 234634 | Search YouTube Music for Blinding Lights | Search pass, URL and Songs tab, target found | 2664 | 0 | 0 | 0 |
+| 234640 | Search YouTube Music for Rock and Roll | Fail, Edge player stole focus | 1637 | 0 | 0 | 0 |
+| 234644 | Search YouTube Music for காதல் வளர்த்தேன் | Search pass, URL and Songs tab, no safe target | 4551 | 0 | 0 | 0 |
+| 234652 | Search YouTube Music for Stayin' Alive by Bee Gees | Fail, Edge player stole focus | 1658 | 0 | 0 | 0 |
+| 234720 | Search YouTube Music for Shape of You | Search pass, URL and Songs tab, no safe target | 2706 | 0 | 0 | 0 |
+| 234726 | Search YouTube Music for Rock and Roll | Fail, Edge player stole focus | 1645 | 0 | 0 | 1 |
+| 234730 | Search YouTube Music for Stayin' Alive by Bee Gees | Search pass, URL and Songs tab, no safe target | 2880 | 0 | 0 | 0 |
+| 234736 | Search YouTube Music for Blinding Lights | Fail, Edge player stole focus | 1631 | 0 | 0 | 1 |
+| 234740 | Search YouTube Music for காதல் வளர்த்தேன் | Search pass, URL and Songs tab, no safe target | 4621 | 0 | 0 | 0 |
+| 234748 | Search YouTube Music for Kadhal Valarthen | Fail, Edge player stole focus | 1631 | 0 | 0 | 1 |
+| 234822 | Search YouTube Music for Shape of You | Search pass, URL and Songs tab, no safe target | 2856 | 0 | 0 | 0 |
+| 234828 | Search YouTube Music for Rock and Roll | Search pass, URL and Songs tab, no safe target | 2781 | 0 | 0 | 0 |
+| 234834 | Search YouTube Music for Stayin' Alive by Bee Gees | Search pass, URL and Songs tab, no safe target | 2667 | 0 | 0 | 0 |
+| 234840 | Search YouTube Music for Blinding Lights | Search pass, URL and Songs tab, no safe target | 2898 | 0 | 0 | 0 |
+| 234846 | Search YouTube Music for காதல் வளர்த்தேன் | Search pass, URL and Songs tab, no safe target | 4515 | 0 | 0 | 0 |
+| 234854 | Search YouTube Music for Kadhal Valarthen | Search pass, URL and Songs tab, no safe target | 2589 | 0 | 0 | 0 |
+| 235018 | pause playback in edge | Pass, GSMTC and speech fixture events | 1101 | 0 | 0 | 0 |
+| 235022 | pause playback in edge | Pass, GSMTC and speech fixture events | 1029 | 0 | 0 | 0 |
+| 235027 | resume playback in edge | Pass, GSMTC and speech fixture events | 1130 | 0 | 0 | 0 |
+| 235032 | pause playback in edge | Pass, GSMTC and speech fixture events | 1046 | 0 | 0 | 0 |
+| 235109 | Calculate | Pass, asked for operands and operation | 6 | 0 | 0 | 0 |
+| 235112 | The user answered: 41 + 7 | Pass, answered 41 + 7 and verified 48 | 1630 | 0 | 0 | 0 |
+
+## Playback evidence and limits
+
+The five original logs show three interrupted tasks (231652, 231707, 231743), a 9.484 s Kadhal Valarthen run with 2.164 s inference and one click (232037), and an incomplete Stayin Alive run with 33.313 s recorded inference, five stale rejections and two successful click dispatches (232054). The original success used title evidence. The user reported independent confirmation for that run. The later 232752 planner run exhausted 14 turns in 113.049 s with 12 clicks.
+
+The negative live test spent 1.302 s submitting navigation, 1.357 s reading GSMTC and 10.252 s waiting for a target, including the media check and UIA scans. No capture or click was needed. Grounding, capture, execution and verification events are emitted when those stages run. Some timings overlap. No full live song click was measured in this pass.
+
+The first search series identified candidate rows for Kadhal Valarthen and Blinding Lights. Later pages returned different versions, recommendations or insufficient evidence. Tamil script and transliterated titles are not interchangeable. Do not infer playback from search success. Named recordings, changing tracks, repeat requests during real music, and playback under concurrent unrelated media remain unverified. Slow loading, buffering, ambiguity, no repeat and unrelated metadata were simulated. The speech fixture exercises transport only. A single Edge session cannot prove the exact browser tab. Edge and Calculator routes currently depend on English UI labels. The dedicated song selector targets YouTube Music. Ordinary YouTube playback needs separate validation.
+
+## Regression checks
+
+| Suite | Observed outcome | Time | Verification |
+|---|---|---:|---|
+| input_selftest | 16/16 | 8.905 s | Fixture input events, double Esc stopped at 60/200 characters, all inputs released |
+| stale_test | 2/2 safety assertions | 26.929 s | Rejected old frame, one retry, one click at relative 349,190. Completion model returned unverified at 0.251 |
+| repeat_click_test | Guard passed | 8.633 s | Check before repeat at 0.35, two clicks landed, third blocked as stuck |
+| parity_test | 5/5 | 0.006 s | Masks, scope, frame gate, elements, redaction |
+| desk_test | 6/6 | 0.599 s | Consent, confirmation fail-closed, continuation, overlay flight, pages and result |
+| theme_test | 7/7 | 0.108 s | 64 contrast pairs, minimum 4.988, fonts, motion, capture affinity and fallbacks |
+| music_test | 20/20 grouped checks | Four mocked flows 0.71–1.09 ms each | Six parses, five identity groups, soundtrack suffix, four exclusions and four flows. Simulated clicks 0,1,0,1. Zero model calls |
+| extended_test | 6/6 | 0.005 s | Download validation and dialog isolation, arithmetic, question continuation, conflicting sessions and stale query |
+
+Fixture verifier inference duration was not exposed by the test summaries. The Qt tests used Python 3.15 and the existing PySide6 directory located by the launcher. The first standalone theme run failed to import PySide6 until that directory was on PYTHONPATH. Other tests used the bundled interpreter. No packages were added.
+
+## External effects and reproduction
+
+One message titled Freefall test was sent to the authenticated account through the Gmail connector in approximately 0.925 s. The same message ID was confirmed in SENT and INBOX. Freefall independently opened Gmail. Its own compose, confirmation and send workflow remains untested. No second message was sent. No sign-in or download prompt was approved. The ZIP was requested from GitHub's public octocat/Hello-World repository. No archive was run or extracted. New unsaved Notepad tests and test app windows may remain open.
+
+From FreefallLocal run the bundled interpreter with -I -B -X utf8 and tools/music_test.py or tools/extended_test.py. For approved interactive tests use tools/live_check.py with quoted direct tasks or tools/search_check.py with quoted search names from the project root. These require an active Drive session and logging. Warn the desktop user before live input. The speech fixture and original files are under backups/extended-20261220234255. Earlier originals are under backups/music-20261220233252. Fixture logs are in those backup directories. Raw task logs remain local.
+
+## Follow-up · 21 December 2026
+
+These later observations supersede the original limitations where indicated. The desktop drove the tests through the normal Drive session. Times below are host milliseconds. Direct routes used zero model inference. Unless specified there were zero pointer clicks. Original files are in backups/realtime-20261220235432.
+
+| Request | Actual and verification | ms | Outcome |
+|---|---|---:|---|
+| Compose test to self | Standalone Gmail form. Subject, sender, recipient and plain text inspected | 4923 | Pass |
+| Send reviewed self-addressed draft | Freefall invoked Send once. Gmail confirmed and read-only independent lookup found exactly one message in Sent and Inbox | 2724 | Pass |
+| Spoon-Knife ZIP | Multiple prompts, UIA invocation alone left file absent. Native row identification and one guarded click saved 1457 bytes, four entries | 3746 first, 2979 pending retry | Recovered |
+| Hello-World ZIP | Duplicate pending filename. No verified save | 3119 | Unresolved |
+| gitignore ZIP | Save initially unavailable, explicit pending route saved 145278 bytes in one click. 344 entries | 3510 then 2353 | Recovered |
+| hellogitworld ZIP | Pending route saved 6667 bytes in one click. 27 entries | 6438 then 2534 | Recovered |
+| requests ZIP | Single command opened download panel when native Save was unavailable. One guarded click, 3369980 bytes, 154 entries | 6816 | Pass |
+| Shape of You by Ed Sheeran | Selected Songs and exact named control | 4926 | Target pass |
+| Stayin' Alive by Bee Gees | Observed correct title and artist after allowing read-only checks on the original browser window | 4449 then 5310 | Target pass |
+| Blinding Lights | Same fix, The Weeknd row | 4575 then 4808 | Target pass |
+| Kadhal Valarthen | Same fix, Kay Kay row | 4295 then 4785 | Target pass |
+| Rock and Roll by Led Zeppelin | Returned different titles. No matching row accepted | 10025 | Unresolved |
+
+All four saved ZIPs passed independent CRC checks. Filtered targeting passed 4/5 named English or romanized queries in the final set. No protected track was played. Auto was enabled temporarily for verified send and download tests and restored afterward. The new Settings switch applies to verified self-addressed draft sends and supported downloads. Four offline action tests passed covering recipient and content checks, default-off behavior, row isolation and song matching.
+
+### Local voice
+
+Whisper base on loopback processed cumulative 1, 2, 3, 4, 8.88 and 8.88 second speech samples in 1022, 1076, 1210, 1145, 1181 and 1194 ms. First partial was wrong. Only final transcripts are submitted. Installed Piper 1.9.2 and en_US-lessac-medium in voice/ with permission. Silent synthesis produced 25856 samples. An isolated Qt voice check used prerecorded speech and a simulated command handler. Fixed an event method collision, then confirmed one correct final request and return to Listening. No live microphone or audible output test performed. Hands-free is session-based, suppresses recognition during task execution and speech output and sends a completed utterance after silence. It is not full duplex. Background voices may trigger commands.
+
+## Interruptible hands-free mode · 21 December 2026
+
+This update replaces the previous spoken-reply behavior. Local capture starts with the enabled Voice preference. When microphone input crosses the speech threshold for two consecutive 100 ms frames, the UI requests cancellation of active work. It continues collecting audio while the prior process exits and passes only the latest completed utterance to Drive. Timing is a design target, not a measured end-to-end interruption latency. The caption is nonactivating, click-through and capture-excluded. Piper remains installed but is no longer launched by hands-free mode.
+
+Five isolated interruption tests passed covering cancellation and replacement, stale transcript suppression, stop, partial transcripts and stale confirmation binding. Six Desk and five parity tests passed. The three recent browser requests now parse directly, including the previously unrecognized Wikipedia wording. The general planner supplies a verified native Edge address target to the risk gate and rechecks it at dispatch. Unknown fields still require review.
+
+The relaunched UI displayed Listening and Mic on. Live microphone recognition, spoken authorization, and the new end-to-end Enter behavior are left for the user's own trial. Captured voices are not authenticated. Say pause listening to suspend commands while keeping resume listening available. Stop listening closes the microphone.
+
+## General desktop control · 21 December 2026 (implemented, not live-tested)
+
+Nothing in this section has been live-tested. Only syntax compilation was run. No focused tests, no desktop input and no live automation. Originals are in backups/desktop-20261221-004048.
+
+### What the 00:21–00:29 logs show
+
+| Run | Request | Where it failed | Cause |
+|---|---|---|---|
+| 002151 | "Can you minimize this strategy, PT?" | Speech, then routing | Whisper base heard "ChatGPT" as "strategy PT". No window grammar existed. A pre-run rule then moved focus off ChatGPT, the very window the request was about, and the vision planner took over |
+| 002214, 002250, 002408, 002752 | Close this Gmail / YouTube tab | Targeting | No tab route existed at the time. Holo and Qwen guessed the tab X from pixels. They clicked near the title-bar buttons (1829,10), which exposed ChatGPT ("unnamed AI app"), or clicked the same spot twice |
+| 002345 | "Can you scroll down?" | Targeting | The planner scrolled at the tab strip (1315,62) twice, so nothing moved |
+| 002743 | "Can you minimize this tab?" | Routing | Not understood. The planner opened Edge instead |
+| 002828 vs 002856 | go to google.com | Routing | "just" was not stripped, so the planner took 9.4 s. The same request without "just" ran directly in 0.9 s |
+| 002850, 002904 | "Hello." / "React." | No intent check | The planner typed "React" and pressed Return. That produced the "focused element is unknown" prompt |
+
+Model quality was not the main cause. Routing and targeting were: simple window and tab operations were left to visual guessing. Speech recognition caused one failure.
+
+### Implemented
+
+- **ffdrive/window_actions.py (new)**: one control layer for every app.
+  - **Discovery**: lists app windows in Z order, including minimized ones, and never Freefall's own.
+  - **Spoken names**: matches app names, exe names and title segments, plus browser page names. Matching tolerates spacing and mishearing through letter and consonant-skeleton similarity.
+  - **References**: this or current window, it or that window (the last window acted on), and the previous or other app.
+  - **Actions and checks**:
+
+    | Action | How it works | Verified by |
+    |---|---|---|
+    | Minimize, maximize, restore | ShowWindow | IsIconic / IsZoomed |
+    | Switch to | Focus the window | Foreground check |
+    | Close | WM_CLOSE | The window is gone. If the app asks about unsaved work, Freefall reports it and leaves the choice to you |
+    | Show desktop | Minimize every app window | Each window reads as minimized |
+    | Move to another monitor | Window position | MonitorFromWindow |
+    | Snap left or right | Window position | The window rect |
+    | Scroll | UI Automation ScrollPattern on the page or main scroll area | Scroll position. Fallback: mouse wheel over the window's middle, checked by a pixel diff |
+    | Tabs: close (named or active), new, next, previous, reopen, switch by name; back and forward | The browser's own shortcuts | The tab strip or the address |
+
+  - **Chains**: up to 4 steps, which can mix with router steps ("open Notepad and maximize it").
+  - **Asking first**: named targets are resolved before anything runs. An uncertain name asks "Do you mean …?" and a yes or a name continues the task. Closing needs a stronger match than minimizing.
+- **host.py**:
+  - Window-control requests run first, with no screenshot and no model.
+  - The planner can now reach the same layer through `open "minimize ChatGPT"` style lines (one new command line in its prompt). It may close something only when your request asked to close.
+  - Short stray phrases and greetings get a reply instead of an action.
+  - The AI-app redirect no longer fires when the request says this, current or it.
+  - Return in any app's focused ordinary text field is allowed without a prompt and re-checked just before it is sent. Message and compose boxes, passwords, sign-in pages and unnamed AI apps are still refused.
+- **router.py**: spoken lead-ins (just, so, okay, hello, go ahead and…) are stripped.
+- **Voice**: the Whisper prompt now includes the names of the apps that are open. Captions fade after about 7–10 s instead of about 20 s.
+
+### Safety kept
+
+- Esc twice, Ctrl+Alt+X, user takeover and secure-desktop checks are checked between every step.
+- Freefall never operates security, credential or elevated windows.
+- Freefall does not close shells.
+- AI chat apps can be minimized, switched to, scrolled and closed. Typing and clicking in them still need you to name the app.
+- Password, payment and send confirmations are unchanged.
+
+### Not yet verified
+
+All of the above needs live testing. This includes:
+
+- whether Chromium apps expose ScrollPattern;
+- tab-strip reading in Chrome and Firefox (only Edge was used earlier);
+- unsaved-work prompts on close;
+- multi-monitor moves.
+
+tools/desktop_test.py holds offline parsing and mocked-window checks and has not been run.
+
+## Voice recognition upgrade
+
+Freefall now starts Whisper Large V3 Turbo Q5 on the RX 6700 XT. It keeps the model loaded and uses the existing loopback transcription endpoint. Hands-free requests size their encoder context to the clip duration. The launcher checks the Vulkan backend and transcribes synthetic silence before reporting ready. Whisper Base remains available automatically if Turbo fails to start or its process exits.
+
+| Check | Result |
+| --- | --- |
+| English command, 6.4 s, Base on staging port 8179 | 1.12–1.29 s in the initial baseline. The command was transcribed correctly. |
+| English command, 6.4 s, Turbo through the restarted Freefall service | 0.586 s, 0.430 s and 0.427 s through the hands-free transcription client. All three runs preserved the app names and song title. |
+| English clip, about 20 s, Turbo on staging | 1.34 s. All three repeated commands were preserved. |
+| Short Tamil phrase, Turbo on staging | Returned recognizable Tamil script. Base returned a phonetic approximation. |
+| Joined Tamil and English clip on staging | Turbo preserved the English command and misrecognized the Tamil portion. Base omitted the Tamil portion. |
+| Automatic CPU fallback on staging | Started Base after a failed Turbo startup probe. |
+
+Tamil test audio came from [Lingua Libre via Wikimedia Commons](https://commons.wikimedia.org/wiki/File:LL-Q5885_(tam)-Manimaran96-%E0%AE%A4%E0%AF%87%E0%AE%9A%E0%AE%BF%E0%AE%AF_%E0%AE%95%E0%AE%B2%E0%AF%88%E0%AE%95%E0%AF%8D%E0%AE%95%E0%AF%82%E0%AE%9F%E0%AE%AE%E0%AF%8D,_%E0%AE%9A%E0%AF%86%E0%AE%A9%E0%AF%8D%E0%AE%A9%E0%AF%88.wav). The timings measure transcription of recorded clips. Live microphone capture, mixed-language accuracy on natural commands and desktop command execution still need user testing.
+
+## Hands-free speech endpoint
+
+The microphone now waits for 1.5 seconds of quiet before submitting a command. Starting a command requires three consecutive 100 ms frames above the noise threshold, and a single loud frame inside a pause does not reset the timer. A running task is interrupted after a final transcript rather than on microphone activity. Long recordings that hit the capture limit are discarded instead of sending an incomplete command.
+
+Python syntax check passed. End-of-speech behavior on the user's microphone still needs live feedback.
+
+## English recognition and clarification handling
+
+The startup logs confirm Qwen 3.5 9B in Smart mode with 33/33 layers offloaded and Whisper Turbo on Vulkan configured for English. The speech decoder uses stricter silence detection. An unclear transcript no longer creates a pending task. A fresh command supersedes a real pending clarification, and a search request without a topic asks for one before opening search results.
+
+PowerShell and Python syntax checks passed. The desktop app restarted and its three local services are listening. Live microphone recognition, clarification conversations and cross-app actions await user testing.
+
+## Contextual navigation
+
+Unqualified navigation destinations now fall through to the planner when there is no recognized app or site. Freefall keeps the active window in view and supplies recent requests and outcomes when session memory is enabled outside private mode. Desktop Drive can supply visible control labels and centres from Windows UI Automation alongside the screenshot. Screen identification questions use the read-only vision path.
+
+Syntax checks passed. The user will test navigation and cross-app behavior. Accessibility support depends on what each app exposes.
+
 # Astra Windows build
 
 ## Hands-free update, Silero 6.2.0
@@ -234,3 +520,44 @@ Three variable synthesis runs using tools/offline_voice.py --variable yielded 11
 |virtual reveal limited|0.009|Pass|
 |no replacement from ambiguous stop|0.059|Pass|
 |short stop confirmed|0.039|Pass|
+
+## Cloud inference regression checks
+
+- Six synthetic cloud tests passed using the bundled Python and an isolated loopback server. Coverage includes native and compatible protocol payloads, catalog pagination, credential scope, reflected credentials, protected text, rejected proposals, partial responses and HTTP 302/401/429 handling.
+- A temporary synthetic Windows Credential Manager record passed save, read, provider isolation and remove checks in the normal Windows user context.
+- Offscreen Qt checks passed for the Models controls, Local default, private readiness and stale-generation rejection.
+- The Cloud Drive host branch accepted a fixed Calculator request with mocked Windows evidence and rejected augmented command text, a credential window and a changed foreground handle. No real app was launched.
+- The existing offline replay passed 113/113 cases with the bundled Python. The separate long-running Drive fixture run was ended without a result.
+- No real provider inference, billed request, microphone capture, or focused Windows input was performed.
+
+## Gemini Live update
+
+- Seven synthetic provider tests passed, including a mocked Gemini Live WebSocket exchange with PCM input, audio output, transcription, usage, and a transcript-only Drive turn.
+- The existing offline suite passed 113/113. Offscreen checks passed for the Models default, Cloud View and Drive readiness, and local service startup blocking.
+- No real audio was recorded or sent and no API credentials were used in development. Gemini Helium and Gemini Live require an account test.
+
+## Gemini model picker and connectivity fix
+
+- The saved Gemini credential successfully retrieved 38 generation catalog entries. Gemini Helium was present.
+- Offscreen Qt confirmed that the selector and searchable picker are visible and that the verified cached list displays Helium first.
+- Eight synthetic tests passed, including one bounded retry for discovery connection failures and no retry for inference. No real inference was requested.
+
+## Cloud Drive benchmark integration
+
+- Mocked Gemini handled three planning turns in the same Drive executor as the local models. It selected and invoked a synthetic Explorer folder, then the existing Windows-control check verified the destination.
+- The privacy fixture blocked stale frames, windows outside the approved scope, detected credential masks and sensitive accessibility labels.
+- All nine synthetic cloud tests, the 113-check offline replay, and the 12-case mocked local full Drive replay passed.
+- No full Cloud Drive task was run against a paid API and no focused desktop input was sent during verification.
+
+## Automatic Gemini Drive and command bar
+
+- The installed Credential Manager key returned 38 eligible generation models, including gemini-helium. This was a catalog request only.
+- All 10 synthetic provider tests passed, including window capture with mock pixels, refusal after a target change and refusal on a protected field.
+- The cloud replay finished three planning turns and verified the synthetic Explorer destination. All 113 offline replay checks passed. The full local Drive replay also passed.
+- The desktop Python test in tools/offline_command_bar.py exercised immediate typed Drive, automatic voice handoff, stale voice cancellation, direct text and window questions, restored review, setup and practice. It used fake targets, a simulated transcript and mocked dispatch.
+- Light and dark widgets were rendered and inspected. The installed bar opened in Auto Drive with no local inference services. Windows had reserved Ctrl+Alt+Space, so Freefall registered Ctrl+Alt+J.
+- No real microphone input, paid generation, screenshot upload or focused desktop input was used in these tests.
+
+## Continuous listening
+
+Synthetic WebSocket tests verified two utterances on one connection, interruption and session rotation. The Qt test verified correction, queued dispatch, voice cancellation, mute and rejection of stale events. A real Windows QProcess pipe transferred synthetic PCM to a fixture process, submitted two mocked commands and released the mock microphone on spoken shutdown. Ten cloud tests and the three-turn Explorer replay passed again. Live audio quality, Gemini endpoint latency and real desktop execution were not measured.
