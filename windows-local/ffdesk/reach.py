@@ -701,7 +701,7 @@ class Reach:
         if not act:
             return go()
         act = "" if act in ("ask", "deaf") else act
-        self.d.question(f"{what}. Shall I?" + (f" Then please name it: {act}." if act else ""), go, act)
+        self.d.question(f"{what}. Shall I?", go, act)
 
     def drag_here(self, n):
         """From the marked place to this one."""
@@ -836,7 +836,7 @@ class Reach:
         if not combo:
             self.tell("I must not press that.")
         elif re.fullmatch(r"shift\+delete(?: x\d+)?", combo):
-            self.d.question("Shift is held, so this would delete it for good. Shall I? Then please name it: delete.",
+            self.d.question("Shift is held, so this would delete it for good. Shall I?",
                             lambda ok: self.combine(combo, text) if ok else self.tell("Okay, I left it."), "delete")
         else:
             self.combine(combo, text)

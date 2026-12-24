@@ -319,7 +319,7 @@ class Router:
             raise _Unexpected("the window in front changed, so I stopped")
         if (why := wu.protected_reason(fg)):
             raise _Unexpected(why)
-        if wu.AUTH_TITLE.search(fg.title):
+        if wu.AUTH_TITLE.search(fg.title) and not getattr(self, "sees", False):
             raise _Unexpected("credential page")
         self.expected = expect_hwnd
 
@@ -762,24 +762,32 @@ class Router:
             return self.fail(msg)
         if msg.startswith("switched"):
             fg = wu.foreground()
-            if not fg or not owner or fg.exe!=owner:
+            if not fg or (fg.exe!=owner if owner else fg.hwnd not in {w.hwnd for w in L.windows_called(name)}):
                 return {"status":"unverified","summary":"I could not confirm which window came forward."}
             return {"status": "done", "summary": f"{name.title()} was already open; it is now in front."}
         w = self._wait_new_window(name, owner, before, 10.0)
         if not w:
-            return {"status": "unverified", "summary": f"Started {name}, but no window appeared within 10 s."}
+            return {"status": "unverified", "summary": f"Started {name}, but I could not tell which window is its own."}
         self._check()
         if owner=="calculatorapp.exe" and w.exe=="applicationframehost.exe" and w.title=="Calculator":
             owner=w.exe
-        if not owner or w.exe!=owner or not wu.focus(w.hwnd, timeout=1.5) or wu.user32.GetForegroundWindow()!=w.hwnd:
+        if owner and w.exe!=owner or not wu.focus(w.hwnd, timeout=1.5) or wu.user32.GetForegroundWindow()!=w.hwnd:
             return {"status":"unverified","summary":"I could not verify the requested application in front."}
         return {"status": "done", "summary": f"{name.title()} is open and in front (verified window).", "hwnd": w.hwnd}
 
     def _wait_new_window(self, name: str, owner: str, before: set[int], timeout: float):
         end = time.monotonic() + timeout
-        words = [x for x in re.split(r"\W+", name.lower()) if len(x) > 2]
+        new, since = 0, 0.0
         while time.monotonic() < end:
             self._check()
+            front = wu.foreground()
+            if not owner and (w := next((w for w in L.windows_called(name) if w.hwnd not in before or front and w.hwnd == front.hwnd), None)):
+                return w
+            if front and front.hwnd not in before and front.cls not in SKIP_CLASSES and front.pid != getattr(self, "ui_pid", 0):
+                if front.hwnd != new:
+                    new, since = front.hwnd, time.monotonic()
+                elif time.monotonic() - since > 1.0:
+                    return None         # something came up that is called otherwise. Whoever looks at the screen sees what it is
             for w in wu.top_windows():
                 if w.cls in SKIP_CLASSES or w.hwnd in before:
                     continue
@@ -797,7 +805,7 @@ class Router:
         name = L.normalize(p.app)
         owner = r[2] if r else ""
         cands = [w for w in wu.top_windows() if w.cls not in SKIP_CLASSES and
-                 not wu.protected_reason(w) and not wu.AUTH_TITLE.search(w.title)
+                 not wu.protected_reason(w)
                  and ((owner and w.exe == owner) or (not owner and name in w.title.lower()))]
         if not cands:
             return self.fail(f"{name} is not open (say \"open {name}\" to start it)")

@@ -32,9 +32,9 @@ class Store(unittest.TestCase):
 
 class Kept(Store):
     def test_what_was_told_is_still_there_after_a_restart(self):
-        self.assertEqual(memory.load(), {"facts": [], "commands": {}})
+        self.assertEqual(memory.load(), {"facts": [], "commands": {}, "learned": []})
         self.assertEqual([memory.add("fact", "my doctor is Dr. Rao"), memory.add("command", "Good morning!", "open mail"), memory.add("word", "Kaveen")], ["", "", ""])
-        self.assertEqual(memory.load(), {"facts": ["my doctor is Dr. Rao"], "commands": {"good morning": "open mail"}})
+        self.assertEqual(memory.load(), {"facts": ["my doctor is Dr. Rao"], "commands": {"good morning": "open mail"}, "learned": []})
         self.assertEqual(memory.words(), ["Kaveen"])
         self.assertEqual(memory.WORDS.read_text("utf-8").split(), ["Kaveen"], "the ear reads this file")
 
@@ -81,13 +81,28 @@ class Kept(Store):
         self.assertEqual(memory.drop("that my dentist is Dr. Mehta"), ["my dentist is Dr. Mehta"])
         self.assertEqual(len(memory.drop("everything")), 2)
 
+    def test_what_the_agent_notes_by_itself(self):
+        self.assertEqual(memory.add("learned", "Listens to music on YouTube Music"), "")
+        memory.add("fact", "my doctor is Dr. Rao")
+        self.assertEqual(memory.add("learned", "My doctor is Dr Rao."), "", "the user has said so already")
+        self.assertEqual(memory.load(), {"facts": ["my doctor is Dr. Rao"], "commands": {}, "learned": ["Listens to music on YouTube Music"]})
+        self.assertEqual(memory.known("play something"), ["my doctor is Dr. Rao", "Listens to music on YouTube Music"])
+        self.assertTrue(memory.add("learned", "The PIN is 4 8 2 9 1 7"))
+        for n in range(80):
+            memory.add("learned", f"likes colour {n}")
+        self.assertEqual(len(memory.load()["learned"]), memory.MOST_LEARNED)
+        few = memory.known("Call my doctor", most=5)
+        self.assertEqual((few[0], len(few), few[-1]), ("my doctor is Dr. Rao", 5, "likes colour 79"))
+        self.assertEqual(memory.clear([("fact", "likes colour 79")]), ["likes colour 79"])
+        self.assertNotIn("likes colour 79", memory.load()["learned"])
+
     def test_secrets_are_refused(self):
         for text in ("my password is tango", "my PIN is 4471", "the door code is 4471", "the door code is four four seven one", "the code for the gate is 4 7 1",
                      "my card is 4111 1111 1111 1111", "my card is four one one one one one one one", "my one-time code is 482 913"):
             self.assertTrue(memory.add("fact", text), text)
             self.assertTrue(memory.add("command", "good morning", "type " + text), text)
         self.assertTrue(memory.add("word", "482913"))
-        self.assertEqual(memory.load(), {"facts": [], "commands": {}})
+        self.assertEqual(memory.load(), {"facts": [], "commands": {}, "learned": []})
         for text in ("my daughter was born in 2011", "I live at 14 Lake Road", "I take two pills at eight"):
             self.assertEqual(memory.add("fact", text), "", text)
 
@@ -151,7 +166,7 @@ class Facts(Case):
             p.ignored, asked = 0, len(self.asked) + len(self.runs)
             self.say_all(text)
             self.assertEqual(len(self.asked) + len(self.runs), asked + 1, text)
-        self.assertEqual(memory.load(), {"facts": [], "commands": {}})
+        self.assertEqual(memory.load(), {"facts": [], "commands": {}, "learned": []})
 
     def say_all(self, text):
         self.hear(text)
@@ -268,22 +283,17 @@ class Facts(Case):
         self.assertIn("And 3 more", self.spoken[-1])
         self.assertLess(len(self.spoken[-1]), 400, "longer is cut off when it is spoken")
 
-    def test_forgetting_everything_has_to_be_named(self):
+    def test_forgetting_everything_is_asked_first(self):
         memory.add("fact", "I like tea")
         memory.add("word", "Kaveen")
         self.hear("Forget everything.")
         self.assertTrue(self.spoken[-1].endswith("Shall I?"))
-        self.assertFalse({"yes", "no"} & set(mind.bare(self.spoken[-1]).split()), "an answer must not sound like an echo")
+        self.assertEqual(len(memory.load()["facts"]), 1)
+        self.hear("No.")
+        self.assertEqual(len(memory.load()["facts"]), 1)
+        self.hear("Forget everything.")
         self.hear("Yes.")
-        self.assertEqual(len(memory.load()["facts"]), 1)
-        self.assertEqual(len(memory.load()["facts"]), 1)
-        self.hear("Forget everything.")
-        self.assertIn("agree first", self.spoken[-1])
-        self.assertEqual(len(memory.load()["facts"]), 1)
-        self.hear("Yes, forget everything.")
-        self.assertEqual((memory.load()["facts"], memory.words()), ([], []))
-        self.hear("Forget everything.")
-        self.assertIn("nothing", self.spoken[-1])
+        self.assertEqual(memory.load()["facts"], [])
 
     def test_what_is_not_known_about_the_user_is_no_question_for_a_model(self):
         self.hear("What do you know about my doctor?")
@@ -353,7 +363,7 @@ class Commands(Case):
 
     def test_what_a_name_means_is_a_fact(self):
         self.hear("When I say mum, I mean Asha Rao.")
-        self.assertEqual(memory.load(), {"facts": ["When I say mum, I mean Asha Rao"], "commands": {}})
+        self.assertEqual(memory.load(), {"facts": ["When I say mum, I mean Asha Rao"], "commands": {}, "learned": []})
         self.assertEqual(memory.lines("Call mum"), ["When I say mum, I mean Asha Rao"])
 
     def test_it_can_be_forgotten(self):

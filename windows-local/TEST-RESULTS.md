@@ -13,6 +13,80 @@ What was measured so far, always with invented pages and computer voices:
 | Time for one answer of GPT-6.1 Terra with a picture, on an open connection | 1.2 s in the middle, 1.4 s or less in 90 %. Even a bare “ok” takes 0.9 s |
 | Looking at a window until the question is sent | 0.2 to 0.3 s. It was 0.5 s |
 
+### Codex as the agent, memory, chess and acting early, 25 December
+
+All of it with invented pages, names and boards, with the real model where it says so, and without touching the screen. **On real websites and by a real person none of it has been tried yet.**
+
+| Check | Result |
+|---|---|
+| 45 situations for the model, old loop and through Codex at the same time | 45 and 45 right. 1.0 s for an answer both ways, about 1.75 euros for 1,000 questions both ways |
+| Whole tasks through Codex and with the old loop: nine points out of a chat, research with links | 5.3 to 5.5 s against 6.1 to 6.5 s, and 19 to 21 s against 22 to 24 s |
+| Drawing in Paint, signing in and out, a new password, a code, through Codex | As before, and no secret in any question |
+| The user speaks in the middle: before a click, while it works, while the model is still thinking, "stop", words for somebody else | 7 of 7 right with the real Codex and the real model |
+| What Codex adds by itself | 0.1 s to start, 3 to 7 ms for a step, 65 MB of memory. No word of a conversation was found in its files |
+| Lines that are carried out while the answer is still being written: a click, opening an app, a long note. Not: sending, deleting, unknown programs, password fields | 11 of 11 right on pretend windows |
+| Memory with the real model: a name, what somebody likes, a correction, "forget that", a text on a page that wants to be remembered | 13 of 13 right |
+| Chess rules: the number of positions after some moves, for six known positions | All exactly right |
+| Chess puzzles with one right move, 0.8 s each | 20 of 22 |
+| Finding and reading a board: 24 looks, colours and sizes, 70 moves each | All found. 2 of 1,680 moves were not seen at the first look |
+| The real model reads a board in the middle of a game | 12 of 12 without a mistake, 2.5 s. That is needed once for a game |
+| Whole games on a pretend chess site, as White, as Black, from the middle, with scrolling, with a break, with dragging only | All won by checkmate against a weak player, no move was refused, about half a second for each |
+| What people say about chess, with the real model | 15 of 15 right |
+| Other board games with the real model: three and four in a row | 19 of 20 best moves, all allowed |
+
+### No restrictions, small windows and the new look, 24 December, late
+
+What was checked, all with invented names, passwords, codes and pages, and without touching the screen. **On real websites and by a real person none of it has been tried yet.**
+
+| Check | Result |
+|---|---|
+| Which field gets what was read out: sign-in page, six boxes, one field for a code, old and new password, card, address | 20 of 20 right |
+| The conversation about it: in pieces, "show it", "delete the last one", "start over", a pause after "my password is", two things in one sentence | 35 of 35 right, and the model never got the secret |
+| Signing in, with a code, signing out, forgotten password, changing it, a test for humans, with the real model on a pretend mail site | 6 of 6 right in 2 to 8 s. No secret was in any question |
+| A real password field of Windows, outside of the screen | Found, filled, and its content never read |
+| A small window on top: beside it, below it, its own buttons, moved, closed, made bigger | 11 of 11 right on pretend windows |
+| What a page may tell the model: words such as "Forgot password?" yes, passwords and numbers no | 35 of 35 right. Before, buttons with the word "password" were missing in the list, and so was the field for a one-time code |
+| The 71 situations from before, 20 tasks for hand and pen, drawing a house, nine points out of a chat | 71, 20, all, 9: nothing got worse |
+| The black field, the pill, yes and no, the settings and the welcome, by mouse and by voice | 37 of 37 right, with and without the paid plan |
+| A model on this PC, with a pretend server: found, tested, used | Works. How well a real one understands has not been tried |
+| 27 more providers | Their addresses answer. No request with a real key was made |
+| The free tests of this folder | All 1,004 green |
+
+### After the first real test of that, 24 December, night
+
+116 spoken tasks of the user in 23 minutes, from the logs. Compared with 108 tasks of the version before: the pointer sets out after 1.23 s in the middle instead of 1.57 s, one look takes 0.10 s instead of 0.20 s, an answer 1.09 s instead of 1.34 s, and a question costs 0.22 cent instead of 0.37. Answers with a picture are not faster. 31 tasks did not end well. What was behind them, and what was changed:
+
+| What happened | Cause | Now, on pretend windows with the real model |
+|---|---|---|
+| 16 tasks saw nothing at all | The window of another assistant (Claude) was closed to Freefall, and its text sits in a second document inside the first | It is a window like any other. 9 of 9 points of an answer are written on the screen, with no word that is not there. Before: none, or up to 46 words made up |
+| Points were left out | A text on the screen ended after 600 letters, a line of the list after 160, and nobody told the model | 4,000 letters that wrap by themselves, and the list says where it is cut |
+| "Close the tab" closed the whole browser | "Close this" meant the window. For the last tab the model was told to close the browser | Only the tab, 22 of 22 pretend cases, also for the last tab |
+| A roof was drawn again and again | A line that was just drawn stays selected, and the next one began on its end and moved it | 5 of 5 houses in 5 to 7 s. Before: 2 of 5 at once, the others up to 28 s |
+| "Start New Game" was refused 12 times | A list of words decided whether the user had asked for it | The model decides when no word fits: 26 of 26 right, the words alone 16 of 26 |
+| Two crashes with the pointer over something | A wrong value was handed over. It had never worked | Works |
+| 10 s for opening some apps | It waited for a program name that nobody had listed | About 1 s |
+
+### Faster and cheaper, 24 December, evening
+
+What changed: the questions go over a line that stays open (WebSocket) and the answer comes line by line. The picture goes along only when the list of controls says too little, when the words are about looks, or when the model asks for it. Only the guide is stored at the provider for the next question, not each screen. Before and after, asked at the same time with the same invented situations:
+
+| Check | Before | After |
+|---|---|---|
+| 71 situations: 33 as below, 26 with full lists where in 14 only the picture has the answer, 12 with a picture alone | 71 right | 70 right. The one is a slider that it clicked instead of dragging. Asked 16 times each, that happens 3 times before and 3 times after |
+| Until the first line of the answer that does something is there, middle of all 71 | 1.19 s | 0.92 s |
+| The same where the list was enough (32) | 1.22 s | 0.80 s |
+| The same where the picture went along at once (35) | 1.18 s | 0.99 s |
+| The same where the model asked for the picture first (4) | 1.37 s | 1.82 s |
+| Price of one question in the middle of all 71 | 0.21 cent | 0.14 cent. 0.07 where the list was enough, 0.18 with a picture |
+| Full lists where only the picture has the answer, sent without a picture | - | the model asked for it in 14 of 14 |
+| 11 questions about a chessboard, a map, a document and a table with 20 buttons around them | - | the picture went along at once in all, all right |
+| 8 tasks for the hand and 12 for the pen | 20 right | 20 right. In a long drawing the first stroke is there after 1.3 s instead of 2.8 s |
+| One look at the window, without reading its controls | 0.18 s | 0.05 s, with a picture 0.13 s |
+| Research on two invented shops, five runs each | 12.5 s, 7 to 8 of 8 links | 13.1 s, 7 to 8 of 8 links. No gain: most of that time the model writes long texts |
+| May a website be opened that the user did not name: 10 sensible ones, 10 strange or dangerous ones | 15 of 20 right, 1.3 s | 20 of 20 right, 0.9 s |
+
+Tried and left out: sending the screen ahead while somebody still speaks (0.1 s, and the provider counts all of it as new input), a smaller picture (cheaper, not faster, and small icons were missed), a second request beside a slow one (slow answers come in clusters, so the second is mostly slow as well). It goes out only when not one word has come after six seconds. Not measured yet: real websites and a real voice.
+
 The computer-use tool of GPT-6.1 Terra (Responses API, type "computer") against Freefall's own commands, on the same invented pictures:
 
 | Check | Own commands | Computer tool alone | Both in one request, as it is built in |

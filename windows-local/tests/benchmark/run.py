@@ -117,7 +117,7 @@ class Runner:
         self.app.installNativeEventFilter(self.filter)
         if not self.ui.user32.RegisterHotKey(None, 3, 0x4003, ord("X")):
             raise SystemExit("The emergency shortcut Ctrl+Alt+X is unavailable.")
-        d.mode_btns["drive"].setChecked(True)
+        d.set_mode("drive")
         d.mode_changed()
         self.events, self.hook = [], None
         d.bus.line.connect(self.on_line)

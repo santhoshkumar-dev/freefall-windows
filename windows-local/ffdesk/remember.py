@@ -145,7 +145,7 @@ class Remember:
         if older := [one for one in known if subject and one.casefold().startswith(subject[0].casefold()) and bare(one) != bare(text)]:
             answer += f" I also know: {dot(yours(older[-1]))} If that is over, say “forget”, and then that sentence."
         if not known:
-            answer += " When you ask for something that has to do with it, I send it along over the internet."
+            answer += " From now on it goes along with your requests" + ("" if self.d.s.get("cloud_provider") == "local" else ", over the internet to your AI") + ", so that I know it in every task."
         self.d.say(answer, 600)
 
     def told(self, found):
@@ -156,7 +156,7 @@ class Remember:
 
     def tell_all(self, only):
         data = memory.load()
-        found = [("fact", one) for one in data["facts"]] + [("command", one) for one in data["commands"]] + [("word", one) for one in memory.words()]
+        found = [("fact", one) for one in (*data["facts"], *data["learned"])] + [("command", one) for one in data["commands"]] + [("word", one) for one in memory.words()]
         if not found:
             return self.d.say("I know nothing about you yet. Say, for example: remember that my doctor is Dr. Rao.")
         found = [one for one in found if only in ("", one[0])]
@@ -176,11 +176,11 @@ class Remember:
             return False                    # “forget the milk” while the shopping list is being written
         if re.fullmatch(r"everything(?: (?:you know|you know about me|about me|i (?:have )?told you|you remember|that you know about me))?|all you know about me|me", bare(what)):
             data = memory.load()
-            count = len(data["facts"]) + len(data["commands"]) + len(memory.words())
+            count = len(data["facts"]) + len(data["learned"]) + len(data["commands"]) + len(memory.words())
             if not count:
                 d.say("I know nothing about you.")
             else:
-                d.question(f"I would forget everything you told me: {count} thing{'s' * (count > 1)}. That can't be undone. Please name it in your answer: forget everything. Shall I?",
+                d.question(f"I would forget everything you told me: {count} thing{'s' * (count > 1)}. That can't be undone. Shall I?",
                            lambda sure: self.gone("everything", sure), "forget everything")
             return True
         found = memory.matches(what)
@@ -225,7 +225,7 @@ class Remember:
     def taken(self, phrase, key):
         """Another part of Freefall takes this phrase, so the command would never run."""
         ways = setup.BEGIN, setup.WITH_WINDOWS, setup.SIGN_IN, *(way for way, *_ in setup.TUNE)
-        return bool(key in FIXED | setup.KEEP | setup.HISTORY | setup.PRACTICE | setup.ALL or OPENING.match(key) or NUMBER.fullmatch(key)
+        return bool(key in FIXED | setup.KEEP | setup.ALL or OPENING.match(key) or NUMBER.fullmatch(key)
                     or any(way.fullmatch(key) for way in ways) or private.request(phrase) or self.d.plan.known(phrase))
 
     def run(self, request):

@@ -109,11 +109,10 @@ class Continuous(QObject):
         d=self.d
         if self.active or not self.wanted or d.closing:
             return
-        if not self.first and (not d.gemini_voice_ready() or d.recording or (d.task and not d.plan.enabled()) or d.preview or
+        if not self.first and (not d.gemini_voice_ready() or (d.task and not d.plan.enabled()) or d.preview or
                                not d.continuous_enabled()):
             self.back.start(self.back_after)
             return
-        d.stop_gemini_audio()
         try:
             self.mic=Microphone()
         except OSError:
@@ -143,14 +142,6 @@ class Continuous(QObject):
             text=next((ear.title for ear in d.ears if getattr(ear,"on",False) and hasattr(ear,"title")),text)
         d.tray.setToolTip(f"Freefall · {name} · "+text)
         d.pill.say("Listening" if text=="Listening" and self.muted is False else text,LOOKS.get(text,"listening"))
-        if not d.pill.isVisible():
-            from .theme import protect
-            d.pill.place()
-            try:
-                protect(d.pill)
-                d.pill.show()
-            except RuntimeError:
-                pass                    # Windows cannot hide it from screenshots: listen without it
         d.controls()
 
     def rest(self):
@@ -296,17 +287,13 @@ class Continuous(QObject):
         d=self.d
         d.tray.setToolTip("Freefall")
         d.handsfree.panel.clear()
-        if not d.task:
-            d.pill.hide()
-        else:
+        if d.task:
             d.pill.say("Working","working")
         d.controls()
         if self.wanted:
             self.missing(error)
         elif error:
             d.note(error,"err")
-            if not d.task:
-                d.show()
 
     def missing(self,why):
         """Listening broke off. Say so once, and try again until it works."""
@@ -506,7 +493,7 @@ class Continuous(QObject):
     def fit(self,text):
         """What the panel may show of it. Somebody else may be looking."""
         then,last=self.d.plan.heard
-        return "Something that sounds like a secret" if len(text)<4000 and withheld(text,last if time.monotonic()-then<30 else "") else text
+        return "•"*max(4,min(24,len(re.sub(r"\W","",text)))) if self.d.private and self.d.private.about_to() or len(text)<4000 and withheld(text,last if time.monotonic()-then<30 else "") else text
 
     def heard(self,text):
         """One finished phrase."""
@@ -574,10 +561,6 @@ class Continuous(QObject):
         from ffdrive.intent import correct,sensitive
         if self.previous and not sensitive(self.previous):
             text=correct(text,self.previous)
-        if d.mode()=="drive" and not (d.automatic_drive() and d.s.get("gemini_auto_voice")):
-            d.entry.setPlainText(text)
-            d.show()
-            return
         if d.task:
             d.stop_task(voice=True)
         self.pending=text
@@ -591,10 +574,7 @@ class Continuous(QObject):
         if d.closing or not d.gemini_voice_ready() or not d.can_run():
             return
         self.previous=text
-        draft=d.entry.text()
-        d.run(text)
-        if draft and not d.entry.text():
-            d.entry.setText(draft)
+        d.start_cloud(text)
         if not d.task and d.result:
             self.reply()
 

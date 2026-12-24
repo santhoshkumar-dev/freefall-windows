@@ -1,7 +1,6 @@
 """Freefall is set up and changed by voice, from the first start on. Nothing here needs a model or the internet.
 
-The first start listens at once, on this PC, before anything is allowed. It asks one thing after the other, does nothing
-without an answer, and goes on at the next start where it was. It is over when the first command has worked.
+The first start listens at once, on this PC, before anything is allowed. Its three pages are in welcome.py.
 """
 import re
 import time
@@ -9,17 +8,13 @@ import time
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 
-from ffdrive.mind import STOP, agreed, bare, nod, refused
+from ffdrive.mind import STOP, agreed, bare, refused
 from . import colours, signin
-from .common import SETTLE, Voiced, verdict
+from .common import Voiced
 from .own import exact
 
-NAMES = {"gemini": "Google Gemini", "foundry": "Microsoft Foundry", "openai": "OpenAI"}
-HELLO = "Welcome to Freefall. I listen on this PC, and nothing leaves it. I can set everything up with you by voice, so that you never need your hands. Shall I?"
-LATER = "Say “set up hands-free” when you want to go on."
-AGAIN = 45.0            # seconds of silence until a question is asked again
 BACK = 20.0             # seconds until a changed voice or ear goes back without an answer
-BEGIN = re.compile(r"(?:(?:start|run|begin|do) )?(?:the )?(?:hands ?free )?set ?up(?: (?:for )?hands ?free)?(?: mode)?|(?:turn on )?hands ?free(?: mode)?|turn on automatic drive")
+BEGIN = re.compile(r"(?:show |open )?(?:me )?(?:the )?welcome(?: page| again)?|(?:(?:start|run|begin|do) )?(?:the )?(?:hands ?free )?set ?up(?: (?:for )?hands ?free)?(?: mode)?|(?:turn on )?hands ?free(?: mode)?|turn on automatic drive")
 KEEP = {"keep it", "keep that", "keep it like this", "keep it like that", "leave it", "leave it like this", "leave it like that", "thats better", "that is better", "better", "much better"}
 UNDO = {"change it back", "put it back", "as it was", "as before"}
 
@@ -49,8 +44,6 @@ PROVED = ("voice_rate", "voice_volume", "pause")       # without them nobody may
 
 WITH_WINDOWS = re.compile(r"(?:start|open)(?: yourself| by yourself| automatically)? (?:with windows|with the (?:pc|computer)|when i sign in|at (?:login|sign ?in)|when windows starts)|start (?:by yourself|automatically)")
 SETTINGS = {"freefall settings", "open freefall settings", "open the freefall settings", "show freefall settings", "open settings of freefall", "open your settings", "show your settings", "your settings"}
-HISTORY = {"open history", "show history", "show my history", "open the history", "show the history", "history"}
-PRACTICE = {"show me how it works", "show me how", "practice", "practise", "let me practice", "let me practise", "open the practice page", "show me how this works"}
 SIGN_IN = re.compile(r"check (?:my |the )?(?:sign ?in|login|log in)|can i (?:sign|log) in (?:by voice|without (?:my )?hands)")
 ALL = {"show all commands", "all commands", "show the whole list", "show the list", "list all commands", "show everything i can say"}
 
@@ -77,259 +70,78 @@ LIST = ("What you can say. Your own words work as well.",
         "My answers: I write them. Voice on, voice off, speak slower, speak louder",
         "Captions: larger captions, smaller captions, captions at the top, at the bottom",
         "Settings: Freefall settings, set up hands-free, start with Windows, check my sign-in",
-        "Help: what can I say, show me how it works, open history",
+        "Help: what can I say, show all commands",
         "Freefall: drive mode, view mode, restart Freefall, close Freefall")
 
 
 class Setup:
     def __init__(self, desk):
         self.d = desk
-        self.clock = QTimer(desk, interval=1000, timeout=self.watch)
         self.proof = QTimer(desk, singleShot=True, timeout=self.late)
         self.reset()
         self.wear()
 
     def reset(self):
         self.on = False             # the first start: listen on this PC although nothing is set up yet, and send nothing
-        self.hands = False          # the person works by voice: the microphone stays on
-        self.hello = False
-        self.question = self.sheet = self.old = None        # old: what was changed and has not proved itself, as it was before
-        self.waiting, self.seen, self.first_words = "", [], ""
-        self.since = self.armed = self.until = self.hinted = 0.0
-        self.times = 0
-        self.asked_start = False
-        self.clock.stop()
+        self.sheet = self.old = None        # the welcome; what was changed and has not proved itself, as it was before
+        self.until = self.hinted = 0.0
         self.proof.stop()
 
-    @property
-    def busy(self):
-        """The set-up is talking: a window that opens keeps quiet."""
-        return bool(self.question) or self.waiting == "key"
+    busy = False                    # Voiced asks whether somebody else is talking
 
     def tell(self, text, limit=700):
         self.d.say(text, limit)
 
     # ---- the first start
     def first(self):
-        """The first start. False when somebody closed the window by hand: Freefall ends then."""
-        self.asked_start = self.d.s.get("startup") is False
-        if self.allowed():
-            self.begin()                # only the last steps are missing: no window has to be closed for them
-            return True
-        from .pages import Onboarding
-        self.sheet, self.hello = Onboarding(self.d), True
-        self.begin()
+        """The welcome. False when somebody closed it and nothing is set up yet: Freefall ends then."""
+        from .welcome import Welcome
+        d, before = self.d, bool(self.d.s.get("onboarded"))
+        heard = d.listener.wanted or d.listener.active
+        if not self.allowed():
+            self.on = True
+            if not heard:
+                d.listener.toggle()     # it hears on this PC, and tells nobody
+        self.sheet = Welcome(d)
+        d.pill.arrange()                # nothing else is shown meanwhile
         done = bool(self.sheet.exec())
         self.sheet = None
-        if self.hands:
-            return True             # whoever talks to Freefall cannot start it again
-        self.question, self.waiting, self.on = None, "", False
-        self.clock.stop()
-        if self.d.listener.wanted:
-            self.d.listener.toggle()
-        return done
+        if not done and d.allowed() and not before:     # closed by somebody for whom all is set up already: it does not come back at each start
+            d.s["onboarded"] = True
+            d.save()
+        self.on = False
+        wanted = heard or done and bool(d.s.get("gemini_live_start"))
+        if bool(d.listener.wanted or d.listener.active) != wanted:
+            d.listener.toggle()
+        d.pill.arrange()
+        if done:
+            self.tell("That was all. Now try it: say “open Notepad”, for example." if d.listener.wanted else "That was all. Click on the blossom, and type what you want.")
+        return done or before or d.allowed()
 
     def begin(self):
-        """Ask for what is missing, one thing after the other. The first start, or “set up hands-free”."""
-        self.on, self.waiting = True, ""
-        if not (self.d.listener.wanted or self.d.listener.active):
-            self.d.listener.toggle()
-        self.clock.start()
-        self.ahead()
-
-    def ahead(self):
-        d = self.d
-        if self.hello:
-            self.ask(HELLO, self.welcome, self.by_hand)
-        elif not self.allowed():
-            self.ask_to_send()
-        elif not (self.asked_start or signin.start() == "on"):
-            lock = "Your screen saver still locks it, and then I can't hear you. " if signin.screen_lock() else ""
-            self.ask(f"While I listen, the PC does not go to sleep by itself. {lock}I can also start by myself each time you sign in to Windows. Shall I?",
-                     lambda: self.with_windows(True, self.ahead), self.not_with_windows)
-        elif not self.has_key(d.s.get("cloud_provider")):
-            self.need_key()
-        elif d.s.get("onboarded"):
-            self.over("Everything is set up. Just say what you want.")
-        else:
-            self.waiting, self.seen = "trial", list(d.plan.steps)
-            self.tell(f"{self.first_words}That was all. Now try it: ask me to open Notepad, for example.")
-            self.first_words = ""
-
-    def welcome(self):
-        self.hello, self.hands = False, True
-        self.ahead()
-
-    def by_hand(self):
-        self.hello = self.hands = False
-        self.tell("Okay. Then please use the window in front of you. As long as it is open I still listen on this PC. Say “set up hands-free” if you need my voice after all.")
+        """“Set up hands-free”, or the welcome once more."""
+        if not self.sheet:
+            self.first()
 
     def allowed(self):
         s = self.d.s
         return self.d.plan.enabled() and bool(s.get("gemini_live_start")) and s.get("gemini_continuous", True)
 
-    def has_key(self, code):
-        from ffdrive import cloud
-        try:
-            return bool(self.model(code) and cloud.credential(code, cloud.endpoint(code, self.d.s.get("cloud_endpoints", {}).get(code, ""))))
-        except (cloud.CloudError, OSError, KeyError):
-            return False
-
-    def model(self, code):
-        from ffdrive.cloud import RECOMMENDED
-        return self.d.s.get("cloud_models", {}).get(code) or RECOMMENDED.get(code)
-
-    def planner(self):
-        """Who plans the tasks: the one of the settings, or one whose key is on this PC already."""
-        chosen = self.d.s.get("cloud_provider")
-        codes = [chosen] * (chosen in NAMES) + [code for code in NAMES if code != chosen]
-        return next((code for code in codes if self.has_key(code)), codes[0])
-
-    def ask_to_send(self):
-        code, s = self.planner(), self.d.s
-        blocked = "You had blocked that, and I would allow it again. " if s.get("private") or s.get("redact_typing") else ""
-        self.ask(f"I would listen all the time, on this PC. To plan your tasks I send your words, the names of what is on the screen, and a picture of the window in front "
-                 f"to {NAMES[code]}. {blocked}That can cost money. Before I send, pay or delete something, I ask you. Shall I work like that? Then please name it: allow.",
-                 lambda: self.grant(code), self.not_allowed, "allow")
-
-    def grant(self, code):
-        from .pages import update
-        d = self.d
-        wanted = {"cloud_provider": code, "cloud_models": {**d.s.get("cloud_models", {}), code: self.model(code)}, "cloud_mode": "Cloud", "private": False, "redact_typing": False,
-                  "allow_drive": True, "benchmark_planner": False, code + "_direct_tasks": True, "gemini_auto_drive": True, "gemini_auto_voice": True,
-                  "gemini_continuous": True, "gemini_live_start": True, "local_voice": True}
-        d.listener.provider = code      # the ear on this PC stays the same
-        for key, value in wanted.items():
-            if d.s.get(key) != value:
-                update(d, key, value)
-        if d.host:
-            d.stop_services()
-        d.mode_btns["drive"].setChecked(True)
-        d.mode_changed()
-        d.listener.begin()              # a change of the mode turns it off
-        self.on, self.hands = False, True
-        if self.sheet:
-            self.sheet.accept()
-        self.ahead()
-
-    def not_allowed(self):
-        self.tell("Okay, everything stays as it was." if self.back() else f"Okay, nothing is sent, and I can't work for you yet. {LATER}")
-
-    def back(self):
-        """Only a first start keeps every word to itself. A Freefall that worked before goes on working."""
-        if self.d.s.get("onboarded") and self.d.plan.enabled():
-            self.on = False
-        return not self.on
-
-    def not_with_windows(self):
-        self.d.s["startup"] = False     # an answer too: not asked again at the next start
-        self.d.save()
-        self.asked_start = True
-        self.ahead()
-
-    def with_windows(self, on, then=None):
-        from .pages import update
-        self.asked_start = True
+    def with_windows(self, on):
+        from .settings import update
         update(self.d, "startup", on)
-        text = ("Windows did not let me do that. Somebody can switch it on in the Windows settings, under startup apps." if (signin.start() == "on") != on else
-                "Okay. I start by myself when you sign in." if on else "Okay. After a restart somebody has to start me.")
-        if then:
-            self.first_words = text + " "
-            then()
-        else:
-            self.tell(text)
-
-    def need_key(self):
-        self.waiting = "key"
-        code = self.d.s.get("cloud_provider")
-        what = "the settings file for Microsoft Foundry has to be chosen on this page" if code == "foundry" else f"a key from {NAMES.get(code, 'the provider')} has to be pasted on this page and saved"
-        self.tell(f"{self.first_words}Now somebody has to help you once: {what}. Please don't read a key out to me, it is a secret. I go on by myself as soon as it is there.")
-        self.first_words = ""
-        QTimer.singleShot(0, self.d, self.key_page)
-
-    def key_page(self):
-        self.d.open_settings(2)
-        if self.waiting == "key" and not self.has_key(self.d.s.get("cloud_provider")):
-            self.tell(f"There is still no key. Until then I can only do simple things, like opening an app. {LATER}")
-
-    def watch(self):
-        """Once a second while the set-up runs: ask again, or go on by itself."""
-        d, ear = self.d, self.d.listener
-        if ear.voice.busy or ear.talking or ear.writing:
-            return
-        if self.question:
-            if time.monotonic() - self.since > AGAIN and self.times < 5:
-                self.times += 1
-                self.put_question()
-        elif self.waiting == "key" and self.has_key(d.s.get("cloud_provider")):
-            window = QApplication.activeModalWidget()
-            if isinstance(window, Voiced):
-                if window.windowTitle() != "Settings":
-                    return              # the helper is still busy there
-                window.accept()
-            self.waiting = ""
-            self.ahead()
-        elif self.waiting == "trial" and any(s.state == "done" and s.kind != "say" and not any(s is old for old in self.seen) for s in d.plan.steps):
-            from .pages import update
-            update(d, "onboarded", True)
-            self.over("It works. You are ready. Say “help” to see what you can say, and “go to sleep” when I should not listen.")
-        elif not self.waiting:
-            self.clock.stop()
-
-    def over(self, text):
-        self.waiting, self.on = "", False
-        self.clock.stop()
-        self.tell(text)
-
-    # ---- asking
-    def ask(self, text, then, otherwise, wanted=""):
-        self.question = self.first_words + text, then, otherwise, wanted
-        self.first_words, self.times = "", 0
-        self.put_question()
-
-    def put_question(self):
-        text, *_, wanted = self.question
-        self.since, self.armed = time.monotonic(), time.monotonic() + SETTLE
-        self.tell(text)
-        self.d.handsfree.panel.present(f"{text} Say “yes{', ' + wanted + ' it' if wanted else ''}” or “no”.")
-
-    def answered(self, text, key):
-        _, then, otherwise, wanted = self.question
-        said = verdict(key, wanted)
-        if said is None and self.d.own.hear(text):
-            return True             # “help”, “say that again”, “go to sleep”
-        if said is None:
-            if self.d.plan.enabled() and len(key.split()) > 3:
-                self.stop()             # something else is wanted now
-                return False
-            if len(key.split()) <= 8 and not nod(key):
-                self.put_question()
-        elif time.monotonic() < self.armed or 0 < self.d.listener.began < self.since:      # said before the question
-            self.tell("Please say that again.")
-        elif said == "name":
-            self.tell(f"Please name it together with your answer: {wanted}.")
-        else:
-            self.question = None
-            (then if said else otherwise)()
-        return True
+        self.tell("Windows did not let me do that. Somebody can switch it on in the Windows settings, under startup apps." if (signin.start() == "on") != on else
+                  "Okay. I start by myself when you sign in." if on else "Okay. After a restart somebody has to start me.")
 
     def stop(self):
-        """“Stop”: the question is dropped. The trial goes on: it may well be the first task that is stopped."""
-        if self.question or self.waiting == "key":
-            self.question, self.waiting = None, ""
-            self.back()
-            QTimer.singleShot(0, self.d, lambda: self.tell(f"The set-up is stopped. {LATER}"))
+        """“Stop” has nothing to stop here."""
 
     # ---- what is said to it
     def hear(self, text):
         d, key = self.d, bare(text)
         if key in STOP:             # only during the first start
-            self.hands = True
-            if d.task:
-                d.stop_task(voice=True)
-            self.stop()
             return True
-        free = not (self.question or d.pending_q or d.plan.asked)      # a “yes” can only be meant for the change
+        free = not (d.own.question or d.pending_q or d.plan.asked)      # a “yes” can only be meant for the change
         if self.old and (key in KEEP or free and agreed(key)):
             self.old = None
             self.tell("Good, I leave it like this.")
@@ -337,24 +149,14 @@ class Setup:
             self.undo("Okay, it is as it was before.")
         elif self.tuned(key):
             pass
-        elif self.question:
-            return self.answered(text, key)
         elif BEGIN.fullmatch(key):
-            self.hello = False
-            self.hands = True
-            self.asked_start = False
-            self.begin()
+            self.open(self.begin)
         elif WITH_WINDOWS.fullmatch(key):
             d.question("I would start by myself each time you sign in to Windows, and listen. Shall I?", lambda ok: self.with_windows(True) if ok else self.tell("Okay, I won't."))
         elif (rest := re.sub(r"^(?:dont|do not|stop|never) ", "", key)) != key and WITH_WINDOWS.fullmatch(rest.replace("starting", "start")):
             d.question("After a restart of the PC somebody then has to start me by hand. Shall I stay away until then?", lambda ok: self.with_windows(False) if ok else self.tell("Okay, I still start by myself."))
         elif exact(text) in SETTINGS:       # “open settings” alone is about those of Windows
             self.open(lambda: d.open_settings())
-        elif key in HISTORY:
-            self.open(lambda: d.open_history())
-        elif key in PRACTICE:
-            from .pages import Tutor
-            self.open(lambda: Tutor(d).exec())
         elif SIGN_IN.fullmatch(key):
             self.sign_in()
         elif key in ALL:
@@ -369,8 +171,6 @@ class Setup:
         """A window of Freefall. It opens after this phrase is done with, or nothing more is heard behind it."""
         if QApplication.activeModalWidget():
             self.tell("Please say “close” first.")
-        elif self.d.task or self.d.plan.busy:
-            self.tell("I am still working. Say “stop” first.")
         else:
             QTimer.singleShot(0, self.d, show)
 
@@ -395,11 +195,9 @@ class Setup:
         self.d.handsfree.panel.tune(s.get("caption_size", 15), s.get("caption_place", "top"))
 
     def put(self, key, value):
-        from .pages import update
+        from .settings import update
         update(self.d, key, value)
         self.wear()
-        if key == "pause":
-            self.d.listener.again()
 
     def tuned(self, key):
         """One of the phrases that change how Freefall talks, listens, writes or looks."""
@@ -438,8 +236,6 @@ class Setup:
                 self.put(name, value)
                 if name != "voice_replies" or step > 0:
                     self.tell(told)
-        if self.question:
-            self.put_question()
         return True
 
     def undo(self, text):

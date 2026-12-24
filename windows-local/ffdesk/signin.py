@@ -75,7 +75,7 @@ def pin():
 
 
 def start():
-    from .pages import starts
+    from .settings import starts
     return "on" if starts() else "off"
 
 

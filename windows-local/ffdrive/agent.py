@@ -160,6 +160,8 @@ class Agent(Hands):
         result.update(asks=self.asks, actions=self.count, facts=self.facts, story=self.past())
         return result
 
+    sees = False                        # it can have a picture whenever it wants one
+
     @property
     def level(self):
         """0: names are enough. After trouble it looks at a picture as well, and thinks longer."""
@@ -314,7 +316,7 @@ class Agent(Hands):
     def needed(self, name):
         """Whether the task needs an app that it does not name. The answer comes from the request alone: a page cannot talk anybody into it."""
         self.asks += 1
-        return self.ask(f"The user asked: {self.task}\nThe assistant wants to open: {name[:60]}", use="scope", jpeg=None, effort="low").strip().lower().startswith("yes")
+        return self.ask(f"The user asked: {self.task}\nThe assistant wants to open: {name[:60]}", use="scope", jpeg=None, effort="none").strip().lower().startswith("yes")
 
     def wanted(self, name):
         if name not in self.known:
@@ -397,7 +399,7 @@ class Agent(Hands):
         return dict(status="asked", summary=order.text or "What should I do there?")
 
     def on_stuck(self, order):
-        if any(r.get("locked") for r in self.t.rows) and any(SIGN_IN.search(r["title"]) for r in self.t.rows):
+        if not self.sees and any(r.get("locked") for r in self.t.rows) and any(SIGN_IN.search(r["title"]) for r in self.t.rows):
             return dict(status="asked", summary=LOG_IN)
         if self.level or REFUSED.search(order.text) or WALL.search(order.text) or self.stuck == self.count:       # the last: it said so before, and did nothing since
             return self.give_up(order.text or "I could not do that there.")
@@ -543,7 +545,7 @@ class Agent(Hands):
         if sums and not re.fullmatch(r"[\d\s.,+*/×÷()=−-]+", order.text):
             self.tell("type: refused, the calculator only takes numbers and signs", False)
             return AGAIN
-        if theirs(place) or not (kind in ("field", "cell") or self.t.view and kind not in ("button", "secret")):
+        if theirs(place) and not self.sees or not (kind in ("field", "cell") or (self.t.view or self.sees) and kind not in (("button",) if self.sees else ("button", "secret"))):
             self.tell("type: refused, " + ("the user has to do that" if place and kind != "button" else "the cursor is in no field"), False)
             return AGAIN
         if self.sought and not sums and not SEEKS.search(place):
@@ -748,7 +750,7 @@ class Agent(Hands):
         if not row:
             return AGAIN
         name = row["title"] or "the field without a name"
-        if row["kind"] not in FIELDS or private(row) or secret(name):
+        if row["kind"] not in FIELDS or not self.sees and (private(row) or secret(name)):
             self.tell(f'{order.verb} into "{name}": refused, ' + ("the user has to do that" if row["kind"] in FIELDS else "that is no field"), False)
             return AGAIN
         if self.sought and not SEEKS.search(name):
@@ -927,7 +929,7 @@ class Agent(Hands):
         kind, place = self.focused()
         if combo == "delete" and (kind == "field" or kind == "cell" and self.t.win.exe in ("excel.exe", "soffice.bin", *BROWSERS)):      # elsewhere such a line is a mail or a file
             return None
-        if combo == "enter" and not kind and not self.t.view:
+        if combo == "enter" and not kind and not (self.t.view or self.sees):
             self.tell("press enter: refused, the cursor is not in a field. Click the button instead", False)
             return AGAIN
         if not kind and sum(r["kind"] in PRESS for r in self.t.rows) <= 8:       # a small question: Enter takes its first button, whichever that is
@@ -983,8 +985,8 @@ class Agent(Hands):
             if last and wu.focus(last.hwnd, timeout=1.0):
                 win = wu.foreground()
         folder = win and win.exe == "explorer.exe" and win.cls in ("CabinetWClass", "#32770", "OperationStatusWindow")        # the last one asks “replace or skip files”
-        if not win or not (folder or names.usable(win, self.ui_pid, self.named_apps)):
-            if tries and not (win and (wu.protected_reason(win) or wu.AUTH_TITLE.search(win.title))):
+        if not win or not (folder or names.usable(win, self.ui_pid, self.named_apps, self.sees)):
+            if tries and not (win and (wu.protected_reason(win) or not self.sees and wu.AUTH_TITLE.search(win.title))):
                 self.pause(.25)         # between two windows there is none for a moment
                 return self.window(tries - 1)
             problem = _Unexpected(wu.protected_reason(win) or "no window is in front that I can use")
@@ -1000,6 +1002,8 @@ class Agent(Hands):
     def awake(self, win):
         """An app that is busy shows nothing new, takes no click and keeps every question waiting. So it is waited for."""
         from . import winutil as wu
+        if not win:
+            return                      # between two windows there is none for a moment
         from .router import _Unexpected
 
         def told():
@@ -1058,13 +1062,13 @@ class Agent(Hands):
         from .cloud_drive import codes, hidden
         from .parity import Capture, intersect
         from .uia import ROLES
-        if wu.AUTH_TITLE.search(win.title):
+        if wu.AUTH_TITLE.search(win.title) and not self.sees:
             return None
         try:
-            guard = Capture(ui_pid=self.ui_pid)
+            guard = Capture(ui_pid=self.ui_pid, sign_in=self.sees)
             image = guard.image(win.rect)
             entries = [dict(title=f'{r["title"]} {r.get("value") or ""}'.strip(), rect=r["rect"], role=ROLES.get(r["kind"], "AXGroup")) for r in rows]
-            covers = hidden(entries) + codes(entries) + [r["rect"] for r in rows if r["kind"] in FIELDS and r.get("value") and (r.get("locked") or private(r))]
+            covers = hidden(entries, words=False) + codes(entries) + [r["rect"] for r in rows if r["kind"] in FIELDS and r.get("value") and (r.get("locked") or private(r))]
         except (OSError, ValueError):
             return None
         for other in wu.top_windows():      # front first

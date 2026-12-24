@@ -275,7 +275,7 @@ class Hands(unittest.TestCase):
         self.use(kind="secret")
         for out in (self.write("Hello"), self.edit("undo"), self.edit("replace", "a", "b"), self.write("tango", how="spelled")):
             self.assertEqual((out["status"], out["reason"], self.field.text), ("failed", "secret", ""))
-            self.assertIn("“log me in”", out["summary"])
+            self.assertIn("“my password is”", out["summary"])
 
     def test_a_new_line_never_sends(self):
         self.use("Hello")
@@ -555,7 +555,7 @@ if L:
             d.ears[:] = [d.own, self.ear]
             d.private = None
             self.ear.__init__(d)
-            d.mode_btns["drive"].setChecked(True)
+            d.set_mode("drive")
             self.memory = types.ModuleType("ffdrive.memory")
             self.memory.kept = ["Meier", "Mayr", "Asha"]
             self.memory.words = lambda: list(self.memory.kept)
@@ -731,7 +731,7 @@ if L:
             self.assertNotIn("Dictation", d.pill.text.text())
 
         def test_without_a_field_it_does_not_begin(self):
-            for kind, words in (("none", "“click”"), ("secret", "“log me in”")):
+            for kind, words in (("none", "“click”"), ("secret", "“my password is”")):
                 self.field.__init__(kind=kind)
                 self.tell("Start dictation.")
                 self.assertFalse(self.ear.on)

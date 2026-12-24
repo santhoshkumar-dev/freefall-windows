@@ -13,8 +13,9 @@ from pathlib import Path
 
 from PySide6.QtCore import QStandardPaths, QTimer
 
-from ffdrive import spelling, uia, vault, winutil as wu
-from ffdrive.mind import AGAIN, HOLD, STOP, agreed, bare, refused
+from ffdrive import spelling, spoken, uia, vault, winutil as wu
+from ffdrive.cloud import withheld
+from ffdrive.mind import AGAIN, GO, HOLD, STOP, agreed, bare, refused
 
 from . import plan as planning
 from .own import HELP, REPEAT, SLEEP
@@ -138,9 +139,19 @@ def alike(one, other):
     return b.split(".")[0] in a or SequenceMatcher(None, a, b).ratio() > .8
 
 
+GOES_ON = 45            # seconds in which more characters belong to the ones before
+SHOW = re.compile(r"(?:show|read) (?:it|that|me|me that)(?: (?:to me|back|again|what you (?:heard|wrote)))?|what did you (?:hear|write|type|understand)|show me what you (?:heard|wrote|typed)")
+SHORTER = re.compile(r"(?:delete|remove|take (?:away|back|off)|erase|undo) (?:the )?last(?: (one|two|three|four|\d))?(?: (?:letters?|digits?|numbers?|characters?|ones?))?|(?:one|a) (?:letter|digit|character) back")
+ANEW = re.compile(r"(?:start|begin) (?:over|again|anew)|(?:thats|that is|that was|it was) (?:wrong|not right)|(?:clear|delete|erase) (?:it|that|all of it|everything)|say it again from the (?:start|beginning)|wrong")
+
+
 class Private:
     def __init__(self, desk):
         self.d = desk
+        self.piece, self.fresh, self.wrote = None, 0.0, 0       # what was read out last (spoken.Told), when, and which attempt that is
+        self.for_task = False               # the task had asked for it, and goes on afterwards
+        self.begun = "", 0.0                # “My password is …”, and then a breath
+        self.queue = []                     # “my user name is … and my password is …”: what comes after the first
         self.turn = 0                       # what comes back for an earlier conversation is dropped
         self.key, self.salt = b"", b""      # of the passphrase, until the screen is locked
         self.last = self.exported = None    # what was asked for, and the file that was written
@@ -164,13 +175,21 @@ class Private:
     # ---- what the desk calls
     def hear(self, text):
         """One of the ears: whole phrases that ask for something about logins."""
+        if self.piece and time.monotonic() - self.fresh < GOES_ON and self.about_it(bare(text)):
+            return True
         steps = self.d.plan.steps
         want = self.last if bare(text) in AGAIN and self.last and steps and steps[-1].kind == "login" else request(text)
         if want:
             self.begin(*want)
         return bool(want)
 
-    def stop(self): self.end()
+    def stop(self):
+        self.begun, self.queue, self.for_task = ("", 0.0), [], False
+        self.end()
+
+    def about_to(self):
+        """Whether the next words are a password or a code: they have said “My password is …” and took a breath."""
+        return bool(self.begun[0]) and time.monotonic() - self.begun[1] < 25
 
     def end(self, said=""):
         self.forget()
@@ -215,6 +234,8 @@ class Private:
             return self.end()
         if self.mail[0] and now - self.mail[1] > 600:
             self.mail = "", 0.0
+        if self.piece and now - self.fresh > GOES_ON + 15:
+            self.piece = None               # it is forgotten as soon as nothing more can belong to it
         if self.on and self.stage:
             ear = self.d.listener
             if ear.voice.busy or ear.talking:
@@ -224,8 +245,121 @@ class Private:
             elif now - self.since > 10 and self.stage == self.spell and not self.reminded:
                 self.reminded = True
                 self.say("Still spelling. Say done or cancel.")
-        elif not (self.talk or self.key or self.mail[0]):
+        elif not (self.talk or self.key or self.mail[0] or self.piece):
             self.clock.stop()
+
+    # ---- what is read out without any conversation: letters, digits, “my password is …”, “the code is …”
+    def spoken(self, text, last=""):
+        """True when it was taken care of here. It goes into the field that it is for, on this PC. Neither the model nor a log gets it."""
+        d, plan, now = self.d, self.d.plan, time.monotonic()
+        question = str(d.pending_q[1]) if d.pending_q else plan.asked or ""
+        asked = spoken.wants(question)
+        if spoken.begins(text) and (asked or not question):
+            self.begun, plan.heard = (text.strip(" .,…-"), now), (0.0, "")
+            plan.tell("Go on.")
+            return True
+        begun, self.begun = self.begun, ("", 0.0)
+        if begun[0] and now - begun[1] < 25 and not refused(bare(text)) and bare(text) not in GO | HOLD | STOP and not re.search(r"\bfree ?fall\b", text, re.I):
+            whole = f"{begun[0]} {text}"
+            if spoken.begins(begun[0]) not in spoken.DIGITS or re.search(r"\d", spoken.told(whole).text):
+                text, last = whole, ""      # whatever they say now is the password, also when it sounds like a request
+        goes_on = bool(self.piece) and now - self.fresh < GOES_ON
+        looks = len(text) < 4000 and (bool(withheld(text, last)) or spoken.secret(text) or spoken.read_out(text) and (goes_on or len(re.findall(r"\w+", text)) > 1 and not re.fullmatch(r"\W*[aeio]+\W+[aeio]+\W*", text, re.I)))
+        if not looks and not (asked and len(text.split()) <= 8 and not refused(bare(text)) and bare(text) not in GO | HOLD | STOP and not planning.REQUEST.search(text)):
+            return False
+        found, *self.queue = spoken.parts(text)
+        if not looks:                       # “Please say your password.” - “Tiger 77”
+            found = spoken.Told(asked, "", spoken.characters(text, asked), True)
+            if asked in spoken.DIGITS and not found.text.isdigit():
+                return False                # “Please say the code.” - “I did not get one”
+        elif asked and found.plain and not found.what:
+            found = found._replace(what=asked)
+        if question and not asked and found.plain and not found.what:
+            return False                    # “Which name shall I look for?” - “K, X, B, T”: that is an answer for the one who asked
+        if not found.plain or not found.text:
+            if not re.search(r"\b(?:pass ?(?:word|code|phrase)|pin|otp|cv[vc]|(?:security|verification) code|card number)\b", text, re.I):
+                return False                # “search for K, X, B, T”: somebody has to do something with these letters
+            d.question("There is a password or a code in that, and the AI needs it for what you want. It would go to the provider of the model. Shall I?",
+                       lambda yes: plan.understand(text) if yes else plan.tell("Okay, it stayed here."))
+            return True
+        if d.mode() != "drive":
+            plan.tell("I only answer questions now. Say “drive mode” first.")
+            return True
+        if goes_on and not found.what and not found.place:
+            found = self.piece._replace(text=self.piece.text + found.text)          # they went on after a breath
+        self.for_task = bool(asked) or self.for_task and goes_on
+        plan.heard = 0.0, ""                # not even here is it kept
+        self.write(found)
+        return True
+
+    def about_it(self, key):
+        """A few words about what was just read out."""
+        if SHOW.fullmatch(key):
+            self.d.handsfree.panel.present(" ".join(self.piece.text), True)
+        elif cut := SHORTER.fullmatch(key):
+            n = {"two": 2, "three": 3, "four": 4}.get(cut[1] or "", int(cut[1]) if (cut[1] or "").isdigit() else 1)
+            self.write(self.piece._replace(text=self.piece.text[:-n]))
+        elif ANEW.fullmatch(key):
+            self.piece, self.fresh = self.piece._replace(text=""), time.monotonic()
+            self.d.plan.tell("Okay. Please say it again from the start.")
+        else:
+            return False
+        return True
+
+    def write(self, found, sure=False, blind=False):
+        plan = self.d.plan
+        self.piece, self.fresh = found, time.monotonic()
+        self.wrote += 1
+        turn = self.wrote
+        self.clock.start()
+        order = dict(what=found.what, place=found.place, text=found.text, sure=sure, blind=blind)
+        if plan.seeing():                   # the AI is at work there. Its own hands do it between two steps, and then it goes on
+            self.d.send(dict(cmd="secret", **order))
+        else:
+            plan.local("secret", "write what you read out", lambda outcome: turn == self.wrote and self.written(outcome), **order)
+
+    def show_it(self, text):
+        """On the panel only. Aloud it is no more than that it was done, and nothing of it is kept for “say that again”."""
+        d, plan = self.d, self.d.plan
+        plan.told, plan.spoke, d.result = " ", time.monotonic(), ("Freefall", "Written.")
+        d.handsfree.panel.present(text, True)
+        if d.listener.active and d.s.get("voice_replies"):
+            d.listener.voice.say("Written.", 60)
+        d.render()
+
+    def written(self, outcome):
+        """What became of it. A password shows as dots, letters and codes as they are: nobody else sees this panel in a picture."""
+        d, plan, found = self.d, self.d.plan, self.piece
+        if not found:
+            return
+        seen, name = outcome.get("seen"), str(outcome.get("name") or "")
+        if outcome.get("status") == "done":
+            sealed = seen == "sealed" or found.what in ("password", "pin", "cvv")
+            shown = "•" * len(found.text) + f"  {len(found.text)} characters" if sealed else " ".join(found.text)
+            into = f" into “{name}”" if name else ""
+            self.show_it(f"Written{into}: {shown}")
+            if self.queue:
+                return self.write(self.queue.pop(0))
+            if found.then and not self.for_task and not plan.seeing():
+                self.piece = found._replace(then="")
+                return plan.understand(f"{found.then[:1].upper() + found.then[1:]}. I have said {dict(password='my password', pin='my PIN', code='the code').get(found.what, 'what goes there')} already: it is written{into} on this PC, and you do not see what it is.")
+            if self.for_task and not plan.seeing():
+                self.for_task = False
+                (plan.reply if d.pending_q else plan.understand)(f"I have said it. It is written{into} on this PC, and you do not see what it is. Go on.")
+            return
+        if seen != "careful":
+            self.queue = []
+        if seen == "more":
+            return plan.tell(f"{outcome.get('have')} of {outcome.get('want')}. Go on.")
+        if seen == "many":
+            self.piece = found._replace(text="")
+            return plan.tell(f"There are {outcome.get('want')} boxes here, and I heard {outcome.get('have')} characters. Please say it once more.")
+        if seen == "careful":
+            return d.question(f"{outcome.get('summary')}. Shall I write it there all the same?", lambda yes: self.write(found, sure=True) if yes else plan.tell("Okay, I wrote nothing."))
+        if seen in ("none", "length", "closed"):
+            return d.question("I see no field for that here. Shall I write it where the cursor is?",
+                              lambda yes: self.write(found, blind=True) if yes else plan.tell("Okay. Click into the field, and then say it again."))
+        plan.tell(str(outcome.get("summary") or "That did not work."))
 
     # ---- how a conversation goes on: `listen`, `ask`, `job`, `step` or `end`
     def say(self, text):

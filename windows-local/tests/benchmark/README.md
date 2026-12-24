@@ -26,7 +26,7 @@ python -B tests/benchmark/report.py
 `--budget` is the most Gemini calls the session may make. It is 0 unless given. `--seed 500` moves every layout. `--repeat 1` marks a retry.
 The runner waits until nobody has touched the PC for 10 seconds, and stops the batch if someone does. Keep the mouse still while it runs.
 
-Free checks: `app/brain/python/python.exe -B tests/benchmark/test_offline.py` and `python -B tests/benchmark/test_ui.py`.
+Free checks: `app/brain/python/python.exe -B tests/benchmark/test_offline.py` and `python -B tests/benchmark/test_setup.py`.
 `probe.py text` spends one counted call and prints Google's exact quota error.
 
 ## Rules it keeps

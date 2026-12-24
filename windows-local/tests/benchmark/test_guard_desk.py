@@ -27,21 +27,32 @@ class Guard(base.Case):
         pump(.03)
         return " ".join(self.spoken)
 
-    def test_a_secret_reaches_nobody(self):
-        for text, word in (("My password is zebra.", "password"), ("Kilo, X-ray, Bravo, Tango.", "spelled"), ("4111 1111 1111 1111", "card"), ("The code is 4821.", "secret number")):
-            with self.subTest(text):
-                p.heard = 0.0, ""
-                self.assertIn(word, self.told(text))
-        self.assertEqual((self.runs, self.asked), ([], []))
+    def stays(self, text):
+        """It is written on this PC, and no model hears of it."""
+        d.private.piece = None
+        self.told(text)
+        self.assertEqual((self.runs, self.asked), ([("secret", "")], []))
+
+    def test_a_password_reaches_nobody(self):
+        self.stays("My password is zebra.")
+
+    def test_letters_reach_nobody(self):
+        self.stays("Kilo, X-ray, Bravo, Tango.")
+
+    def test_a_card_reaches_nobody(self):
+        self.stays("4111 1111 1111 1111")
+
+    def test_a_code_reaches_nobody(self):
+        self.stays("The code is 4821.")
 
     def test_a_pause_does_not_let_it_slip_out(self):
-        for text in ("My password is", "Zebra.", "Kilo. X-ray.", "Bravo. Tango."):
+        for text in ("My password is", "Zebra."):
             self.told(text)
-        self.assertEqual((self.runs, [a for a in self.asked if "ebra" in a or "Tango" in a]), ([], []))
+        self.assertEqual((self.runs, [a for a in self.asked if "ebra" in a]), ([("secret", "")], []))
 
     def test_after_half_a_minute_a_word_is_a_word(self):
         self.told("My password is")
-        p.heard = time.monotonic() - 31, p.heard[1]
+        d.private.begun = d.private.begun[0], time.monotonic() - 31
         self.replies = ["say Hello."]
         self.told("Zebra.")
         self.assertEqual(len(self.asked), 1)
@@ -78,22 +89,20 @@ class Guard(base.Case):
                     self.done()
                     self.runs.clear()
             self.replies = ["do Read this page"]
-            self.assertIn("signing in", self.told("Tell me what is written on this page here."))
-            self.assertEqual(self.runs, [])
+            self.told("Tell me what is written on this page here.")
+            self.assertEqual(self.runs, ["Read this page"])
 
-    def test_shutting_down_needs_its_name(self):
+    def test_shutting_down_needs_a_yes(self):
         said = self.told("Shut down the computer.")
-        self.assertRegex(said, r"can't hear you.* Shall I\? Then please name it: shut down\.")
-        self.assertEqual((self.runs, self.asked), ([], []))
-        self.assertIn("name it", self.told("Yes."))
+        self.assertRegex(said, r"can't hear you.* Shall I\?")
         self.assertEqual((self.runs, self.asked), ([], []))
         self.replies = ["do Shut down the computer"]
-        self.told("Yes, shut it down.")
+        self.told("Yes.")
         self.assertEqual(self.runs, ["Shut down the computer"])
 
     def test_a_no_leaves_the_computer_on(self):
-        for text, word in (("Restart the computer.", "restart"), ("Turn off the Wi-Fi.", "turn off")):
-            self.assertIn(f"name it: {word}.", self.told(text))
+        for text in ("Restart the computer.", "Turn off the Wi-Fi."):
+            self.assertIn("Shall I?", self.told(text))
             self.assertEqual(self.told("No."), "Okay, I won't.")
         self.assertEqual((self.runs, self.asked), ([], []))
 

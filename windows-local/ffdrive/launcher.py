@@ -121,7 +121,31 @@ def start_apps(refresh: bool = False) -> dict[str, str]:
         except Exception:
             data = {}
     _start_apps = {k: v for k, v in data.items() if not DENY_APPS.search(k)}
+    _closed_apps.update((k, v) for k, v in data.items() if DENY_APPS.search(k))
     return _start_apps
+
+
+# Programs that are opened only after a yes: a command line, the registry, what guards the safety of the PC.
+_closed_apps: dict[str, str] = {}
+_allowed: set[str] = set()
+
+
+def closed_app(name: str) -> str:
+    """What such a program is called in the Start menu, "" when there is none like that."""
+    n = normalize(name)
+    start_apps()
+    n = {"cmd": "command prompt", "command line": "command prompt", "power shell": "powershell"}.get(n, n)
+    return n if n in _closed_apps else min((k for k in _closed_apps if len(n) > 2 and re.search(rf"\b{re.escape(n)}\b", k)), key=len, default="")
+
+
+def allow(name: str) -> None:
+    """The user has said yes to it. That lasts until Freefall is closed."""
+    if found := closed_app(name):
+        _allowed.add(found)
+
+
+def allowed(name: str) -> bool:
+    return closed_app(name) in _allowed
 
 
 def normalize(name: str) -> str:
@@ -205,6 +229,8 @@ APP_ALIASES = {
 def resolve_app(name: str) -> tuple[str, str, str] | None:
     """-> (kind, launch target, owning exe) with kind "exe" or "appid"; None if not allowed/unknown."""
     n = normalize(name)
+    if n and (closed := closed_app(name) if DENY_APPS.search(n) or n in ("cmd", "power shell") else "") in _allowed:
+        return "appid", _closed_apps[closed], ""
     if not n or DENY_APPS.search(n):
         return None
     n = APP_ALIASES.get(n, n)
@@ -219,12 +245,30 @@ def resolve_app(name: str) -> tuple[str, str, str] | None:
     return None
 
 
+def windows_called(name: str) -> list:
+    """The open windows of an app that is only known from the Start menu. Nobody has listed its program, but the program or the window is
+    called like the app."""
+    def plain(text): return re.sub(r"[^a-z0-9]", "", text.casefold())
+    want = plain(name)
+
+    def fits(w):
+        if w.exe in BROWSER_EXES:
+            return False                # a page may be called like anything
+        end = re.split(r"\s+[-–—|]\s+", w.title)[-1]
+        return plain(w.exe.removesuffix(".exe")).startswith(want) or plain(w.title) == want or plain(end) == want
+    return [w for w in wu.top_windows() if len(want) > 2 and w.title and fits(w)]
+
+
 def launch_app(name: str) -> tuple[bool, str, str]:
     """Launch (or bring forward) an allowed app. -> (ok, message, owning exe or "")."""
     r = resolve_app(name)
     if r is None:
         return False, f'"{name}" is not an allowed app name (shells and security tools are never opened)', ""
     kind, target, owner = r
+    if not owner and (wins := windows_called(normalize(name))):
+        w = wu.last_used(wins)
+        ok = wu.focus(w.hwnd)
+        return ok, (f"switched to {normalize(name)}" if ok else f"{normalize(name)} is open but would not come forward"), owner
     if owner:
         wins = wu.windows_of(owner)
         if owner=="explorer.exe":
@@ -247,7 +291,7 @@ def wait_window(owner: str, *, timeout: float = 8.0, exclude: set[int] | None = 
         for w in wu.windows_of(owner):
             if owner=="explorer.exe" and w.cls not in ("CabinetWClass","ExploreWClass"):
                 continue
-            if wu.protected_reason(w) or wu.AUTH_TITLE.search(w.title):
+            if wu.protected_reason(w):
                 continue
             if exclude and w.hwnd in exclude:
                 continue

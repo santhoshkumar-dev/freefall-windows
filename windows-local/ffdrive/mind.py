@@ -86,7 +86,7 @@ FLOW = {"drop", "first", "wait", "none"}
 FREE = {"app", "site", "search", "play", "wiki", "web", "read", "note", "write", "add", "click", "type", "do", "say", "ask"}
 KINDS = FREE | FLOW | {"press", "scroll", "window", "tab", "volume", "media"}
 # Steps that only a listener inside Freefall asks for. They are in no list above, so a model cannot write them.
-LOCAL = dict(point="pointer", drag="pointer", roll="pointer", dictate="dictate", edit="dictate", login="vault")
+LOCAL = dict(point="pointer", drag="pointer", roll="pointer", dictate="dictate", edit="dictate", login="vault", secret="vault")
 CHOICES = {
     "scroll": {"up", "down", "top", "bottom"},
     "media": {"pause", "play", "next", "previous", "what"},
@@ -374,9 +374,11 @@ NO = {"no", "nope", "no no", "dont", "do not", "dont send it", "do not send it",
 # Answers to “Shall I?”. A yes with anything else behind it is a change, not a yes.
 SURE = (r"(?:yes|yeah|yep|yup|sure|correct|right|thats right|that is right|thats correct|that is correct|exactly|approved?|confirm(?:ed)?|"
         r"absolutely|definitely|of course|go ahead|do it|do that|send (?:it|that|them)|(?:delete|post|publish|pay|buy|install|uninstall|export|allow|restart|shut down|sign out)(?: (?:it|that|them|now))?|"
+        r"i (?:allow|permit|approve|agree|accept)(?: (?:this|that|it|you|to this|to that|to it))?|i ?a?m (?:allowing|permitting|approving|okay with|ok with|fine with)(?: (?:this|that|it|you))?|"
+        r"allow (?:this|that)|allowed|(?:i give )?(?:you )?(?:have )?(?:my )?permission(?: granted)?|you (?:may|are allowed(?: to)?)|(?:thats|it is|its) (?:fine|okay|ok|alright|all right)|alright|all right|go for it|"
         r"(?:yes|yeah|okay|ok) (?:keep both|(?:replace|save|close|move|rename) (?:it|that|them))|looks (?:good|right|fine|correct|okay)|sounds good|okay|ok)")
 AGREED = re.compile(rf"(?:{SURE}|it is|you can|please|thanks|thank you)(?: (?:{SURE}|it is|you can|please|thanks|thank you|and))*")
-REFUSED = re.compile(r"(?:no|nope|nah|not|dont|do not|never|wrong|incorrect|thats wrong|that is wrong|thats not|that is not|cancel)\b")
+REFUSED = re.compile(r"(?:i (?=dont|do not|never))?(?:no|nope|nah|not|dont|do not|never|wrong|incorrect|thats wrong|that is wrong|thats not|that is not|cancel)\b")
 
 
 def agreed(key):

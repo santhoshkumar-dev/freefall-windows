@@ -143,8 +143,9 @@ def scan(win,timeout=.85):
 class Capture:
     name = "protected-windows"
 
-    def __init__(self, target=None, ui_pid=0):
+    def __init__(self, target=None, ui_pid=0, sign_in=False):
         self.target = target
+        self.sign_in = sign_in          # a sign-in page may be in it. Its password fields are painted over as everywhere
         self.identity = stamp(target) if target else None
         self.ui_pid = ui_pid
         self.fields = []
@@ -194,7 +195,7 @@ class Capture:
                     continue  # guarded by verified WDA exclusion in the UI
                 if any(l<=x and t<=y and right>=r and bottom>=b for l,t,right,bottom in covered):
                     continue
-                if wu.AUTH_TITLE.search(current.title) or wu.protected_reason(current):
+                if wu.AUTH_TITLE.search(current.title) and not self.sign_in or wu.protected_reason(current):
                     fields.extend(visible_parts(current.rect,covered))
                     continue
                 try:

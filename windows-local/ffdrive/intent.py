@@ -114,6 +114,12 @@ def named(key,wanted):
     return bool(re.search(rf"\b(?:{ANSWER.get(wanted,re.escape(wanted))})\b",key,re.I))
 
 
+def only_names(key,wanted,question):
+    """An answer without a yes that says nothing but what was asked: “shut it down”. “Turn down the music” is about something else."""
+    said=set(re.findall(r"\w+",question.casefold()))|{"it","that","this","them","now","please","the","just","go","ahead","and","do","all","of","for","me"}
+    return named(key,wanted) and set(re.findall(r"\w+",key.casefold()))<=said
+
+
 def differs(key,wanted,question):
     """An answer that names something else than what was asked: “delete it” is no yes to sending."""
     verbs=re.findall(r"\b(send|delete|post|publish|pay|buy|install|uninstall|export|restart|shut|sign|replace|save|close|move|rename|keep)\b",key,re.I)

@@ -84,8 +84,17 @@ def app_windows(ui_pid: int = 0) -> list[wu.Window]:
     if len(found) > 1:                          # a video that always stays on top is not in use
         front = user32.GetForegroundWindow()
         owner = front and user32.GetAncestor(front, 3)      # a dialog belongs to its window
-        found.sort(key=lambda w: w.hwnd not in (front, owner))
+        found.sort(key=lambda w: 2 if wu.is_float(w) and (w.hwnd not in (front, owner) or wu.bare_frame(w)) else w.hwnd not in (front, owner))
     return found
+
+
+def under_small(ui_pid: int = 0) -> None:
+    """A film in its own little window has the keyboard, because somebody has pressed something in it. They work in the large one below, so that
+    one gets the keyboard back."""
+    front = wu.foreground()
+    if front and front.pid != ui_pid and wu.is_float(front) and wu.bare_frame(front):
+        if large := next((w for w in app_windows(ui_pid) if w.hwnd != front.hwnd and not user32.IsIconic(w.hwnd) and not wu.is_float(w)), None):
+            wu.focus(large.hwnd, timeout=.6)
 
 
 def display_name(w: wu.Window) -> str:
@@ -98,6 +107,19 @@ def display_name(w: wu.Window) -> str:
 
 def _title_parts(title: str) -> list[str]:
     return [p.strip() for p in re.split(r"\s+[-–—|]\s+", title or "") if p.strip()]
+
+
+CLOSING = re.compile(r"\b(?:close|quit|exit|shut|kill|terminate|dismiss|get rid of)\b", re.I)
+WHOLE = re.compile(r"\b(?:windows?|browsers?|apps?|applications?|programs?|everything|all|quit|exit|kill|terminate)\b", re.I)
+SHUTS_ONE = re.compile(r"(?:close|schließen|fermer|cerrar|chiudi|fechar)\b", re.I)        # the little button on a tab
+
+
+def whole(words: str, w: wu.Window) -> bool:
+    """Whether somebody who wants something closed means the window with everything in it. “Close this” means what is in front in it:
+    one page of a browser, and not the other twenty."""
+    names = {w.app.lower(), *EXE_NAMES.get(w.exe, ()), *(n for n, (_, owner) in L.APPS.items() if owner == w.exe)}
+    said = [part for part in re.split(r"[.,;\n]|\b(?:and|then|but)\b", words) if CLOSING.search(part) and not re.search(r"\b(?:don.?t|do not|never|not|without)\b", part, re.I)]
+    return any(WHOLE.search(part) or any(re.search(rf"\b{re.escape(n)}\b", part, re.I) for n in names if len(n) > 2) for part in said)
 
 
 def names_of(w: wu.Window) -> list[str]:
@@ -184,7 +206,7 @@ class Desktop:
     def current(self) -> wu.Window | None:
         fg = wu.foreground()
         wins = self.windows()
-        if fg and any(w.hwnd == fg.hwnd for w in wins):
+        if fg and any(w.hwnd == fg.hwnd for w in wins) and not (wu.is_float(fg) and wu.bare_frame(fg)):
             return fg
         if self.focus_hwnd and user32.IsWindow(self.focus_hwnd):
             w = wu.info(self.focus_hwnd)
@@ -527,7 +549,7 @@ def clean(text: str) -> str:
         t = LEAD.sub("", t).strip()
     t = t.rstrip("?.! ")
     t = TRAIL.sub("", t).strip()
-    return t
+    return re.sub(r"\b((?:close|shut|open|reopen|new|next|previous|last|other|current|this|that|the|my) )tap\b(?=$| (?:in|on|of|please)\b)", r"\1tab", t, flags=re.I)      # misheard
 
 
 def _obj(s: str | None) -> str:
@@ -560,7 +582,7 @@ def deaf(text: str) -> tuple[str, str] | None:
             if not told:
                 told = ("A microphone that uses Bluetooth can't hear you after that." if "bluetooth" in m.groups() else
                         "Without the internet I understand only simple commands, and maybe nothing at all.")
-            return word, f"{told} Shall I? Then please name it: {word}."
+            return word, f"{told} Shall I?"
     return None
 
 
@@ -1017,7 +1039,7 @@ class Runner:
                     raise Stop()
                 ok, msg = self.one(it, res)
                 operation.finish("done" if ok else "unverified","window")
-                self.emit("operation",path="compound",status=operation.state,step=len(done),source="window")
+                self.emit("operation",path="compound",status=operation.state,step=len(done),source="window",verb=it.kind)
             except Asked as question:
                 return {"status": "asked", "summary": " ".join(done + [str(question)]), "ms": ms()}
             except Stop:
@@ -1098,6 +1120,12 @@ class Runner:
             ok = self._front(w)
             return ok, f"{name} is in front (verified)." if ok else f"{name} would not come to the front."
         if k == "close":
+            if not whole(op.text or f"close {op.target}", w):
+                tabs = self.tabs_of(w)
+                if tabs is None:
+                    return False, f"I couldn't read the tabs of {name}, so nothing was closed."
+                if len(tabs) > 1 or tabs and w.exe in L.BROWSER_EXES:
+                    return self.close_one(Op("close_tab", target="browser", text=op.text), w)
             return self.close_window(w)
         if k == "move":
             return self.move_to_monitor(w, op.arg)
@@ -1139,6 +1167,63 @@ class Runner:
         if ok:
             return True, f"Minimized {len(wins)} window{'s' if len(wins) != 1 else ''} (verified)."
         return False, "Some windows stayed open: " + ", ".join(left[:4]) + "."
+
+    def tabs_of(self, w: wu.Window) -> list | None:
+        """The tabs of a window that can be closed one by one: (name, place, whether it is in front). A browser has them, an editor, the file
+        manager. [] when there are none, None when that cannot be told."""
+        if w.exe in L.BROWSER_EXES:
+            from . import browser_actions as B
+            try:
+                return B.tabs(w) or []
+            except (OSError, ValueError, TimeoutError):
+                return None
+        from .names import BUTTON, TAB
+        rows = self._rows(w)
+        shuts = [r["rect"] for r in rows if r["kind"] == BUTTON and SHUTS_ONE.match(r["title"])]
+
+        def on(b, t): return t[0] <= b[0] + b[2] / 2 <= t[0] + t[2] and t[1] <= b[1] + b[3] / 2 <= t[1] + t[3]
+        return [(r["title"], r["rect"], bool(r.get("selected"))) for r in rows if r["kind"] == TAB and any(on(b, r["rect"]) for b in shuts)]
+
+    def close_one(self, op: Op, w: wu.Window) -> tuple[bool, str]:
+        """The tab in front, or the one that is named. The window itself stays."""
+        if w.exe in L.BROWSER_EXES:
+            return self.browser(op, w)
+        name, tabs = display_name(w), self.tabs_of(w) or []
+        if not self._front(w):
+            return False, f"{name} would not come to the front."
+        seen = {_plain(r["title"]) for r in self._rows(w)}
+        self.check()
+        self._keys_to(w, VK_CONTROL, ord("W"))
+        if _wait(lambda: not user32.IsWindow(w.hwnd) or len(self.tabs_of(w) or tabs) < len(tabs), 2.0, .1):
+            return True, f"Closed the tab in {name} (verified)."
+        text, buttons = self._asks([r for r in self._rows(w) if _plain(r["title"]) not in seen], _ANSWERS)
+        if 1 < len(buttons) <= 5:
+            raise Asked(_question(name, text, buttons))
+        return False, "I couldn't verify that the tab closed. I didn't press the shortcut again."
+
+    def last_tab(self, w, label, guard, chord) -> tuple[bool, str]:
+        """With its last tab the whole browser would be gone, and nobody asked for that. So there is an empty tab first."""
+        from . import browser_actions as B
+        if re.match(r"(?:new tab|neuer tab|nouvel onglet|nueva pestaña|nova guia)\b", label, re.I):
+            return True, "Only an empty tab is left."
+
+        def tabs():
+            try:
+                return B.tabs(w) or []
+            except (OSError, ValueError, TimeoutError):
+                return []
+        guard()
+        chord(VK_CONTROL, ord("T"))
+        if not _wait(lambda: len(tabs()) == 2, 2.5, .08):
+            return False, "I couldn't open an empty tab first, so nothing was closed."
+        guard()
+        chord(VK_CONTROL, ord("1"))
+        if not _wait(lambda: any(t[2] and t[0] == label for t in tabs()), 1.5, .08):
+            return False, "I couldn't go back to that tab, so nothing was closed."
+        guard()
+        chord(VK_CONTROL, ord("W"))
+        ok = _wait(lambda: len(now := tabs()) == 1 and now[0][0] != label, 2.0, .08)
+        return ok, f'Closed the "{label[:50]}" tab. The browser stays open with an empty one (verified).' if ok else "I couldn't verify the tab closed. I didn't press the shortcut again."
 
     def close_window(self, w: wu.Window) -> tuple[bool, str]:
         if not self.allow_close:
@@ -1455,8 +1540,7 @@ class Runner:
             return False, "I couldn't tell which tab is active. Nothing closed."
         label = active[0][0]
         if len(tabs) < 2:
-            # The last tab closes the whole window: that is a window close, so say it plainly.
-            return False, "That is the browser's last tab; say \"close the browser\" to close the window."
+            return self.last_tab(w, label, guard, chord)
         guard()
         chord(VK_CONTROL, ord("W"))
         ok = _wait(lambda: (s := B.tabs(w)) is not None and len(s) == len(tabs) - 1

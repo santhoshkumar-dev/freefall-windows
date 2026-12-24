@@ -195,10 +195,10 @@ class World:
 
     def new_person(self):
         """Freefall as it is right after it was installed, until the case is over. Only in this test: no setting of the PC changes."""
-        from ffdesk import pages, signin
+        from ffdesk import settings, signin
         d = self.talk.d
         before = dict(d.s)
-        parts = [patch.object(pages, "startup", lambda on: self.log.append(dict(t=time.monotonic(), kind="startup", on=on))), patch.object(signin, "start", return_value="off")]
+        parts = [patch.object(settings, "startup", lambda on: self.log.append(dict(t=time.monotonic(), kind="startup", on=on))), patch.object(signin, "start", return_value="off")]
         for one in parts:
             one.start()
 
@@ -207,7 +207,7 @@ class World:
                 d.setup.reset()
                 d.s.clear()
                 d.s.update(before)
-                d.mode_btns["drive"].setChecked(True)
+                d.set_mode("drive")
                 d.mode_changed()
                 d.listener.wanted or d.listener.toggle()
                 self.wait_for_ear()

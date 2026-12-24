@@ -60,11 +60,17 @@ def forget():
     _token["value"] = None
 
 
-def token(path=None):
+def renew():
+    """Sign in anew some minutes before it has to be, so that nobody waits for that while they want something. The old token counts until then."""
+    if _token["value"] and time.monotonic() > _token["until"] - 900:
+        token(_token["file"], anew=True)
+
+
+def token(path=None, anew=False):
     """A short-lived access token, kept in this process's memory only."""
     from .cloud import CloudConnectionError, CloudError, NoRedirect
     path = Path(path) if path else env_path()
-    if _token["value"] and _token["file"] == path and time.monotonic() < _token["until"]:
+    if _token["value"] and _token["file"] == path and time.monotonic() < _token["until"] and not anew:
         return _token["value"]
     values = config(path)
     form = urlencode({"client_id": values["client"], "client_secret": values["secret"],

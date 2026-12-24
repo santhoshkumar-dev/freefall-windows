@@ -16,7 +16,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 ui = runpy.run_path(str(ROOT / "FreefallDesk.pyw"))
-from ffdesk import common, continuous, plan as planning, runtime
+from ffdesk import continuous, plan as planning, runtime
 from ffdrive import cloud, media, mind, names, nowplaying, research, steps as hands, winutil
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication, QSystemTrayIcon
@@ -26,12 +26,14 @@ d = ui["Desk"](ui["Theme"](False), QSystemTrayIcon(), True)
 d.s.update(cloud_mode="Cloud", cloud_provider="foundry", cloud_models={"foundry": "luna-x"}, foundry_direct_tasks=True,
            cloud_endpoints={"foundry": "https://unit-test.openai.azure.com/openai/v1"}, gemini_auto_drive=True,
            gemini_auto_voice=True, gemini_continuous=True, gemini_send_voice_on_finish=True, allow_drive=True, private=False,
-           redact_typing=False, voice_replies=True, benchmark_planner=False)
+           redact_typing=False, voice_replies=True, benchmark_planner=False, eyes=False)       # the planner that knows words only
 d.save = d.track_foreground = lambda: None
 d._wire()
-d.mode_btns["drive"].setChecked(True)
+d.set_mode("drive")
 d.mode_changed()
 d.preview, d.prev_fg = False, 42
+from ffdesk import caption, overlay, status
+caption.protect = overlay.protect = status.protect = lambda w: None
 window = winutil.Window(42, "Test", "fixture", 218, "notepad.exe", (0, 0, 900, 600))
 p, v = d.plan, d.listener
 
@@ -84,7 +86,7 @@ class Answers(unittest.TestCase):
                     return f"answer {asked.index(self.line) + 1}", {}
         planning.Client = Fake
         try:
-            with patch.dict(planning.LATE, none=.1):
+            with patch.dict(planning.LATE, none=.1), patch.dict(d.s, second_request=True):
                 model = planning.Model(d)
                 return model.ask("guide", "text"), asked, model
         finally:
@@ -139,17 +141,15 @@ class Case(unittest.TestCase):
             ((runtime.user32, "IsWindow"), dict(return_value=True)), ((winutil, "info"), dict(return_value=window)),
             ((winutil, "foreground"), dict(return_value=window)), ((winutil, "protected_reason"), dict(return_value=None)),
             ((winutil, "input_desktop"), dict(return_value="Default")), ((cloud, "credential"), dict(return_value="fixture")),
-            ((d, "run_host"), dict(side_effect=run_host)), ((d, "show"), {}), ((d.pill, "show"), {}),
+            ((d, "run_host"), dict(side_effect=run_host)), ((d.pill, "show"), {}),
             ((d.handsfree.panel, "present"), dict(side_effect=lambda text, finished=False: self.shown.append(text))),
             ((p.model, "ask"), dict(side_effect=ask)), ((p.model, "warm"), {}),
             ((planning, "surroundings"), dict(return_value=("Edge (example.org)", ["Notepad"]))),
             ((planning, "front_window"), dict(return_value=window)), ((names, "usable"), dict(return_value=False)),
-            ((v, "voice"), dict(new=Voice(self.spoken))), ((common.Sheet, "exec"), dict(return_value=0)),
-            ((runtime.DriveConsent, "exec"), dict(return_value=1)))]
+            ((v, "voice"), dict(new=Voice(self.spoken))),)]
         self.shown = []
         for one in self.patches:
             one.start()
-        self.panel = d.show
         d.own.question = None
         p.steps, p.over, p.title = [], True, ""
         p.before.clear()
@@ -262,7 +262,7 @@ class Hearing(Case):
         self.assertEqual(self.runs, ["Open Notepad"])
         self.done()
         self.assertFalse(p.over)
-        self.assertIn("Listening for the rest…", self.shown)
+        self.assertEqual(d.pill.words, "Listening for the rest…")
         self.say("Buy milk.")
         self.assertEqual(self.runs[1:], [("note", "Buy milk")])
         self.assertEqual(self.states(), [("app", "done"), ("note", "active")])
@@ -305,23 +305,17 @@ class Hearing(Case):
 
     def test_credentials_never_leave_the_pc(self):
         self.say("My password is hunter2, log me in.")
-        self.assertEqual((self.asked, self.runs), ([], []))
-        self.assertIn("password", self.spoken[0].lower())
+        self.assertEqual((self.asked, self.runs), ([], [("secret", "")]))      # it is written on this PC, and no model hears of it
 
     def test_a_typed_request_joins_the_running_plan(self):
         v.active = False
-        d.entry.setText("Open Paint")
-        d.run_btn.click()
+        d.run("Open Paint")
         pump(.03)
-        d.entry.setText("Open Calculator")
-        self.assertTrue(d.run_btn.isEnabled())
-        d.run_btn.click()
+        d.run("Open Calculator")
         pump(.03)
         self.done()
         self.assertEqual(self.runs, ["Open Paint", "Open Calculator"])
-        self.panel.assert_not_called()
         self.done()
-        self.panel.assert_called()
         self.assertEqual(self.spoken, [], "typed requests are answered in the panel")
 
     def test_questions_are_answered(self):
@@ -640,8 +634,8 @@ class Running(Case):
 
     def test_every_kind_of_question_has_its_own_guide(self):
         guides = planning.Plan.GUIDES
-        self.assertEqual({use: type(guide) for use, guide in guides.items()}, dict.fromkeys(("act", "check", "scope", "explain", "read"), str))
-        self.assertEqual(len(set(guides.values())), 5)
+        self.assertEqual({use: type(guide) for use, guide in guides.items()}, dict.fromkeys(("see", "act", "check", "scope", "wish", "explain", "read", "page", "board"), str))
+        self.assertEqual(len(set(guides.values())), 9)
 
     def test_a_task_gets_ready_while_somebody_talks_and_acts_after(self):
         self.replies = ["do Put milk on the groceries list", "click 3"]
@@ -653,7 +647,7 @@ class Running(Case):
         self.assertEqual(self.hosts[0].told, [], "it may be a correction")
         v.talking_since = 0.0
         pump(.2)
-        self.assertEqual(self.hosts[0].told, [dict(cmd="reply", id="a", text="click 3", error="")])
+        self.assertEqual(self.hosts[0].told, [dict(cmd="reply", id="a", text="click 3", tool=0, error="")])
 
     def test_a_fixed_command_in_a_task_waits_for_the_end_of_the_talk(self):
         self.replies = ["do Close this window"]
@@ -669,14 +663,12 @@ class Running(Case):
         self.say("Open Calculator.")
         self.assertEqual(self.runs, ["Open Paint.", "Open Calculator."])
 
-    def test_the_timeline_shows_every_step(self):
+    def test_the_pill_shows_which_step_it_is(self):
         self.replies = ["app Paint\napp Calculator"]
         self.say("Paint and then the calculator.")
         d.render()
-        shown = [w.text() for w in d.activity_area.findChildren(type(d.status)) if w.text()]
-        self.assertTrue(any("Paint and then the calculator." in t for t in shown), shown)
         self.assertEqual([r[:2] for r in p.rows()], [("active", "Open Paint"), ("todo", "Open Calculator")])
-        self.assertIn("Step 1 of 2", d.pill.text.text())
+        self.assertEqual(d.pill.words, "1/2 · Open Paint")
 
     def test_the_result_is_remembered_for_the_next_request(self):
         self.replies = ["app Paint\napp Calculator", "say Paint and the calculator."]

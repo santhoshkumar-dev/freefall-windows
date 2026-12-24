@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import test_reach as R
-from ffdesk import caption, common, continuous, pages, private, runtime, setup, signin
+from ffdesk import caption, common, continuous, private, runtime, settings, setup, signin
 from ffdrive import media, memory, steps, vault
 
 d, p, v, pump = R.d, R.p, R.v, R.pump
@@ -29,9 +29,9 @@ class Case(R.Case):
         self.more_fakes = [patch.object(*a, **k) for a, k in (
             ((memory, "FILE", here / "memory.json"), {}), ((memory, "WORDS", here / "words.txt"), {}), ((vault, "PATH", here / "logins.bin"), {}), ((private, "DOCUMENTS", here), {}),
             ((vault, "look"), dict(side_effect=lambda win: self.page)), ((steps, "volume"), dict(return_value="")), ((media, "control"), dict(return_value="")),
-            ((common, "protect"), {}), ((caption, "protect"), {}), ((pages, "update"), dict(side_effect=lambda desk, key, value: desk.s.__setitem__(key, value))),
+            ((caption, "protect"), {}), ((settings, "update"), dict(side_effect=lambda desk, key, value: desk.s.__setitem__(key, value))),
             ((signin, "start"), dict(return_value="off")), ((signin, "check"), dict(return_value=[])), ((continuous.Continuous, "again"), {}), ((d, "restart"), {}), ((d, "quit"), {}),
-            ((setup, "SETTLE", 0), {}), ((common, "SETTLE", 0), {}), ((runtime.sp, "Popen"), dict(side_effect=OSError)), ((v.voice, "tune"), dict(create=True)), ((d, "open_settings"), {}), ((d, "open_history"), {}))]
+            ((common, "SETTLE", 0), {}), ((runtime.sp, "Popen"), dict(side_effect=OSError)), ((v.voice, "tune"), dict(create=True)), ((d, "open_settings"), {}))]
         for one in self.more_fakes:
             one.start()
         self.kept, p.heard = dict(d.s), (0.0, "")
@@ -132,7 +132,7 @@ class SignIn(Case):
         self.go("My password is zebra tango nine.")
         self.go("What did you hear?")
         self.assertNotIn("zebra", " ".join(self.spoken))
-        d.mode_btns["drive"].setChecked(True)
+        d.set_mode("drive")
         d.mode_changed()
 
     def test_a_click_in_the_grid_that_cannot_be_looked_up_is_asked(self):
@@ -147,7 +147,7 @@ class SignIn(Case):
     def test_another_request_ends_a_strong_question(self):
         """“Turn up the volume” was taken for a half answer to “Shut down the computer?”."""
         done = []
-        d.question("Shut down the computer. Shall I? Then please name it: shut down", lambda yes: done.append(yes), act="deaf")
+        d.question("Shut down the computer. Shall I?", lambda yes: done.append(yes), act="deaf")
         self.go("Turn up the volume.")
         self.assertIsNone(d.own.question)
         self.assertNotIn(True, done)
@@ -234,28 +234,8 @@ class Stop(Case):
             stop.assert_called_once()
             self.assertEqual((d.private.on, any(getattr(ear, "on", False) for ear in d.ears), d.confirmation), (False, False, None))
             v.asleep = False
-            d.mode_btns["drive"].setChecked(True)
+            d.set_mode("drive")
             d.mode_changed()
-
-
-    def test_after_a_stopped_set_up_freefall_still_works(self):
-        d.s["onboarded"] = True
-        for end in ("Stop.", "No."):
-            self.runs.clear()
-            self.go("Set up hands-free.", end, "Open Notepad.")
-            self.assertEqual(self.runs, ["Open Notepad."], end)
-            self.go("Stop.")
-        self.go("Set up hands-free.")
-        self.replies = ["do Sort the list"]
-        self.go("Sort the list over there by date.")
-        self.assertEqual(self.kinds()[1:], ["do"], "something else was wanted")
-
-    def test_a_first_start_keeps_every_word_to_itself_after_stop(self):
-        d.s["onboarded"] = False
-        d.setup.on = True
-        d.setup.ask_to_send()
-        self.go("Stop.", "Tidy up the list over there.")
-        self.assertEqual((self.asked, self.runs), ([], []))
 
 
 class Answers(Case):
@@ -294,7 +274,7 @@ class Answers(Case):
 
 class Words(Case):
     def test_an_own_command_cannot_take_a_phrase_that_another_listener_gets_first(self):
-        for phrase in ("sign me in", "lock my logins", "export my logins", "I have a code", "bigger captions", "slower voice", "show my history", "show me how it works", "hands free mode"):
+        for phrase in ("sign me in", "lock my logins", "export my logins", "I have a code", "bigger captions", "slower voice", "hands free mode"):
             self.go(f"When I say {phrase}, open Notepad.")
             self.assertIn("already means something", self.spoken[-1], phrase)
 
@@ -318,7 +298,7 @@ class Secrets(Case):
                             ("partial", "tango seven"), ("final", "Tango seven.")):
             v.handle(dict(event=event, text=text))
         self.assertNotRegex(" ".join(self.shown).casefold(), "zebra|tango")
-        self.assertIn("secret", " ".join(self.shown))
+        self.assertNotRegex(d.pill.words.casefold(), "zebra|tango")
 
 
 if __name__ == "__main__":

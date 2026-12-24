@@ -4,6 +4,7 @@ No click lands on it and no picture of the screen shows it. What is drawn stays 
 """
 import ctypes
 import math
+import re
 import time
 
 from PySide6.QtCore import QPointF, QRect, QRectF, Qt, QTimer
@@ -61,15 +62,55 @@ class Flight:
         return self.start*(1-e)**2 + self.control*(2*e*(1-e)) + self.end*e**2
 
 
+POINT = re.compile(r"\s*(?:[-•*–]|\d{1,3}[.)])\s+")      # a point of a list
+
+
+def wrapped(text, metrics, wide):
+    """A text with its lines broken so that none is wider than that. The lines of one point stand below each other."""
+    out, blank = [], max(1.0, metrics.horizontalAdvance(" "))
+    for line in text.split("\n"):
+        if metrics.horizontalAdvance(line) <= wide:
+            out.append(line)
+            continue
+        head = POINT.match(line)
+        room = " " * round(metrics.horizontalAdvance(head[0]) / blank) if head else ""
+        now = head[0].rstrip() if head else ""
+        for word in line[head.end() if head else 0:].split():
+            longer = f"{now} {word}" if now.strip() else now + word
+            if now.strip() and metrics.horizontalAdvance(longer) > wide:
+                out.append(now)
+                longer = room + word
+            while metrics.horizontalAdvance(longer) > wide and len(longer) > 8:         # an address without a single space
+                cut = max(4, int(len(longer) * wide / metrics.horizontalAdvance(longer)) - 1)
+                out.append(longer[:cut])
+                longer = room + longer[cut:]
+            now = longer
+        out.append(now)
+    return "\n".join(out)
+
+
 class Thing:
     """Something that is drawn: words, a line, an arrow, a circle, a box."""
 
     def __init__(self, kind, name, *, at=None, points=(), text="", size=30.0, ink="", width=3.0, filled=False, capsule=False, radius=0.0, wide=0.0, high=0.0, bold=False, italic=False, font=""):
         self.kind, self.name, self.at, self.points = kind, name, at or QPointF(), list(points)
         self.text, self.size, self.ink, self.width = text, float(size), QColor(ink), float(width)
+        self.whole = text               # as it was given, before its lines were broken
         self.filled, self.capsule, self.radius, self.wide, self.high = filled, capsule, float(radius), float(wide), float(high)
         self.bold, self.italic, self.font = bold, italic, font
         self.since, self.long, self.old, self.kept, self.gone = 0.0, 0.0, None, 0, 0.0
+
+    def fit(self, wide, high):
+        """Break the lines of a long text. When it is too high it gets broader first, and then smaller, until all of it can be seen.
+        `wide`, `high`: the room there is."""
+        while True:
+            for letters in (34, 46, 62):
+                self.text = wrapped(self.whole, QFontMetricsF(self.face()), min(wide - 1.6 * self.size, letters * self.size))
+                if self.box().height() <= high:
+                    return
+            if self.size <= 12:
+                return
+            self.size = max(12.0, self.size * .93)
 
     def face(self, size=None):
         return glass.face(size or self.size, 700 if self.bold else 430, self.italic, self.font)
@@ -353,7 +394,7 @@ class Overlay:
         self.pos = target
         if self.mode != "hand":
             return self.go(target)
-        if e.get("verb") not in ("scroll", "drag"):
+        if e.get("verb") not in ("scroll", "drag", "ahead"):
             self.ripples.append((target, self.touched + .1))
 
     def landed(self):
@@ -401,7 +442,9 @@ class Overlay:
                      width=max(1.0, float(e.get("width") or 3) / k), filled=bool(e.get("filled")), capsule=bool(e.get("capsule")), radius=float(e.get("radius") or 0) / k, wide=float(e.get("w") or 0) / k, high=float(e.get("h") or 0) / k,
                      bold=bool(e.get("bold")), italic=bool(e.get("italic")), font=str(e.get("font") or "")[:40])
         if kind == "text":                      # all of it stays on the screen
-            g, r = QRectF((QApplication.screenAt(at.toPoint()) or QApplication.primaryScreen()).geometry()).adjusted(6, 6, -6, -6), made.box()
+            g = QRectF((QApplication.screenAt(at.toPoint()) or QApplication.primaryScreen()).geometry()).adjusted(6, 6, -6, -6)
+            made.fit(g.width() * .94, g.height() * .84)
+            r = made.box()
             made.at += QPointF(max(0.0, g.left() - r.left()) - max(0.0, r.right() - g.right()), max(0.0, g.top() - r.top()) - max(0.0, r.bottom() - g.bottom()))
             over = self.d.pill.cover().adjusted(-8, 0, 8, 16)
             if made.box().intersects(over):     # not below the pill
@@ -429,7 +472,7 @@ class Overlay:
         answer = self.d.handsfree.panel.lend(only_look=True) if "answer" not in self.things else None
         for one in [*self.things.values(), *([self.now] if self.now and self.now.name not in self.things else []), *self.queue, *([answer] if answer else [])]:
             k = ratio(one.at if not one.points else one.points[0])
-            spec = dict(name=one.name, kind=one.kind, color=one.ink.name(), size=round(one.size * k), width=round(one.width * k), text=one.text[:300], capsule=one.capsule, filled=one.filled,
+            spec = dict(name=one.name, kind=one.kind, color=one.ink.name(), size=round(one.size * k), width=round(one.width * k), text=one.whole[:4000], capsule=one.capsule, filled=one.filled,
                         radius=round(one.radius * k), w=round(one.wide * k), h=round(one.high * k))
             spec.update({key: getattr(one, key) for key in ("bold", "italic", "font") if getattr(one, key)})
             if one.points:

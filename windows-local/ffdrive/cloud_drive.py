@@ -9,7 +9,7 @@ import unicodedata
 from freefall.providers.base import StreamTiming
 
 from . import bench
-from .cloud import Client, CloudError, coordinate_space
+from .cloud import _VALUE, Client, CloudError, coordinate_space, valued
 
 PREFLIGHT = {"refused", "stopped", "window_scope", "protected_field", "sensitive_text", "bench_scope",
              "secure_desktop", "no_key", "budget", "bad_image"}
@@ -128,11 +128,11 @@ def screen_for_provider(frame, apps, foreground, consistent):
     return blackout(frame.jpeg, covers, (d.x, d.y, d.x + d.width_pt, d.y + d.height_pt) if d else (l, t, r, b))
 
 
-_SENSITIVE_LINE = re.compile(
-    r"(?i)\b(?:password|passcode|passphrase|\w*passwor(?:t|te|ts|tes)|\w*kennw[oö]rt\w*|mots? de passe|contrase[nñ]as?|"
-    r"one[- ]time (?:code|password)|api[- ]?key|secret key|"
-    r"account number|card number|routing number|cvv|recovery codes?|authorization code|"
-    r"bearer token)\b|\b\d{3}-\d{2}-\d{4}\b|\b(?:sk-|AIza)[\w-]{12,}")
+_NAMES = (r"password|passcode|passphrase|\w*passwor(?:t|te|ts|tes)|\w*kennw[oö]rt\w*|mots? de passe|contrase[nñ]as?|"
+          r"one[- ]time (?:code|password)|api[- ]?key|secret key|"
+          r"account number|card number|routing number|cvv|recovery codes?|authorization code|bearer token")
+_NAMED = re.compile(rf"(?i)\b(?:{_NAMES})\b")
+_SENSITIVE_LINE = re.compile(rf"(?i)\b(?:{_NAMES})\b|\b\d{{3}}-\d{{2}}-\d{{4}}\b|\b(?:sk-|AIza)[\w-]{{12,}}")
 # Card shapes only. A phone number followed by a time also has 13 digits, and is in every chat list.
 _CARD = re.compile(r"(?<!\d)(?:\d{4}([ -])\d{4}\1\d{4}\1\d{1,7}|3[47]\d\d[ -]\d{6}[ -]\d{5})(?!\d)")
 _LONG_NUMBER = re.compile(r"(?<!\d)\d{13,19}(?!\d)")
@@ -160,7 +160,7 @@ _SHAPES = re.compile(r"(?<![\w:.,/#+$€£-])(?:\d{3,4}[ -]\d{3,4}|\d{4,8}|[A-Z]
                      r"(?=[A-Z]*\d)(?=\d*[A-Z])[A-Z\d]{5,64}|(?:[a-z2-7]{4} ){3,}[a-z2-7]{4})(?![\w%€]|[:.,/-]\d)")
 _YEAR = re.compile(r"(?:19|20)\d\d")
 _TOLD = re.compile(r"(?i)(\b(?:password|passphrase|passcode|passwort|kennwort|mot de passe|contrase[nñ]a|pin)\s*(?:[:=]\s*(?=\S)|\b(?:is|ist|lautet|est|es)\b\s*"
-                   r"(?!(?:not|too|the|a|an|in|required|needed|missing|wrong|incorrect|invalid|correct|weak|strong|very|case|nicht|falsch|zu|incorrecta?|trop|obligat\w+)\b)))((?<=[:=])[^#\"|•]+|(?<=[:=] )[^#\"|•]+|[^\s•]+)")
+                   r"(?!(?:not|too|the|a|an|in|required|needed|missing|wrong|incorrect|invalid|correct|weak|strong|very|case|nicht|falsch|zu|incorrecta?|trop|obligat\w+)\b)))((?<=[:=])[^#\"|•]+|(?<=[:=] )[^#\"|•]+|(?!#\d+(?:\s|$))[^\s•]+)")
 HIDDEN = "••••"
 _BESIDE = {"AXStaticText", "AXTextField", "AXTextArea", "AXComboBox", "AXCell", "AXGroup"}
 
@@ -174,6 +174,25 @@ def secret(text):
     """A credential, or a label that usually stands beside one."""
     return bool(_SENSITIVE_LINE.search(text) or _LONG_NUMBER.search(text) or
                 any(_luhn(m[0]) for m in _CARD.finditer(text)))
+
+
+def tells(text):
+    """Whether a secret itself stands here, and not only the word for one: “Forgot password?”, “Card number” and “New API key” tell nothing."""
+    if not secret(text):
+        return False
+    rest = _NAMED.sub(" ", text)
+    return rest == text or secret(rest) or valued(rest) or bool(_TOLD.search(text) or re.search(r"(?i)\bcvv\b\W{0,3}\d{3,4}\b", text))
+
+
+def veiled(text):
+    """The same words without the secret that they tell."""
+    if not tells(text):
+        return text
+    shown = _VALUE.sub(HIDDEN, _LONG_NUMBER.sub(HIDDEN, _CARD.sub(HIDDEN, _TOLD.sub(lambda m: m[1] + HIDDEN, text))))
+    if tells(shown):
+        first = _NAMED.search(text)
+        shown = f"{text[:first.end()]} {HIDDEN}" if first else HIDDEN
+    return shown
 
 
 def bare(text):
@@ -217,14 +236,18 @@ def codes(entries):
             if e.get("rect") and (safe != line or e.get("role") in {"AXTextField", "AXTextArea", "AXComboBox", "AXIncrementor"} and (e.get("locked") or theirs(e.get("name", line))))]
 
 
-def hidden(entries):
-    """Screen rectangles to cover before sharing. None marks a secret whose place is unknown."""
+def hidden(entries, words=True):
+    """Screen rectangles to cover before sharing. None marks a secret whose place is unknown. `words`: also what is only the word for a
+    secret, such as “Forgot password?”. What can be the secret beside such a word is covered in any case."""
     covers = []
     for entry in entries:
         title = str(entry.get("title", ""))
         if not secret(title):
             continue
-        covers.append(entry.get("rect"))
+        if words or tells(title):
+            covers.append(entry.get("rect"))
+        elif entry.get("role") not in ("AXStaticText", "AXCell", "AXGroup"):
+            continue            # a button or a field: what stands beside it has nothing to do with it
         if entry.get("rect") and len(title) <= 40 and len(title.split()) <= 4:
             # "API key" is only a label. The value is the text or field to its right, or just below it.
             x, y, w, h = entry["rect"]
@@ -234,7 +257,8 @@ def hidden(entries):
                 ox, oy, ow, oh = other["rect"]
                 right = 0 <= ox - x <= w + 500 and oy < y + h and y < oy + oh
                 below = 0 <= oy - y <= 2.5 * h and ox < x + w and x < ox + ow
-                if (right or below) and ow * oh <= 40 * max(1, w * h):
+                said = str(other.get("title") or "")
+                if (right or below) and ow * oh <= 40 * max(1, w * h) and (words or not (secret(said) and not tells(said)) and (len(said.split()) <= 4 or valued(said))):
                     covers.append(other["rect"])
     return covers
 
@@ -257,10 +281,10 @@ def blackout(jpeg, covers, region):
 def safe_context(text):
     """Drop only the part of a line that holds a secret, so one control does not hide the others."""
     def clean(line):
-        if not secret(line):
+        if not tells(line) or re.fullmatch(r"password field .{0,110}#\d+(?: \[[^\]]*\])?(?: \([a-z, ]+\))?", line):      # its name and whether it is empty, never what is in it
             return line
         parts = line.split(" | ")
-        kept = [part for part in parts if not secret(part)]
+        kept = [part for part in parts if not tells(part)]
         # A secret that shows only when the parts are joined: drop the whole line.
         return " | ".join(kept) if len(kept) < len(parts) and kept else "[sensitive observation omitted]"
     return "\n".join(without_codes([clean(line) for line in text.splitlines()]))[:24000]

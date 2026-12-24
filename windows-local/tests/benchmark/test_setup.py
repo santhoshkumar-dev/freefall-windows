@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import test_listening as L
-from ffdesk import caption, common, continuous, pages, runtime, setup, signin
+from ffdesk import caption, common, continuous, plans, runtime, settings, setup, signin, welcome
 from ffdrive import cloud, winutil
 from PySide6.QtWidgets import QAbstractButton, QAbstractSlider, QAbstractSpinBox, QApplication, QComboBox, QLineEdit, QListWidget, QPlainTextEdit
 
@@ -63,10 +63,10 @@ class Case(L.Case):
     def setUp(self):
         super().setUp()
         self.kept, self.registry, self.keys = dict(d.s), Registry(), {"gemini", "foundry"}
-        self.extra_patches = [patch.object(pages, "winreg", self.registry), patch.object(signin, "winreg", self.registry), patch.object(signin, "prompted", return_value=False),
-                              patch.object(common, "protect", lambda w: None), patch.object(caption, "protect", lambda w: None), patch.object(runtime, "exclude_from_capture", lambda w: None),
-                              patch.object(cloud, "credential", side_effect=lambda code, *a: "fixture" if code in self.keys else None),
-                              patch.object(common, "SETTLE", 0), patch.object(setup, "SETTLE", 0), patch.object(v.voice, "tune", lambda: None, create=True),
+        self.extra_patches = [patch.object(settings, "winreg", self.registry), patch.object(signin, "winreg", self.registry), patch.object(signin, "prompted", return_value=False),
+                              patch.object(caption, "protect", lambda w: None), patch.object(d, "in_front", lambda w: w.isVisible()), patch.object(d, "focus_back", lambda: None),
+                              *[patch.object(where, "credential", side_effect=lambda code, *a: "fixture" if code in self.keys else None) for where in (cloud, plans)],
+                              patch.object(common, "SETTLE", 0), patch.object(v.voice, "tune", lambda: None, create=True),
                               patch.object(continuous.Continuous, "again", side_effect=lambda: self.again.append(d.s.get("pause")))]
         self.again, self.sheets = [], []
         for one in self.extra_patches:
@@ -101,193 +101,37 @@ class Case(L.Case):
 
 
 class FirstStart(Case):
-    """From no settings file to the first spoken command."""
+    """The welcome, by voice alone: it listens on this PC, and nothing is allowed before the last yes."""
 
-    def fresh(self, *keys, talk=(), look=lambda: None):
+    def test_from_nothing_to_the_first_command(self):
         v.toggle()
-        self.keys = set(keys)
-        with tempfile.TemporaryDirectory() as folder, patch.object(runtime, "SETTINGS_FILE", Path(folder) / "none.json"):
-            fresh = runtime.load_settings()
-        d.s.clear()
-        d.s.update(fresh, auto_background=False, strict=True)
-        d.mode_changed()
-        self.spoken.clear()
-        self.windows = 0
+        d.s.update(onboarded=False, gemini_live_start=False, foundry_direct_tasks=False, plan="key")
+        seen = []
 
         def shown(sheet):
-            """The window is on screen while somebody talks; whoever closes it ends that."""
-            self.windows += 1
             self.open(sheet)
-            for text in talk:
-                self.hear(text)
-            look()
+            for words in ("Get started.", "Next."):
+                seen.append((sheet.i, v.active, v.first, d.allowed()))
+                self.hear(words)
+            seen.append((sheet.i, v.active, v.first, d.allowed()))
+            self.assertEqual((self.asked, self.runs), ([], []))
+            self.hear("Yes, I allow it.")
             return sheet.result()
-        with patch.object(pages.Onboarding, "exec", shown):
-            return d.setup.first()
-
-    def test_without_a_hand_when_a_key_is_there(self):
-        self.assertTrue(self.fresh("gemini", talk=["Yes.", "Yes, allow it."]), "Freefall goes on")
-        self.assertIsNone(QApplication.activeModalWidget(), "nothing is in the way")
-        self.assertTrue(v.active)
-        self.assertEqual((d.s["cloud_mode"], d.s["cloud_provider"], d.s["gemini_direct_tasks"], d.s["gemini_auto_drive"], d.s["gemini_live_start"], d.s["voice_replies"]),
-                         ("Cloud", "gemini", True, True, True, True))
-        self.assertEqual(self.registry.starts, [], "that needs an answer of its own")
-        self.assertIn("sign in", self.spoken[-1])
-        self.assertIn("Notepad", self.hear("Yes."))
-        self.assertEqual(len(self.registry.starts), 1)
-        self.assertIn("FreefallDesk.pyw", self.registry.starts[0])
-        self.assertFalse(d.s.get("onboarded"), "first it has to work once")
-        with patch.object(runtime.DriveConsent, "exec", side_effect=AssertionError("asked for already")):
-            self.hear("Open Notepad.")
-        self.assertEqual(self.runs, ["Open Notepad."])
-        self.done()
-        d.setup.watch()
-        self.assertTrue(d.s["onboarded"])
-        self.assertIn("It works", self.spoken[-1])
-        self.assertEqual(self.asked, [], "no model was needed")
-
-    def test_what_it_asks_for(self):
-        self.fresh("gemini", talk=["Yes."])
-        said = self.spoken[-1]
-        for word in ("Google", "words", "screen", "picture", "money", "ask", "allow"):
-            self.assertIn(word, said)
-        for text in self.spoken:
-            self.assertFalse(BARE.search(text), f"the answer would be taken for an echo: {text}")
-            self.assertLess(len(text), 600)
-
-    def test_a_plain_yes_does_not_allow_sending(self):
-        self.fresh("gemini", talk=["Yes.", "Yes."])
-        self.assertIn("allow", self.spoken[-1])
-        self.assertNotEqual(d.s["cloud_mode"], "Cloud")
-        self.assertFalse(d.s.get("gemini_direct_tasks"))
-
-    def test_it_listens_on_this_pc_before_anything_is_allowed(self):
-        def look():
-            v.up = False
-            v.pump()
-            self.assertEqual((v.active, v.engine, d.s["cloud_mode"]), (True, "local", "Local"))
-        self.fresh("gemini", look=look)
-        self.assertFalse(v.active, "somebody closed the window by hand")
-
-    def test_no_to_the_first_question_keeps_the_window(self):
-        self.assertFalse(self.fresh("gemini", talk=["No."], look=lambda: self.assertIsNotNone(QApplication.activeModalWidget())))
-        self.assertEqual((d.s["cloud_mode"], self.registry.starts, d.s.get("gemini_live_start")), ("Local", [], None))
-        self.assertFalse(v.active, "nobody asked for a microphone")
-
-    def test_a_no_that_was_misheard_can_be_taken_back(self):
-        self.assertTrue(self.fresh("gemini", talk=["No.", "Set up hands-free.", "Yes, allow it."]))
-        self.assertTrue(d.plan.enabled())
-
-    def test_no_to_sending_changes_nothing(self):
-        self.fresh("gemini", talk=["Yes.", "No."])
-        self.assertEqual((d.s["cloud_mode"], d.s.get("gemini_direct_tasks")), ("Local", None))
-        self.assertIn("set up hands-free", self.spoken[-1])
-
-    def test_no_to_starting_with_windows(self):
-        self.fresh("gemini", talk=["Yes.", "Yes, allow it."])
-        self.hear("No, thanks.")
-        self.assertEqual(self.registry.starts, [])
-        self.assertIn("Notepad", self.spoken[-1])
-
-    def test_closing_the_window_by_voice_does_not_end_freefall(self):
-        for talk in (["Close."], ["Stop."]):
-            self.assertTrue(self.fresh("gemini", talk=talk), talk)
-            self.assertIsNone(QApplication.activeModalWidget())
-            self.assertTrue(v.active)
-            self.assertIn("set up hands-free", self.spoken[-1])
-            d.setup.reset()
-
-    def test_without_a_key_somebody_has_to_help_once(self):
-        with patch.object(d, "open_settings") as opened:
-            self.fresh(talk=["Yes.", "Yes, allow it."])
-            self.assertIn("key", self.hear("No."))
-            self.assertEqual(opened.call_args[0], (2,))
-        d.setup.watch()
-        self.assertNotIn("Try it", self.spoken[-1])
-        self.keys.add("gemini")
-        d.setup.watch()
-        self.assertIn("Notepad", self.spoken[-1])
-
-    def test_a_key_that_is_there_decides_who_plans(self):
-        self.fresh("openai", talk=["Yes."])
-        self.assertIn("OpenAI", self.spoken[-1])
-
-    def test_another_provider_needs_another_yes(self):
-        with patch.object(d, "open_settings"):
-            self.fresh(talk=["Yes.", "Yes, allow it.", "No."])
-        self.keys.add("openai")
-        d.s["cloud_provider"] = v.provider = "openai"         # the helper chose another one
-        d.setup.watch()
-        self.assertIn("OpenAI", self.spoken[-1])
-        self.assertFalse(d.s.get("openai_direct_tasks"))
-
-    def test_the_next_start_goes_on_where_it_was(self):
-        self.fresh("gemini", talk=["Yes.", "Yes, allow it."])
-        self.hear("No.")
-        kept = dict(d.s)
-        d.setup.reset()
-        v.toggle()
-        d.s.update(kept)
-        with patch.object(pages.Onboarding, "exec", side_effect=AssertionError("no window")):
+        with patch.object(welcome.Welcome, "exec", shown):
             self.assertTrue(d.setup.first())
-        self.assertIn("Notepad", self.spoken[-1])
+        self.assertEqual(seen, [(0, True, True, False), (1, True, True, False), (2, True, True, False)])
+        self.assertEqual((d.allowed(), d.s["onboarded"], v.active, v.first), (True, True, True, False))
 
-    def test_a_yes_that_was_said_before_the_question(self):
-        def look():
-            v.handle(dict(event="hearing"))
-            d.setup.put_question()
-            v.handle(dict(event="quiet"))
-            v.handle(dict(event="final", text="Yes."))
-            self.assertIn("again", self.spoken[-1])
-            self.assertTrue(d.setup.hello)
-        self.fresh("gemini", look=look)
-
-    def test_stopping_the_first_task_does_not_end_the_trial(self):
-        self.fresh("gemini", talk=["Yes.", "Yes, allow it."])
-        self.hear("No.")
-        self.hear("Open Notepad.")
-        self.hear("Stop.")
-        self.hear("Open Notepad.")
-        self.done()
-        d.setup.watch()
-        self.assertTrue(d.s.get("onboarded"))
-
-    def test_silence_is_asked_again_and_is_no_answer(self):
-        def look():
-            first = self.spoken[-1]
-            d.setup.since -= 60
-            d.setup.watch()
-            self.assertEqual(self.spoken.count(first), 2)
-        self.fresh("gemini", look=look)
-        self.assertEqual(d.s["cloud_mode"], "Local")
-
-    def test_unclear_words_decide_nothing(self):
-        self.fresh("gemini", talk=["Hello there.", "Mm-hmm."])
-        self.assertEqual(d.s["cloud_mode"], "Local")
-        self.assertIn("set everything up", self.spoken[-1])
-
-    def test_the_words_for_freefall_itself_work_in_the_middle(self):
-        self.fresh("gemini", talk=["Yes.", "Say that again."])
-        self.assertIn("Google", self.spoken[-1])
-        self.assertEqual(self.spoken[-1], self.spoken[-2])
-        d.ears.reverse()                # a mode that is on may be asked before the others
-        try:
-            self.hear("Go to sleep.")
-            self.assertTrue(v.asleep)
-        finally:
-            d.ears.reverse()
-            v.asleep = False
-
-    def test_it_can_be_slowed_down_in_the_middle(self):
-        self.fresh("gemini", talk=["Speak slower."])
-        self.assertLess(d.s["voice_rate"], 1)
-        self.assertIn("set everything up", self.spoken[-1])
-
-    def test_a_screen_saver_with_a_password_is_named(self):
-        for name, value in (("ScreenSaveActive", "1"), ("ScreenSaverIsSecure", "1"), ("SCRNSAVE.EXE", "a.scr")):
-            self.registry.values["user", r"Control Panel\Desktop", name] = value
-        self.fresh("gemini", talk=["Yes.", "Yes, allow it."])
-        self.assertIn("screen saver", self.spoken[-1])
+    def test_without_a_key_it_does_not_go_on(self):
+        self.keys = set()
+        d.s.update(plan="key", cloud_provider="openai")
+        d.setup.on = True               # as in the first start: it listens on this PC
+        sheet = self.open(welcome.Welcome(d))
+        self.hear("Next.")
+        self.hear("Next.")
+        self.assertEqual((sheet.i, sheet.next.isEnabled()), (1, False))
+        self.hear("Back.")
+        self.assertEqual(sheet.i, 0)
 
 
 class Settings(Case):
@@ -318,11 +162,11 @@ class Settings(Case):
         self.assertIn("back", self.spoken[-1])
 
     def test_of_two_changes_in_a_row_both_go_back(self):
-        self.hear("Speak less.")
+        self.hear("Speak slower.")
         self.hear("Wait longer.")
         d.setup.until = 0
         d.setup.late()
-        self.assertEqual((d.s["voice_replies"], d.s["pause"]), (True, 0))
+        self.assertEqual((d.s["voice_rate"], d.s["pause"]), (1, 0))
         self.assertIn("back", self.spoken[-1])
 
     def test_no_puts_it_back_at_once(self):
@@ -367,11 +211,11 @@ class Settings(Case):
 
     def test_captions(self):
         panel = d.handsfree.panel
-        size = panel.face.pixelSize()
+        size = panel.larger
         self.hear("Larger captions.")
-        self.assertGreater(panel.face.pixelSize(), size)
-        self.hear("Captions at the top.")
-        self.assertEqual((d.s["caption_place"], panel.place), ("top", "top"))
+        self.assertGreater(panel.larger, size)
+        self.hear("Captions at the bottom.")
+        self.assertEqual((d.s["caption_place"], panel.place), ("bottom", "bottom"))
 
     def test_start_with_windows(self):
         self.hear("Start with Windows.")
@@ -396,30 +240,21 @@ class Settings(Case):
         self.assertEqual(self.runs, ["Open Paint."])
 
     def test_heard_but_not_allowed_to_act(self):
-        d.s["gemini_auto_drive"] = False
+        d.s["foundry_direct_tasks"] = False
         self.assertIn("set up hands-free", self.hear("Tidy up my desktop please."))
         self.assertEqual(self.runs, [])
-        self.hear("Set up hands-free.")
-        self.hear("Yes, allow it.")
-        self.assertTrue(d.plan.enabled())
-        self.hear("No.")
 
 
 class Windows(Case):
     """Everything that Freefall itself opens."""
 
     def settings(self, page=0):
-        sheet = pages.Settings(d)
-        self.open(sheet)
-        sheet.nav.setCurrentRow(page)
+        sheet = d.sheet = settings.Settings(d, page)
+        self.sheets.append(sheet)
+        sheet.show()
         pump(.05)
         self.spoken.clear()
         return sheet
-
-    def test_a_window_says_what_it_is(self):
-        self.open(pages.History(d))
-        self.assertIn("History", self.spoken[-1])
-        self.assertIn("close", self.spoken[-1])
 
     def test_open_settings_find_a_page_and_close(self):
         with patch.object(d, "open_settings") as opened:
@@ -430,22 +265,22 @@ class Windows(Case):
             self.hear("Freefall settings.")
             self.assertTrue(opened.called)
         sheet = self.settings()
-        self.assertIn("Safety", self.hear("Safety."))
-        self.assertEqual(sheet.nav.currentRow(), 3)
+        self.hear("Safety.")
+        self.assertEqual(sheet.now, 4)
         said = self.hear("Read it.")
-        self.assertIn("Automatic Drive: on", said)
+        self.assertIn("Let Freefall draw on my screen: on", said)
         self.hear("Close.")
         self.assertFalse(sheet.isVisible())
 
     def test_every_way_to_say_close(self):
-        for text in ("Close.", "Close it.", "Close settings.", "Go away.", "Cancel.", "Stop.", "Exit."):
+        for text in ("Close.", "Close it.", "Close settings.", "Go away.", "Exit."):
             sheet = self.settings()
             self.hear(text)
             self.assertFalse(sheet.isVisible(), text)
             p.halt()
 
     def test_close_right_after_it_closed_hits_no_other_window(self):
-        for first in ("Stop.", "Close."):
+        for first in ("Go away.", "Close."):
             sheet = self.settings()
             self.hear(first)
             self.assertFalse(sheet.isVisible())
@@ -467,26 +302,16 @@ class Windows(Case):
             p.halt()
 
     def test_a_switch(self):
-        self.settings()
-        self.hear("Turn off show the buddy.")
-        self.assertFalse(d.s["buddy"])
-        self.assertIn("on", self.hear("Turn on show the buddy."))
-        self.assertTrue(d.s["buddy"])
+        self.settings(4)
+        self.hear("Turn off let Freefall draw on my screen.")
+        self.assertFalse(d.s["drawing"])
+        self.assertIn("on", self.hear("Turn on let Freefall draw on my screen."))
+        self.assertTrue(d.s["drawing"])
 
-    def test_what_would_make_it_deaf_or_open_is_asked_first(self):
-        self.settings(5)
-        said = self.hear("Turn on block cloud sharing.")
-        self.assertFalse(d.s["private"])
-        self.assertIn("hear", said)
-        self.hear("No.")
-        self.assertFalse(d.s["private"])
-        d.s["foundry_direct_tasks"] = False
-        self.settings(5)
-        self.hear("Turn on send tasks directly to Foundry.")
-        self.hear("Yes.")
-        self.assertFalse(d.s["foundry_direct_tasks"], "what it allows has to be named")
-        self.hear("Yes, allow it.")
-        self.assertTrue(d.s["foundry_direct_tasks"])
+    def test_something_else_is_an_ordinary_request(self):
+        self.settings()
+        self.hear("Open Paint.")
+        self.assertEqual(self.runs, ["Open Paint."])
 
     def test_the_run_entry_is_what_the_page_shows(self):
         d.s["startup"] = True
@@ -494,100 +319,28 @@ class Windows(Case):
         switch = next(b for b in sheet.findChildren(QAbstractButton) if "login" in b.text() or "sign in" in b.text())
         self.assertFalse(switch.isChecked())
 
-    def consent(self, title="Review question", button="Send once"):
-        sheet = common.Sheet(d, title, 400, 200)
-        sheet.lay.addWidget(common.label("Send the text below to Google?", wrap=True))
-        common.row(sheet.lay, common.btn("Cancel", sheet.reject), None, common.btn(button, sheet.accept, "run"))
-        return self.open(sheet)
-
-    def test_a_consent_is_read_out_and_answered(self):
-        sheet = self.consent()
-        self.assertIn("Send the text below to Google", self.spoken[-1])
-        self.assertIn("Send once", self.hear("What does it say?"))
-        self.hear("Hello?")
-        self.assertTrue(sheet.isVisible())
-        self.hear("Yes, please.")
-        self.assertEqual(sheet.result(), 1)
-        sheet = self.consent()
-        self.hear("No.")
-        self.assertEqual((sheet.isVisible(), sheet.result()), (False, 0))
-
-    def test_a_consent_that_opens_something_has_to_be_named(self):
-        sheet = self.consent("Sensitive data", "Allow once")
-        self.hear("Yes.")
-        self.assertTrue(sheet.isVisible())
-        self.assertIn("allow", self.spoken[-1])
-        self.hear("Don't allow it.")
-        self.assertEqual(sheet.result(), 0)
-        sheet = self.consent("Sensitive data", "Allow once")
-        self.hear("Allow once.")
-        self.assertEqual(sheet.result(), 1)
-
     def test_a_yes_from_before_does_not_count(self):
+        sheet = self.open(welcome.Welcome(d))
+        sheet.plan, sheet.code = "key", "foundry"
+        sheet.page(2)
         with patch.object(common, "SETTLE", 5):
-            sheet = self.consent()
             self.assertIn("again", self.hear("Yes."))
             self.assertTrue(sheet.isVisible())
-
-    def test_drive_consent(self):
-        sheet = self.open(runtime.DriveConsent(d))
-        self.assertIn("mouse", self.spoken[-1])
-        self.hear("Yes.")
-        self.assertTrue(sheet.isVisible())
-        self.hear("Yes, allow it.")
+        self.hear("Okay, I allow it.")
         self.assertEqual(sheet.result(), 1)
-        sheet = self.open(runtime.DriveConsent(d))
-        self.hear("Not now.")
-        self.assertEqual((sheet.isVisible(), sheet.result()), (False, 0))
-
-    def test_the_introduction_page_by_page(self):
-        sheet = self.open(pages.Onboarding(d))
-        for n in range(1, 5):
-            self.hear("Next.")
-            self.assertEqual(sheet.i, n)
-        self.hear("Back.")
-        self.assertEqual(sheet.i, 3)
-
-    def test_history(self):
-        with patch.object(pages, "runs", return_value=d.samples):
-            sheet = self.open(pages.History(d))
-        self.hear("Next.")
-        self.assertEqual(sheet.list.currentRow(), 1)
-        self.assertIn("Show me the search field", self.hear("Read it."))
-
-    def test_practice(self):
-        with patch.object(pages.Tutor, "exec", lambda sheet: self.open(sheet)):
-            self.hear("Show me how it works.")
-        sheet = self.sheets[-1]
-        self.assertIn("Jev", self.spoken[-1])
-        self.assertIn("Mira Chen", self.hear("Search for Mira."))
-        self.hear("Show me.")
-        self.assertEqual(sheet.practice.stage, 1)
-        self.hear("Close.")
-        self.assertFalse(sheet.isVisible())
-        self.assertEqual((self.runs, self.asked), ([], []))
 
     def test_a_secret_is_never_read_out(self):
-        d.s.update(cloud_mode="Cloud", cloud_provider="gemini")
-        sheet = self.settings(2)
+        d.s.update(plan="key", cloud_provider="gemini")
+        sheet = self.settings(1)
         for field in sheet.findChildren(QLineEdit):
             if field.echoMode() == QLineEdit.Password:
                 field.setText("marker-4711")
         self.assertNotIn("4711", self.hear("Read it."))
 
-    def test_the_window_for_a_file_can_be_left(self):
-        from ffdesk.cloud_settings import Chooser
-        sheet = Chooser(d, "Choose the settings file")
-        sheet.setOption(Chooser.Option.DontUseNativeDialog)
-        self.open(sheet)
-        self.assertIn("choose", self.spoken[-1])
-        self.hear("Close.")
-        self.assertFalse(sheet.isVisible())
-
     def test_no_control_without_a_name(self):
         """Voice Access and Narrator call them by it."""
-        d.s.update(cloud_mode="Cloud", cloud_provider="gemini")
-        sheets = [(pages.Settings(d), 8, lambda s, n: s.nav.setCurrentRow(n)), (pages.Onboarding(d), 5, lambda s, n: s.page(n)), (pages.History(d), 1, lambda s, n: None)]
+        d.s.update(plan="key", cloud_provider="gemini")
+        sheets = [(settings.Settings(d), 5, lambda s, n: s.nav.button(n).setChecked(True)), (welcome.Welcome(d), 2, lambda s, n: s.page(n))]
         for sheet, count, go in sheets:
             self.sheets.append(sheet)
             for n in range(count):
@@ -613,8 +366,8 @@ class Help(Case):
         self.assertEqual(self.asked, [])
 
     def test_in_a_window_it_tells_about_the_window(self):
-        self.open(pages.Settings(d))
-        self.assertIn("Privacy", self.hear("What can I say?"))
+        self.open(welcome.Welcome(d))
+        self.assertIn("next", self.hear("What can I say?"))
 
 
 class SignIn(Case):
@@ -633,7 +386,7 @@ class SignIn(Case):
             self.assertEqual({state for _, state in signin.check()}, {"can't tell"})
 
     def test_a_start_that_windows_switched_off_is_off(self):
-        pages.startup(True)
+        settings.startup(True)
         self.assertEqual(dict(signin.check())["Freefall after sign-in"], "on")
         self.registry.values["user", r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run", "FreefallDesk"] = b"\3" + bytes(11)
         self.assertEqual(dict(signin.check())["Freefall after sign-in"], "off")

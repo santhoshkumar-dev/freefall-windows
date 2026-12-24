@@ -10,6 +10,7 @@ from __future__ import annotations
 import ctypes
 import math
 import os
+import struct
 import time
 from ctypes import wintypes
 from dataclasses import dataclass
@@ -514,6 +515,38 @@ def window_at(x: int, y: int) -> Window | None:
     return info(user32.GetAncestor(h, GA_ROOT) or h)
 
 
+def floats(front: Window | None, own: int = 0) -> list[Window]:
+    """The small windows that stay on top of `front`, front first: a film in its own little window, a call, a timer. They belong to nobody's
+    work and lie over it. `own`: the process of Freefall itself."""
+    if not front:
+        return []
+    l, t, r, b = monitor_rect_for(front.hwnd)
+    room = max(1, (r - l) * (b - t))
+    return [w for w in top_windows() if w.hwnd != front.hwnd and w.pid != own and not user32.IsIconic(w.hwnd) and user32.GetWindowLongW(w.hwnd, -20) & 8
+            and (w.rect[2] - w.rect[0]) * (w.rect[3] - w.rect[1]) < .3 * room and min(w.rect[2], r) - max(w.rect[0], l) > 20 and min(w.rect[3], b) - max(w.rect[1], t) > 20]
+
+
+def is_float(w: Window | None) -> bool:
+    """Whether this window is such a small one that stays on top."""
+    if not w or not user32.GetWindowLongW(w.hwnd, -20) & 8:
+        return False
+    l, t, r, b = monitor_rect_for(w.hwnd)
+    return (w.rect[2] - w.rect[0]) * (w.rect[3] - w.rect[1]) < .3 * max(1, (r - l) * (b - t))
+
+
+user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT]
+
+
+def bare_frame(w: Window) -> bool:
+    """A window without a title bar. A dialog has one, a film in a little window has none."""
+    return user32.GetWindowLongW(w.hwnd, -16) & 0x00C00000 != 0x00C00000
+
+
+def put_at(w: Window, x: int, y: int) -> bool:
+    """Move a window without giving it the keyboard."""
+    return bool(user32.SetWindowPos(w.hwnd, None, int(x), int(y), 0, 0, 0x0001 | 0x0004 | 0x0010))
+
+
 def part_of(under: Window | None, front: Window) -> bool:
     """The window at a point is `front`, or a menu or list that `front` has opened."""
     if not under or under.hwnd == front.hwnd:
@@ -628,14 +661,64 @@ def wait_for_app(hwnd, stopped, told) -> bool:
     return True
 
 
+PERMITTED: set[str] = set()         # programs that the user has opened to Freefall with a yes. It lasts until Freefall is closed
+UNREACHABLE = {"consent.exe", "logonui.exe", "lockapp.exe"}      # Windows lets no program work there, whatever anybody allows
+
+
+def liftable(w: Window | None) -> str:
+    """What the user should know before their yes opens this window to Freefall. "" when it is open already, or when no yes can open it."""
+    if not w or w.exe in PERMITTED or w.exe in UNREACHABLE or not (w.exe in SHELL_EXES or w.exe in PROTECTED_EXES or w.cls in PROTECTED_CLASSES) or is_elevated(w.pid):
+        return ""
+    return "What is typed there runs on this PC" if w.exe in SHELL_EXES else "It guards passwords or the safety of this PC, and what stands there then goes to the AI"
+
+
 def protected_reason(w: Window | None) -> str | None:
     if w is None:
         return None
-    if w.exe in PROTECTED_EXES or w.cls in PROTECTED_CLASSES:
-        return f"{w.app} is a security or credential window; Freefall never operates it"
-    if w.exe in SHELL_EXES:
-        return f"{w.app} is a command shell; Drive never types into shells"
+    if w.exe not in PERMITTED or w.exe in UNREACHABLE:
+        if w.exe in PROTECTED_EXES or w.cls in PROTECTED_CLASSES:
+            return f"{w.app} is a security or credential window; Freefall never operates it"
+        if w.exe in SHELL_EXES:
+            return f"{w.app} is a command shell; Drive never types into shells"
     el = is_elevated(w.pid)
     if el:
         return f"{w.app} runs as administrator; Windows (UIPI) blocks input to it and Freefall will not bypass UAC"
     return None
+
+
+gdi = ctypes.WinDLL("gdi32")
+_I = ctypes.c_int
+for _function, _result, _takes in (
+        (user32.GetDC, wintypes.HDC, [wintypes.HWND]), (user32.ReleaseDC, _I, [wintypes.HWND, wintypes.HDC]),
+        (gdi.CreateCompatibleDC, wintypes.HDC, [wintypes.HDC]), (gdi.CreateCompatibleBitmap, wintypes.HBITMAP, [wintypes.HDC, _I, _I]),
+        (gdi.SelectObject, wintypes.HGDIOBJ, [wintypes.HDC, wintypes.HGDIOBJ]), (gdi.SetStretchBltMode, _I, [wintypes.HDC, _I]),
+        (gdi.StretchBlt, wintypes.BOOL, [wintypes.HDC, _I, _I, _I, _I, wintypes.HDC, _I, _I, _I, _I, wintypes.DWORD]),
+        (gdi.GetDIBits, _I, [wintypes.HDC, wintypes.HBITMAP, wintypes.UINT, wintypes.UINT, ctypes.c_void_p, ctypes.c_void_p, wintypes.UINT]),
+        (gdi.DeleteObject, wintypes.BOOL, [wintypes.HGDIOBJ]), (gdi.DeleteDC, wintypes.BOOL, [wintypes.HDC])):
+    _function.restype, _function.argtypes = _result, _takes
+
+
+def shrunk(rect, size):
+    """A part of the screen, made smaller by Windows while it is copied: four bytes for each dot, from the top left on."""
+    left, top, right, bottom = rect
+    wide, high = size
+    screen = user32.GetDC(None)
+    if not screen:
+        raise OSError("no screen")
+    copy, dots = gdi.CreateCompatibleDC(screen), gdi.CreateCompatibleBitmap(screen, wide, high)
+    try:
+        if not copy or not dots:
+            raise OSError("no room for a copy of the screen")
+        before = gdi.SelectObject(copy, dots)
+        gdi.SetStretchBltMode(copy, 3)          # the quick way: it leaves dots out
+        good = gdi.StretchBlt(copy, 0, 0, wide, high, screen, left, top, right - left, bottom - top, 0x00CC0020)
+        gdi.SelectObject(copy, before)
+        head = struct.pack("<IiiHHIIiiII", 40, wide, -high, 1, 32, 0, 0, 0, 0, 0, 0)
+        out = ctypes.create_string_buffer(wide * high * 4)
+        if not good or gdi.GetDIBits(copy, dots, 0, high, out, ctypes.create_string_buffer(head, 64), 0) != high:
+            raise OSError("the screen could not be copied")
+        return out
+    finally:
+        gdi.DeleteObject(dots)
+        gdi.DeleteDC(copy)
+        user32.ReleaseDC(None, screen)

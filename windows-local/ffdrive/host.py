@@ -134,6 +134,9 @@ class Control:
         self.answers: dict[str, bool] = {}
         self.replies = {}
         self.dropped = {}           # questions that the user spoke into, with their answers once these come
+        self.secrets = []           # what the user has read out for a field while the task runs. It goes into that field and nowhere else
+        self.parts = {}             # answers that are still being written, as far as they have come
+        self.early = None           # is told such a part
         self.talking = False        # there is a voice right now
         self.speaking = False       # and words come of it
         self.words = []             # what they said while the task runs, not taken in yet
@@ -174,6 +177,15 @@ class Control:
                     # The answer to a question from before the user spoke counts only when their words change nothing.
                     (self.dropped if str(msg.get("id")) in self.dropped else self.replies)[str(msg.get("id"))] = msg
                     self.cv.notify_all()
+            elif msg.get("cmd") == "secret":
+                with self.cv:
+                    self.secrets.append(msg)
+                    self.talking = self.speaking = False
+                    self.cv.notify_all()
+            elif msg.get("cmd") == "part":
+                with self.cv:
+                    self.parts[str(msg.get("id"))] = str(msg.get("text") or "")
+                    self.cv.notify_all()
             elif msg.get("cmd") in ("hold", "go"):
                 with self.cv:
                     self.talking = msg["cmd"] == "hold"
@@ -210,6 +222,12 @@ class Control:
             self.heard += len(words)
             return words
 
+    def handed(self):
+        """What was read out since the last time."""
+        with self.cv:
+            found, self.secrets = self.secrets, []
+            return found
+
     def flight(self, x, y, verb):
         if not self.animated:
             emit("target", x=x, y=y, verb=verb)
@@ -224,22 +242,33 @@ class Control:
                 self.cv.wait(.04)
             return self.landings.pop(token)
 
-    def ask(self, text: str, use: str = "act", jpeg: bytes | None = None, effort: str = "", timeout: float = 90) -> str:
+    apart = True        # the panel can use a question in its parts as well: Codex keeps the conversation there
+
+    def ask(self, text: str, use: str = "act", jpeg: bytes | None = None, effort: str = "", timeout: float = 110, parts: dict | None = None) -> str:
         """One question to the model, over the connection that Freefall keeps open. `use` "see": when the user says something
         meanwhile, the answer is about how things were before, and nobody waits for it."""
         import base64
         token = os.urandom(6).hex()
         began = time.monotonic()
-        emit("ask", id=token, text=text, use=use, effort=effort, **(dict(image=base64.b64encode(jpeg).decode("ascii")) if jpeg else {}))
-        with self.cv:
-            self.cv.wait_for(lambda: token in self.replies or self.stop.is_set() or use == "see" and self.words, timeout)
-            reply = self.replies.pop(token, {})
-            if not reply:
-                self.dropped = {token: None}
-        emit("infer", ms=round((time.monotonic() - began) * 1000), role="controls", calls=int(reply.get("tool") or 0))
+        emit("ask", id=token, text=text, use=use, effort=effort, **(dict(image=base64.b64encode(jpeg).decode("ascii")) if jpeg else {}), **(dict(parts=parts) if parts else {}))
+        reply, first = None, 0      # `first`: after how many milliseconds the first line of the answer was there
+        while reply is None:
+            with self.cv:
+                over = lambda: token in self.replies or self.stop.is_set() or use == "see" and (self.words or self.secrets)
+                self.cv.wait_for(lambda: over() or self.early and token in self.parts, max(0, began + timeout - time.monotonic()))
+                part = self.parts.pop(token, "")
+                if over() or not part:
+                    self.parts.clear()
+                    reply = self.replies.pop(token, {})
+                    if not reply:
+                        self.dropped = {token: None}
+            if reply is None and self.early:
+                first = first or round((time.monotonic() - began) * 1000)
+                self.early(part)
+        emit("infer", ms=round((time.monotonic() - began) * 1000), start=first, role="controls", calls=int(reply.get("tool") or 0))
         if self.stop.is_set():
             raise R._Stopped()
-        if not reply and use == "see" and self.words:
+        if not reply and use == "see" and (self.words or self.secrets):
             raise eyes.Heard(token)
         if not reply.get("text"):
             raise R._Unexpected(str(reply.get("error") or "the model did not answer").rstrip("."))
@@ -1774,7 +1803,7 @@ def by_agent(args, ctl):
     try:
         more = dict(ask=ctl.ask, confirm=ctl.permit, apps=args.cloud_apps, ui_pid=args.ui_pid, focus_hwnd=args.focus_hwnd, flight=ctl.flight,
                     stale_diff=args.stale_diff, named_apps=task_scope(args.text), auto=ctl.auto_verified, memo=json.loads(args.memo or "{}"))
-        worker = (eyes.Eyes(emit, ctl.stop.is_set, task=args.text, ear=ctl, scope=task_scope, asks_first=args.ask_first, **more) if see else
+        worker = (eyes.Eyes(emit, ctl.stop.is_set, task=args.text, ear=ctl, scope=task_scope, asks_first=args.ask_first, always=args.picture_always, sight=args.sight, **more) if see else
                   agent.Agent(emit, ctl.stop.is_set, task=agent.worded(args.text, args.said, args.whole), **more))
         res = worker.work()
     finally:
@@ -1845,6 +1874,7 @@ def main() -> int:
     ap.add_argument("--cloud-provider", default="", help=argparse.SUPPRESS)
     ap.add_argument("--cloud-model", default="", help=argparse.SUPPRESS)
     ap.add_argument("--cloud-endpoint", default="", help=argparse.SUPPRESS)
+    ap.add_argument("--sight", default="", help=argparse.SUPPRESS)      # what the eye test found: pixels, norm1000 or none
     ap.add_argument("--cloud-apps", nargs="*", default=[], help=argparse.SUPPRESS)
     ap.add_argument("--mode", choices=["view", "drive", "route"], default="drive")
     ap.add_argument("--text", required=True)
@@ -1870,6 +1900,7 @@ def main() -> int:
     ap.add_argument("--see", action="store_true", help="The user's own words, for the model that sees the screen. No rule comes before it")
     ap.add_argument("--ask-first", action="store_true", help="A question before everything that sends, pays or deletes")
     ap.add_argument("--eyes", action="store_true", help="What the fixed commands cannot do goes to the model that sees the screen")
+    ap.add_argument("--picture-always", action="store_true", help="The picture of the window goes along with every question")
     ap.add_argument("--memo", default="", help="JSON: how far an interrupted try of this task got")
     ap.add_argument("--new-page", action="store_true", help="The page was only just opened and may still be loading")
     ap.add_argument("--flight",action="store_true")
@@ -1928,7 +1959,7 @@ def main() -> int:
     try:
         if args.step:
             from importlib import import_module
-            from ffdrive import mind, steps
+            from ffdrive import mind, steps, window_actions as WA
             order = ctl.wait_step()
             kind, local = order.get("kind"), mind.LOCAL.get(order.get("kind"))
             if not local and kind not in ("note", "add", "type", "press") or args.mode != "drive":
@@ -1939,6 +1970,7 @@ def main() -> int:
             try:
                 hands = maker(emit, ctl.stop.is_set, ui_pid=args.ui_pid, focus_hwnd=args.focus_hwnd,
                                     named_apps=order.get("apps", ()))
+                WA.under_small(args.ui_pid)
                 hands.flight = ctl.flight
                 hands.word = lambda name: ctl.replies.pop(name, None)       # what the user says while it runs
                 hands.confirm = ctl.permit

@@ -12,7 +12,7 @@ import uuid
 from pathlib import Path
 from ctypes import wintypes as w
 from dataclasses import dataclass
-from http.client import HTTPException, HTTPSConnection
+from http.client import HTTPConnection, HTTPException, HTTPSConnection
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
@@ -43,7 +43,23 @@ class Provider:
     discovery: bool = True
 
 
-PROVIDERS = {
+class Providers(dict):
+    """All that Freefall knows, and those that the user has added: “custom-1”. Each of these talks like OpenAI, at an address of its own."""
+    OWN = re.compile(r"custom-\d{1,3}")
+
+    def __missing__(self, code):
+        if self.OWN.fullmatch(str(code)):
+            return self["custom"]
+        raise KeyError(code)
+
+    def __contains__(self, code):
+        return dict.__contains__(self, code) or bool(self.OWN.fullmatch(str(code)))
+
+    def get(self, code, default=None):
+        return self[code] if code in self else default
+
+
+PROVIDERS = Providers({
     "openai": Provider("OpenAI", "https://api.openai.com/v1", "responses"),
     "anthropic": Provider("Anthropic Claude", "https://api.anthropic.com/v1", "messages"),
     "gemini": Provider("Google Gemini", "https://generativelanguage.googleapis.com/v1beta", "gemini"),
@@ -64,8 +80,34 @@ PROVIDERS = {
     "perplexity": Provider("Perplexity Agent API", "https://api.perplexity.ai/v1", "perplexity", False),
     "vertex": Provider("Vertex AI (Express mode)", "https://aiplatform.googleapis.com/v1", "gemini", False),
     "bedrock": Provider("Amazon Bedrock", "", discovery=False),
-    "custom": Provider("Custom OpenAI-compatible", ""),
-}
+    # Their addresses answered on 2026-12-24
+    "nvidia": Provider("NVIDIA NIM", "https://integrate.api.nvidia.com/v1"),
+    "huggingface": Provider("Hugging Face", "https://router.huggingface.co/v1"),
+    "vercel": Provider("Vercel AI Gateway", "https://ai-gateway.vercel.sh/v1"),
+    "meta": Provider("Meta Llama API", "https://api.llama.com/compat/v1"),
+    "deepinfra": Provider("DeepInfra", "https://api.deepinfra.com/v1/openai"),
+    "nebius": Provider("Nebius Token Factory", "https://api.tokenfactory.nebius.com/v1"),
+    "novita": Provider("Novita AI", "https://api.novita.ai/openai/v1"),
+    "baseten": Provider("Baseten", "https://inference.baseten.co/v1"),
+    "siliconflow": Provider("SiliconFlow", "https://api.siliconflow.com/v1"),
+    "minimax": Provider("MiniMax", "https://api.minimax.io/v1"),
+    "stepfun": Provider("StepFun", "https://api.stepfun.ai/v1"),
+    "byteplus": Provider("BytePlus ModelArk", "https://ark.ap-southeast.bytepluses.com/api/v3"),
+    "reka": Provider("Reka", "https://api.reka.ai/v1"),
+    "featherless": Provider("Featherless", "https://api.featherless.ai/v1"),
+    "friendli": Provider("FriendliAI", "https://api.friendli.ai/serverless/v1"),
+    "venice": Provider("Venice", "https://api.venice.ai/api/v1"),
+    "requesty": Provider("Requesty", "https://router.requesty.ai/v1"),
+    "poe": Provider("Poe", "https://api.poe.com/v1"),
+    "ollama": Provider("Ollama Cloud", "https://ollama.com/v1"),
+    "scaleway": Provider("Scaleway", "https://api.scaleway.ai/v1"),
+    "ovh": Provider("OVHcloud", "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1"),
+    "aimlapi": Provider("AI/ML API", "https://api.aimlapi.com/v1"),
+    "upstage": Provider("Upstage", "https://api.upstage.ai/v1"),
+    "ai21": Provider("AI21", "https://api.ai21.com/studio/v1"),
+    "custom": Provider("Custom provider", ""),
+    "local": Provider("A model on this PC", ""),
+})
 
 RECOMMENDED = {
     "gemini": "gemini-helium",
@@ -95,6 +137,17 @@ def coordinate_space(provider, model):
     return "pixels" if provider == "foundry" or provider == "groq" and str(model).startswith("qwen/") else "norm1000"
 
 
+def at_home(host):
+    """This PC, or one in the same house. Only there an address without encryption will do."""
+    host = str(host or "").lower().strip("[]")
+    return host in ("localhost", "::1") or bool(re.fullmatch(r"127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+", host))
+
+
+def keyless(provider, base):
+    """Whether this one may work without a key: a model at home, or an own provider that wants none."""
+    return provider == "local" or provider.startswith("custom") and bool(base)
+
+
 def endpoint(provider, custom=""):
     spec = PROVIDERS[provider]
     if spec.base:
@@ -104,6 +157,12 @@ def endpoint(provider, custom=""):
         port = url.port
     except ValueError:
         raise CloudError("Enter a valid HTTPS API base URL.") from None
+    if (provider == "local" or provider.startswith("custom")) and url.scheme == "http" and at_home(url.hostname) and port != 0 and not (url.username or url.query or url.fragment) \
+            and re.fullmatch(r"(?:/[a-zA-Z0-9._~-]+)*/?", url.path) and ".." not in url.path:
+        # Windows looks for “localhost” at another address first, and that costs two seconds each time
+        return f"http://{re.sub(r'^localhost(?=:|$)', '127.0.0.1', url.netloc.lower())}{url.path.rstrip('/')}"
+    if provider == "local":
+        raise CloudError("Enter the address of the model server, such as http://localhost:11434/v1.")
     if (url.scheme != "https" or not url.hostname or url.username is not None
             or port == 0 or url.query or url.fragment or "\\" in custom
             or not re.fullmatch(r"[a-zA-Z0-9.-]+", url.hostname)
@@ -174,7 +233,7 @@ def credential(provider, base, operation="read", key=None):
             finally:
                 advapi.CredFree(pointer)
         if ctypes.get_last_error() == 1168:
-            return None
+            return "none" if keyless(provider, base) else None
     raise CloudError(f"Windows Credential Manager could not complete the operation ({ctypes.get_last_error()}).")
 
 
@@ -186,6 +245,7 @@ class NoRedirect(HTTPRedirectHandler):
 # Measured on 2026-12-22: Gemini answered a valid image request after 74 s under load.
 # Giving up earlier throws away an answer that was already paid for. Stop never waits for this.
 GENERATION_TIMEOUT = 100
+PATIENT = 300       # seconds for a model at home, which may have to be loaded first
 
 
 def quota_message(raw, retry_after=None):
@@ -232,6 +292,10 @@ def refusal(status, detail=b"", after=None):
         return CloudError(NO_ACCESS, "no_access", status, detail="Credentials were rejected." if status == 401 else "Access is forbidden.")
     if 300 <= status < 400:
         return CloudError("Provider redirect blocked.", "redirect", status)
+    if status == 400 and b"prompt_cache" in detail[:4096]:
+        return CloudError(messages[400], "cache_option", status)
+    if status == 400 and re.search(rb"content_(?:filter|policy)", detail[:4096]):
+        return CloudError("The provider blocked this request.", "provider_blocked", status)
     return CloudError(messages.get(status, f"Provider HTTP error ({status})."),
                       "overloaded" if status == 503 else "http_error", status)
 
@@ -250,24 +314,27 @@ class Kept:
     """`exchange` over one connection that stays open. A new secure connection costs up to a second,
     so `open` can be called as soon as somebody starts to speak."""
     REST = 50       # seconds after which the other side may have hung up already
+    taken = False   # a question is on its way over it
+    opening = False
 
     def __init__(self, connect=None):
         self.connect = connect or (lambda host: HTTPSConnection(host, timeout=GENERATION_TIMEOUT))
         self.line, self.host, self.used, self.lock = None, None, 0.0, threading.Lock()
 
     def open(self, base):
+        url = urlsplit(base)
         with self.lock:
             try:
-                self._line(urlsplit(base).netloc)
+                self._line(url.netloc, url.scheme)
             except OSError:
                 self.close()        # the request itself will report it
 
-    def _line(self, host):
+    def _line(self, host, scheme="https"):
         """(connection, True when it is new)"""
         if self.line and self.host == host and time.monotonic() - self.used < self.REST:
             return self.line, False
         self.close()
-        line = self.connect(host)
+        line = HTTPConnection(host, timeout=PATIENT) if scheme == "http" else self.connect(host)
         line.connect()
         self.line, self.host, self.used = line, host, time.monotonic()
         return line, True
@@ -284,7 +351,7 @@ class Kept:
         with self.lock:
             try:
                 while True:
-                    line, new = self._line(url.netloc)
+                    line, new = self._line(url.netloc, url.scheme)
                     try:
                         line.request("GET" if data is None else "POST", url.path + path, data, head)
                         reply = line.getresponse()
@@ -317,7 +384,7 @@ def exchange(base, path, headers, body=None):
                                # Groq's firewall refuses Python's default client name.
                                "User-Agent": "Freefall/1.0", **headers})
     try:
-        with opener.open(request, timeout=GENERATION_TIMEOUT if body is not None else 12) as response:
+        with opener.open(request, timeout=(PATIENT if base.startswith("http:") else GENERATION_TIMEOUT) if body is not None else 12) as response:
             data = response.read(4 * 1024 * 1024 + 1)
         if len(data) > 4 * 1024 * 1024:
             raise CloudError("Provider response exceeded the size limit.", "too_large")
@@ -465,19 +532,47 @@ class Client:
                 break
         return [found[model] for model in sorted(found)]
 
-    def with_computer(self, model, instruction, text, jpeg, effort):
-        """The same question with the computer tool of the model at hand. It may answer with lines, with the tool, or with both."""
+    unsparing = set()       # models that do not know the options for what is stored
+
+    def with_computer(self, model, instruction, text, jpeg, effort, tool=True, history=()):
+        """The same question with the computer tool of the model at hand. It may answer with lines, with the tool, or with both.
+        Without `tool` it is the same question by the same way, only with the lines."""
         import base64
+        before = [{"role": role, "content": [{"type": "output_text" if role == "assistant" else "input_text", "text": said}]} for role, said in history]
         items = [{"role": "user", "content": [{"type": "input_text", "text": text}]}]
         if jpeg is not None:
             if not isinstance(jpeg, bytes) or not jpeg.startswith(b"\xff\xd8") or len(jpeg) > 3_000_000:
                 raise CloudError("Invalid desktop image.", "bad_image")
-            # The picture comes as what the tool has just seen. Then the model acts at once, instead of asking for a picture first.
-            items += [{"type": "computer_call", "call_id": "call_0", "status": "completed", "actions": [{"type": "screenshot"}], "pending_safety_checks": []},
-                      {"type": "computer_call_output", "call_id": "call_0", "output": {"type": "computer_screenshot", "detail": "original",
-                       "image_url": "data:image/jpeg;base64," + base64.b64encode(jpeg).decode("ascii")}}]
-        result = self.request("/responses", {"model": model, "store": False, "instructions": instruction, "input": items, "tools": [{"type": "computer"}],
-                                             "reasoning": {"effort": effort or "low"}, "max_output_tokens": {"medium": 5000, "high": 9000}.get(effort, 2000)})
+            picture = "data:image/jpeg;base64," + base64.b64encode(jpeg).decode("ascii")
+            if tool:
+                # The picture comes as what the tool has just seen. Then the model acts at once, instead of asking for a picture first.
+                items += [{"type": "computer_call", "call_id": "call_0", "status": "completed", "actions": [{"type": "screenshot"}], "pending_safety_checks": []},
+                          {"type": "computer_call_output", "call_id": "call_0", "output": {"type": "computer_screenshot", "detail": "original", "image_url": picture}}]
+            else:
+                items[0]["content"].append({"type": "input_image", "detail": "original", "image_url": picture})
+
+        def body(sparing):
+            """`sparing`: only the guide is stored for the next questions. To store costs a quarter more than to read, and no screen comes twice."""
+            asked = {"model": model, "store": False, "reasoning": {"effort": effort or "low"}, "max_output_tokens": {"medium": 5000, "high": 9000}.get(effort, 2000)}
+            if tool:
+                asked["tools"] = [{"type": "computer"}]
+            if not sparing:
+                return dict(asked, instructions=instruction, input=[*before, *items])
+            mark = {"prompt_cache_breakpoint": {"mode": "explicit"}}
+            guide = {"type": "input_text", "text": instruction, **(mark if len(instruction) > 4000 else {})}
+            talk = [dict(one) for one in before]
+            if sum(len(said) for _, said in history) > 3000:        # what was said before comes again with every question
+                last = next((one for one in reversed(talk) if one["role"] == "user"), talk[-1])
+                last["content"] = [{**last["content"][0], **mark}]
+            return dict(asked, prompt_cache_options={"mode": "explicit"}, input=[{"role": "developer", "content": [guide]}, *talk, *items])
+        sparing = (self.base, model) not in self.unsparing
+        try:
+            result = self.request("/responses", body(sparing))
+        except CloudError as error:
+            if error.code != "cache_option" or not sparing:
+                raise
+            self.unsparing.add((self.base, model))
+            result = self.request("/responses", body(False))
         lines, acts, warned = [], [], ""
         for item in result.get("output") or [] if result.get("status") == "completed" else []:
             if item.get("type") == "message":
@@ -491,11 +586,12 @@ class Client:
         ends = next((n for n, line in enumerate(lines) if re.match(r"\s*(?:done|ask|stuck|watch)\b", line, re.I)), len(lines))
         return [*lines[:ends], *computer_lines(acts), *lines[ends:]], result, len(acts)
 
-    def generate(self, model, instruction, text, *, jpeg=None, effort=None, computer=False):
+    def generate(self, model, instruction, text, *, jpeg=None, effort=None, computer=False, respond=False, history=()):
         """`effort` is how long a reasoning model may think ("none", "low"). None keeps this provider's usual.
-        `computer`: offer the model its own computer tool as well."""
-        if computer and self.provider in ("foundry", "openai") and valid_model(model):
-            lines, result, acts = self.with_computer(model, instruction, text, jpeg, effort)
+        `computer`: offer the model its own computer tool as well. `respond`: the same way without that tool, for the open line.
+        `history`: what was said before, [("user" or "assistant", text)], one after the other in turn."""
+        if (computer or respond) and self.provider in ("foundry", "openai") and valid_model(model):
+            lines, result, acts = self.with_computer(model, instruction, text, jpeg, effort, computer, history)
             answer = "\n".join(lines).strip()
             self.observe("response", finish=finish_reason(result), chars=len(answer))
             if not answer or len(answer) > 12000:
@@ -504,6 +600,7 @@ class Client:
         if not valid_model(model) or (self.provider == "openrouter" and model.startswith("openrouter/")):
             raise CloudError("Select a valid model in Models.")
         protocol = self.spec.protocol
+        before = [{"role": role, "content": said} for role, said in history]
         messages = [{"role": "user", "content": text}]
         if jpeg is not None:
             import base64
@@ -530,18 +627,21 @@ class Client:
                 if jpeg is not None:
                     body["input"] = [{"role": "user", "content": [
                         {"type": "input_text", "text": text}, {"type": "input_image", "image_url": url}]}]
+            if before:
+                body["input"] = [*before, *(body["input"] if isinstance(body["input"], list) else messages)]
             result = self.request("/responses" if protocol == "responses" else "/agent", body)
             output = [part.get("text", "") for item in result.get("output", [])
                       if item.get("type") == "message" for part in item.get("content", [])
                       if part.get("type") == "output_text"] if result.get("status") == "completed" else []
         elif protocol == "messages":
-            result = self.request("/messages", {"model": model, "system": instruction, "messages": messages,
-                                  "max_tokens": 800})
+            messages = [*before, *messages]
+            guide = {"type": "text", "text": instruction, **({"cache_control": {"type": "ephemeral"}} if len(instruction) > 8000 else {})}       # the guide is the same each time
+            result = self.request("/messages", {"model": model, "system": [guide], "messages": messages, "max_tokens": 2000})
             output = [part["text"] for part in result.get("content", []) if part.get("type") == "text"
                       ] if result.get("stop_reason") == "end_turn" else []
         elif protocol == "gemini":
             prefix = "/publishers/google/models/" if self.provider == "vertex" else "/models/"
-            config = {"maxOutputTokens": 800}
+            config = {"maxOutputTokens": 2000}
             if self.provider == "gemini" and model == RECOMMENDED["gemini"]:
                 config = {"maxOutputTokens": 2048, "thinkingConfig": {"thinkingLevel": "LOW"}}
             parts = [{"text": text}]
@@ -549,27 +649,29 @@ class Client:
                 parts.append({"inlineData": {"mimeType": "image/jpeg", "data": data}})
             result = self.request(prefix + quote(model, safe="") + ":generateContent", {
                 "systemInstruction": {"parts": [{"text": instruction}]},
-                "contents": [{"role": "user", "parts": parts}],
+                "contents": [*({"role": "model" if role == "assistant" else "user", "parts": [{"text": said}]} for role, said in history), {"role": "user", "parts": parts}],
                 "generationConfig": config})
             candidates = result.get("candidates") or []
             output = [p.get("text", "") for p in candidates[0].get("content", {}).get("parts", [])
                       if not p.get("thought")] if candidates and candidates[0].get("finishReason") == "STOP" else []
         elif protocol == "cohere":
-            result = self.request("/v2/chat", {"model": model, "max_tokens": 800,
-                                  "messages": [{"role": "system", "content": instruction}, *messages]})
+            result = self.request("/v2/chat", {"model": model, "max_tokens": 2000,
+                                  "messages": [{"role": "system", "content": instruction}, *before, *messages]})
             output = [part.get("text", "") for part in result.get("message", {}).get("content", [])
                       if part.get("type") == "text"] if result.get("finish_reason") == "COMPLETE" else []
         else:
-            body = {"model": model, "max_tokens": 800,
-                    "messages": [{"role": "system", "content": instruction}, *messages]}
+            body = {"model": model, "max_tokens": 2000,
+                    "messages": [{"role": "system", "content": instruction}, *before, *messages]}
             if self.provider == "openrouter":
                 body["provider"] = {"allow_fallbacks": False, "data_collection": "deny"}
             if self.provider == "groq":
                 # The allowance counts toward the per-minute limit even when it is not used.
-                body["max_completion_tokens"] = min(400, body.pop("max_tokens"))
+                body["max_completion_tokens"] = min(600, body.pop("max_tokens"))
                 if model.startswith("qwen/"):
                     body["reasoning_effort"] = "none"      # one short command; saves time and quota
                     body["temperature"] = 0      # coordinates must not be sampled at random
+            if self.provider == "azure":        # newer models there know only this name
+                body["max_completion_tokens"] = body.pop("max_tokens")
             if self.provider == "foundry":      # a reasoning model: this field name is required
                 body["max_completion_tokens"] = {"medium": 5000, "high": 9000}.get(effort, 2000)       # thinking counts too
                 body.pop("max_tokens")
@@ -580,6 +682,7 @@ class Client:
             output = [choices[0].get("message", {}).get("content")
                       ] if choices and choices[0].get("finish_reason") == "stop" else []
         answer = "\n".join(part for part in output if isinstance(part, str)).strip()
+        answer = re.sub(r"(?s)\A\s*<think>.*?</think>\s*", "", answer)          # some models at home think aloud
         finish = finish_reason(result)
         self.observe("response", finish=finish, chars=len(answer))
         if not answer or len(answer) > 12000:
@@ -656,6 +759,7 @@ def usage(result, protocol, provider):
         "input": raw.get("input_tokens", raw.get("prompt_tokens", raw.get("promptTokenCount"))),
         "output": raw.get("output_tokens", raw.get("completion_tokens", raw.get("candidatesTokenCount"))),
         "cached": raw.get("cache_read_input_tokens", details.get("cached_tokens", raw.get("cachedContentTokenCount"))),
+        "stored": details.get("cache_write_tokens"),
         "reasoning": reasoning.get("reasoning_tokens", raw.get("thoughtsTokenCount")),
     }
     meters = {name: value for name, value in fields.items() if type(value) is int and value >= 0}
@@ -709,6 +813,14 @@ PROTECTED_TEXT = re.compile(
     r"(?:\d[ -]?){6}|"
     r"(?:sk-|AIza|ghp_|github_pat_)[A-Za-z0-9_+/=-]{12,}|(?=[A-Za-z0-9_+/=-]*[0-9])(?=[A-Za-z0-9_+/=-]*[A-Z])[A-Za-z0-9_+/=-]{28,}", re.I)
 _DATE = re.compile(r"\b(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4})\b")
+# What can be a password, a key or a number of somebody: there is a digit in it, and it is no year, date, time, price, count or place on the screen.
+_VALUE = re.compile(r"(?<![\w#@/.,:+$€£₹-])(?!(?:19|20)\d\d(?![\w-]))(?!\d{1,4}(?:[-/.:,–]\d{1,4}){1,2}(?!\w))(?=\S*\d)[^\s\"“”()\[\],;|#•]{4,}")
+_LAST = re.compile(r"(?i)(?:\bend(?:s|ing)?(?: in| with)?|\blast (?:four|4)(?: digits?)?(?: are| is)?|[•*x.…]{2,})\s*\d{2,4}\b")        # “ending in 4242” is what everybody may see
+
+
+def valued(text):
+    """Whether something in these words can be a password or a number of somebody."""
+    return bool(_VALUE.search(_LAST.sub(" ", text)))
 
 
 # ---- What a person says is judged by its meaning, not by single words: "reset my password" may go out, "my password is zebra" may not.

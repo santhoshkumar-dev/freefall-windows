@@ -408,16 +408,19 @@ class Numbers(Case):
             self.assertIsNone(self.steps, title)
             self.assertIn(title, self.spoken[-1])
             self.assertIn("Shall I?", self.spoken[-1])
+            time.sleep(.02)             # nobody answers in the same moment in which it is asked
             self.tell(answer)
             self.assertEqual(self.clicked() is not None, clicks, (title, answer))
             if clicks:
                 self.done()
+        pump(.2)                        # “Stop.” ends what is still being looked at
         self.buttons("Pay now")
         self.steps = None
         self.tell("Show numbers")
         self.tell("One")
+        time.sleep(.02)
         self.tell("Yes.")
-        self.assertIsNone(self.steps, "a plain yes is not enough for paying")
+        self.assertIsNotNone(self.steps, "a simple yes is enough")
 
     def test_a_chat_that_mentions_money_is_just_opened(self):
         self.buttons("Asha Rao, I will pay you tomorrow", kind=ROW)
@@ -830,8 +833,8 @@ class Held(Case):
         self.assertFalse(self.reach.hear("Press right three times"))
 
     def pill(self):
-        from PySide6.QtWidgets import QLabel
-        return " ".join(label.text() for label in d.pill.findChildren(QLabel) if label is self.reach.sign and not label.isHidden())
+        """The keys that the pill shows as held."""
+        return d.pill.held if d.pill.held and d.pill.words.startswith(d.pill.held) else ""
 
     def test_and_to_clicks(self):
         self.buttons("Bold", "Italic", "Underline")

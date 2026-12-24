@@ -5,11 +5,13 @@ Speak normally. You do not have to learn the sentences below, but the ones in th
 
 ## The first start
 
-Somebody has to start Freefall once with `Start.bat`. Then it asks on the screen whether it may set everything up with you, whether it may
-send what is needed to the model that plans your tasks, and whether it should start by itself when you sign in to Windows.
-Answer aloud. If the key for the model is missing, a helper has to enter it once. Never read a key aloud.
+Somebody has to start Freefall once with `Start.bat`. A window opens with three pages, and Freefall listens to you already, on this PC only:
 
-Later you can say "set up hands-free" to go through it again.
+1. **Hello.** Say "get started".
+2. **Who shall think for Freefall?** Say "my own API key" or "a model on this PC". Then the name of the provider, such as "OpenAI". A key cannot be read out safely: somebody copies it, and you say "paste". Then "next".
+3. **May Freefall work on this PC?** It says what goes where. Say "yes, I allow it".
+
+Then only the blossom at the top of the screen is left. Later you can say "set up hands-free" to go through it again.
 
 ## The most important words
 
@@ -38,7 +40,11 @@ Say what you want in your own words, also several things at once:
 - "Then write that down in a note."
 - "What apps are in the tray?" "Which programs are open in my taskbar?" That works too when the taskbar hides itself.
 
-Freefall sees the window in front of you, so you can speak about what is there: "the second one", "what does this say", "close that message".
+Freefall sees the window in front of you, so you can speak about what is there: "the second one", "what does this say", "close that message". For speed it first reads the names of what is there, and takes a picture as soon as these are not enough.
+
+"Close this", "close it" and "close the tab" close only the tab in front. The browser stays open, also when it was the last tab. "Close the browser" or "close the window" closes all of it.
+
+"Write these points on my screen" works in every window, also in a chat with another assistant. A long text gets a dark card of its own. "Erase that" takes it away.
 You can also give it a job: "play this game by yourself", "go through all of them". It goes on until the job is done or you say stop.
 While it works you can go on talking. It holds still while you speak, and does what you said last.
 
@@ -46,12 +52,13 @@ When something can be meant in two ways, Freefall asks. The question stays on th
 
 ## What you see
 
-- **The blossom at the top.** Strong colour means it works, soft colour means it listens, grey means it sleeps. The words below it say what it is doing, or what it hears you say. The round button beside them stops everything.
+- **The blossom at the top.** Strong colour means it works, soft colour means it listens, grey means it sleeps. The words below it say what it is doing, or what it hears you say. The round button beside them stops the task, and pressed once more the listening.
+- **The black field** stands there when nobody listens. Click it, or press Ctrl+Alt+F, and type what you want. It also has the microphone and the settings. When Freefall asks something that a yes answers, "No" and "Yes" stand there: say it or click it.
 - **Dark capsules with light words** are its answers. A question stays until you answer. "Larger captions" and "smaller captions" change their size.
 - **The dark pointer** belongs to Freefall. Yours is drawn in white where you left it, and you get it back there.
 - **A ring beside a button** runs for about a second before something is sent, bought or deleted. It goes out by itself. "Stop" or "wait" within that second keeps it back.
 
-- **Its colours are yours to choose**, in the settings under General or by voice: "change your colour to mint", "next theme". There are Lavender, Candy, Berry, Rose, Sunset, Sunrise, Honey, Aurora, Mint, Xenode, Twilight and Graphite.
+- **Its colour is yours to choose**, in the settings under General or by voice. It is on the blossom, on buttons and switches. The windows are light or dark grey like Windows: "change your colour to mint", "next theme". There are Lavender, Candy, Berry, Rose, Sunset, Sunrise, Honey, Aurora, Mint, Xenode, Twilight and Graphite.
 
 ## Drawing on the screen
 
@@ -68,6 +75,17 @@ To follow a video or a game it looks about once a second, and each look is a req
 ## Research
 
 "Find me a mattress between 5,000 and 8,000 and put the links in my notepad." Freefall opens the pages, reads them as a whole, keeps names, prices and links, and writes one note. That takes about half a minute or more. You can go on talking meanwhile, for example "only the ones with four stars".
+
+## Chess
+
+Open a chess page or app with a board, or let Freefall do it: "play chess for me against the computer". It works with any board that can be seen whole, also with Black at the bottom.
+
+- "Play for me." It plays until the game is over, and waits for the other side by itself.
+- "Knight to f3." "Pawn takes d5." "Castle." It makes the move that you say, and looks whether the board took it.
+- "What is the best move?" "Show me the best move each time." An arrow shows it.
+- "Am I winning?" "Why?" It looks at the position first.
+
+Against another person on the internet, help from a program is against the rules of chess sites, and they close accounts for it. There Freefall only makes the moves that you say, and asks before it does more.
 
 ## Clicking and scrolling
 
@@ -95,25 +113,39 @@ To follow a video or a game it looks about once a second, and each look is a req
 
 While you dictate, begin a command with "Freefall": "Freefall, save it".
 
-## Passwords and signing in
+## Passwords, codes and signing in
+
+Just say what you want: "log me in here, my user name is Omar", "sign me out", "change my password". Freefall works on the page, and asks for what it needs.
 
 | Say | What happens |
 |---|---|
-| save a login | Freefall asks for the user name and the password. You spell the password. |
-| log me in | Fills in the saved login on the page it belongs to, and signs in. |
+| my password is … | It is written into the password field. Spell it or say it: "capital T, i, g, e, r, 7". You see dots and how many. |
+| my user name is Omar and my password is …, log me in | One after the other, each into its field, and then it signs in. |
+| 4 8 2 9 1 7, or: the code is … | The code goes into its field, also when that is six little boxes. You can pause in between. |
+| show it / delete the last one / start over | For what you have just read out. |
+| take the code from my mail | It opens the message, takes the code and enters it. |
+| save a login, then: log me in | Keeps the user name and the password for this site, encrypted, and fills them in. |
 | make a new password | Makes a strong one and saves it. |
-| read in the code | For the six digits that a site sends you. |
 
-What you say then is recognised on this PC. It is not shown, not written to a log and not sent to a model. The logins are stored encrypted for
-your Windows account. Freefall fills a password only on the site it was saved for. Do not say a password at any other time.
+What you read out like this is typed on this PC. The AI only learns that it was written, not what it was, and no log keeps it.
+When a password stands in the middle of a request ("log me in with password …"), the AI would need it: then Freefall asks first.
+People near you can hear a password that you say. Where a site offers a passkey, that is better.
 
-People near you can hear a password that you spell. Let Freefall make one, or use a passkey where the site offers it.
+## What needs a yes
+
+Some things are open only after a simple "yes", "okay" or "I am allowing this": PowerShell and other command lines, the registry, password managers, the safety settings of Windows, locking or shutting down the PC, and a password on a page that is not encrypted. The yes for a program counts until Freefall is closed.
+
+## Small windows on top
+
+A film or a call in its own little window does not get in the way. Freefall clicks beside it, or moves it aside when it covers something. You can also say "move the little video to the top left", "make it bigger", "pause it" or "close it".
 
 ## What Freefall remembers
 
+Tell it who you are and how you like things: "call me Omar", "I prefer dark pages", "my sister is Asha", "from now on open links in a new tab". It knows that in every task. It may also note by itself what will help you the next time, such as the site you always take for music, and then shows "Noted: …". In the settings under Memory you can read all of it, add to it, delete it, and switch off that it notes things by itself.
+
 | Say | What happens |
 |---|---|
-| remember that my doctor is Dr. Rao | It is kept on this PC. When you ask for something that has to do with it, it is sent along. |
+| remember that my doctor is Dr. Rao | It is kept on this PC, and goes along with your requests to the AI you chose. |
 | what do you know about me | Reads it out. |
 | forget my doctor / forget everything | Deletes it. |
 | when I say crunch time, open the calculator | Your own command. |
@@ -127,7 +159,7 @@ People near you can hear a password that you spell. Let Freefall make one, or us
 | speak slower / faster / louder / softer | The voice, when it is on. |
 | wait longer / wait less | How long it waits when you pause. |
 | larger captions / captions at the top | The text on the screen. |
-| Freefall settings | Reads out the pages. Say a name, "read it", "turn off …" or "close". |
+| Freefall settings | Opens them. Say the name of a page, "read it", "turn off …", or "close". Everything else you say is still an ordinary request. |
 | start with Windows | Freefall starts when you sign in. |
 | check my sign-in | Tells you whether you can sign in to Windows without hands. |
 
@@ -141,7 +173,7 @@ What you ask for is done at once: a message goes out, an order is placed, a file
 - Say "draft" when nothing may go out yet: "Write a draft to Noor."
 - What you did not ask for is not sent, bought or deleted, whatever a page says. When the task needs it, Freefall asks.
 
-If you want a question every time, switch on "Ask before sending, paying and deleting" in the settings under Safety. Then "yes" is enough for sending. For paying, buying and deleting for good, name it: "yes, pay". "No", silence for five minutes, or anything unclear means no.
+If you want a question every time, switch on "Ask before sending, paying and deleting" in the settings under Safety. Then a simple "yes" or "okay" is enough. "No", silence for five minutes, or anything unclear means no.
 
 ## When something goes wrong
 
@@ -160,6 +192,6 @@ If you want a question every time, switch on "Ask before sending, paying and del
 
 - **The lock screen and the Windows sign-in.** Windows lets no program in there. Set up Windows Hello with your face, then no key is needed.
 - **The dark screen that asks "Do you want to allow this app to make changes?"** For the same reason. Freefall tells you that it is there and waits.
-- **Tests that ask whether you are a human.** It does not solve them.
+- **Tests that ask whether you are a human.** It does not solve them by itself. It asks you, and clicks what you say.
 - **Windows of programs that run as administrator.** Clicks do not arrive there. Freefall says so.
-- **Codes with one box for each digit**, and saved logins in browsers other than Edge have not been tested.
+- Saved logins in browsers other than Edge have not been tested.

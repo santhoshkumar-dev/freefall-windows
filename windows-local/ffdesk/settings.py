@@ -1,0 +1,313 @@
+"""The settings: one window with five short pages. All of it can be read out, switched and closed by voice as well."""
+import os
+import re
+import sys
+import winreg
+
+from PySide6.QtCore import QTimer, Qt
+from PySide6.QtWidgets import QApplication, QButtonGroup, QWidget
+
+from ffdrive import memory
+
+from . import colours, plans
+from .brain import Brain
+from .common import ROOT
+from .kit import Button, Dot, Group, Line, Page, Pick, Press, Row, Sheet, Switch, beside, column, empty, scrolling, words
+
+START_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+SIZES = (15, 19, 24)        # of the answers
+PAUSES = (0, 1.5, 2.5)      # seconds of silence until Freefall answers. 0: as it thinks best
+SHORTCUTS = (("Type something", "Ctrl + Alt + F"), ("Stop everything at once", "Ctrl + Alt + X"), ("Stop the task", "Esc, twice"))
+
+
+def command():
+    """How Windows starts Freefall. That process watches the real one, and starts it again after a crash."""
+    return f'"{os.path.join(os.path.dirname(sys.executable), "pythonw.exe")}" "{ROOT / "FreefallDesk.pyw"}"'
+
+
+def starts():
+    """Whether Windows really starts Freefall after the sign-in. Its own list of startup apps can switch that off."""
+    def entry(path):
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path) as key:
+                return winreg.QueryValueEx(key, "FreefallDesk")[0]
+        except FileNotFoundError:
+            return None
+    switched = entry(r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run")
+    return entry(START_KEY) == command() and not (switched and switched[0] & 1)
+
+
+def startup(on):
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, START_KEY) as key:
+        if on:
+            winreg.SetValueEx(key, "FreefallDesk", 0, winreg.REG_SZ, command())
+        else:
+            try:
+                winreg.DeleteValue(key, "FreefallDesk")
+            except FileNotFoundError:
+                pass
+
+
+def update(d, key, value):
+    """Change one setting, with all that hangs on it."""
+    if d.preview:
+        return
+    if key == "startup":
+        try:
+            startup(value)
+        except OSError:
+            d.note("Windows did not let me change that.", "err")
+            return
+    if key == "drawing" and not value:
+        d.overlay.clear()
+    d.s[key] = value
+    d.save()
+    if key == "colors":
+        d.theme.wear(value)
+    if key == "look":
+        d.theme.choose(value)
+    if key in ("voice_replies", "caption_size") and d.setup:
+        d.setup.wear()
+    if key == "pause":
+        d.listener.again()
+    if key in ("private", "allow_drive", "gemini_auto_drive", "redact_typing") or key.endswith("_direct_tasks"):
+        d.pending_q = None
+        d.mode_changed()
+
+
+def warning(key, on):
+    """What has to be asked before a switch is turned by voice: (question, what the answer may name), or None."""
+    if key == "voice_replies" and not on:
+        return "Then I only show what I say, my questions too.", ""
+    if key in ("startup", "gemini_live_start") and not on:
+        return "Then somebody has to help you after a restart.", ""
+    return ("I would start by myself each time you sign in to Windows.", "") if key == "startup" else None
+
+
+def switch(d, key, title, detail="", default=False):
+    return Switch(d.theme, title, detail, d.s.get(key, default), lambda on: update(d, key, on), lambda on: warning(key, on))
+
+
+def nearest(options, value):
+    return min(range(len(options)), key=lambda n: abs(options[n] - (value or 0)))
+
+
+def spoken_key(key):
+    return "Ctrl + Alt + " + ("Space" if key == 32 else chr(key))
+
+
+class Recorder(Button):
+    """The shortcut for the microphone: press it, and then the new one."""
+
+    def __init__(self, d):
+        self.d = d
+        super().__init__(d.theme, spoken_key(d.s.get("talk_key", 32)), self.arm, detail="Change the shortcut for the microphone")
+        self.waits = False
+
+    def arm(self):
+        self.waits = True
+        self.setFocus()
+        self.rename("Press Ctrl + Alt and a letter")
+
+    def rest(self):
+        self.waits = False
+        self.rename(spoken_key(self.d.s.get("talk_key", 32)))
+
+    def keyPressEvent(self, event):
+        if not self.waits:
+            return super().keyPressEvent(event)
+        key = event.key()
+        if key == Qt.Key_Escape:
+            return self.rest()
+        if event.modifiers() != (Qt.ControlModifier | Qt.AltModifier) or not (65 <= key <= 90 or key == 32) or chr(key) in "FX":
+            return                      # the two others are taken
+        if self.d.take_key(key):
+            self.rest()
+        else:
+            self.waits = False
+            self.rename("Another program uses that one")
+
+    def focusOutEvent(self, event):
+        if self.waits:
+            self.rest()
+        super().focusOutEvent(event)
+
+
+class Settings(Sheet):
+    PAGES = (("General", "\ue713"), ("AI model", "\ue945"), ("Memory", "\ue82d"), ("Voice", "\ue720"), ("Safety", "\uea18"), ("About", "\ue946"))
+    names = [name for name, _ in PAGES]
+
+    def __init__(self, d, page=0):
+        super().__init__(d, "Settings", 780, 640, side=186)
+        left, right = QWidget(), QWidget()
+        left.setFixedWidth(self.side)
+        nav = column(left, 3, (12, 20, 12, 14))
+        head = words("Settings", "head")
+        head.setContentsMargins(10, 0, 0, 12)
+        nav.addWidget(head)
+        self.nav = QButtonGroup(self)
+        for n, (name, sign) in enumerate(self.PAGES):
+            one = Page(self.theme, name, sign)
+            self.nav.addButton(one, n)
+            nav.addWidget(one)
+        nav.addStretch(1)
+        self.area, self.content = scrolling()
+        self.content.setContentsMargins(26, 22, 26, 22)
+        column(right, 0, (0, 0, 4, 6)).addWidget(self.area)
+        self.whole.addWidget(beside(left, (right, 1), gap=0))
+        self.nav.idToggled.connect(lambda n, on: self.page(n) if on else None)
+        self.brain = None
+        self.nav.button(page).setChecked(True)
+
+    @property
+    def now(self):
+        return max(0, self.nav.checkedId())
+
+    def page(self, n):
+        self.brain = None
+        empty(self.content)
+        head = words(self.names[n], "title")
+        head.setContentsMargins(2, 0, 40, 4)
+        self.content.addWidget(head)
+        getattr(self, "page_" + self.names[n].split()[0].lower())(self.content.addWidget)
+        self.content.addStretch(1)
+        self.area.verticalScrollBar().setValue(0)
+
+    def page_general(self, put):
+        d, s, t = self.d, self.d.s, self.theme
+        looks = ["system", "light", "dark"]
+        names = list(colours.SETS)
+        dots = QWidget()
+        box = column(dots, 2)
+        half = (len(names) + 1) // 2
+        for some in (names[:half], names[half:]):
+            box.addWidget(beside(*[Dot(t, name, lambda name: update(d, "colors", name)) for name in some], None, gap=10))
+        put(Group(t, Row("Look", "", Pick(t, "Look", ["Like Windows", "Light", "Dark"], looks.index(s.get("look", "system")), lambda n: update(d, "look", looks[n]))),
+                  Row("Colour", "For the blossom, buttons and switches.", dots, below=True),
+                  Row("Size of the answers", "", Pick(t, "Size of the answers", ["Small", "Medium", "Large"], nearest(SIZES, s.get("caption_size", 15)), lambda n: update(d, "caption_size", SIZES[n])))))
+        if not d.preview:
+            try:
+                s["startup"] = starts()         # Windows decides, not what was chosen here once
+            except OSError:
+                pass
+        put(Group(t, switch(d, "startup", "Open Freefall when I sign in to Windows"), switch(d, "gemini_live_start", "Listen as soon as Freefall opens")))
+
+    def page_ai(self, put):
+        self.brain = Brain(self.d)
+        put(self.brain)
+
+    def page_memory(self, put):
+        """What Freefall knows about the user: all of it can be read here, added to and taken away."""
+        d, t = self.d, self.theme
+        data = memory.load()
+        self.new = Line("My name is …", name="Something to remember")
+        self.new.returnPressed.connect(self.keep)
+        put(words("Tell Freefall your name and how you like things: here, or by voice at any time. It knows this in every task.", "small"))
+        put(Group(t, Row("Add something", "", (self.new, 1), Button(t, "Add", self.keep), below=True),
+                  switch(d, "learn", "Freefall may note things by itself", "What helps you the next time, such as the site you always use.", True)))
+        for title, some in (("You have told it", data["facts"]), ("Noted by itself", data["learned"])):
+            if some:
+                put(words(title, "head"))
+                put(Group(t, *[Row(one, "", Button(t, "Forget", lambda one=one: self.drop(one), "quiet", detail=f"Forget: {one}")) for one in reversed(some)]))
+        if not data["facts"] and not data["learned"]:
+            put(words("Nothing is remembered yet.", "small"))
+        put(words("It is kept in a file on this PC and goes to your AI model with your requests. Passwords, codes and bank details are never kept.", "small"))
+
+    def keep(self):
+        text = self.new.text().strip()
+        if text:
+            why = memory.add("fact", text)
+            if why:
+                return self.d.say(why)
+            QTimer.singleShot(0, self, lambda: self.page(self.now))
+
+    def drop(self, text):
+        if memory.clear([("fact", text)]) is None:
+            return self.d.say(memory.LOCKED)
+        QTimer.singleShot(0, self, lambda: self.page(self.now))         # not from inside of the button that goes away with it
+
+    def page_voice(self, put):
+        d, s, t = self.d, self.d.s, self.theme
+        put(Group(t, Row("Microphone on and off", "", Recorder(d)),
+                  Row("How long I may pause", "Freefall waits this long before it answers.", Pick(t, "How long I may pause", ["Short", "Normal", "Long"], nearest(PAUSES, s.get("pause")), lambda n: update(d, "pause", PAUSES[n]))),
+                  switch(d, "voice_replies", "Read the answers aloud", "Otherwise they are only shown.")))
+        put(words("Your voice stays on this PC. A speech model on your graphics card writes down what you say, and only the words go on.", "small"))
+
+    def page_safety(self, put):
+        d, s, t = self.d, self.d.s, self.theme
+        put(Group(t, switch(d, "ask_first", "Ask before sending, paying and deleting", "Otherwise what you asked for is done at once."),
+                  Row("When I move the mouse", "", Pick(t, "When I move the mouse", ["Freefall waits", "Freefall stops"], int(s.get("takeover") == "stop"), lambda n: update(d, "takeover", ["pause", "stop"][n]))),
+                  switch(d, "drawing", "Let Freefall draw on my screen", "“Clear the screen” takes everything away again.", True)))
+        put(Group(t, *[Row(title, "", words(keys, "small", False)) for title, keys in SHORTCUTS]))
+        put(words("What leaves this PC", "head"))
+        put(words(plans.what_goes(s, s.get("cloud_provider") or "local") + " Letters, codes and passwords that you read out are typed on this PC and sent to nobody.", "small"))
+
+    def page_about(self, put):
+        d, t = self.d, self.theme
+        put(Group(t, Row("What can I say?", "The whole list on your screen, for a minute.", Button(t, "Show", self.show_list)),
+                  Row("Welcome", "Go through the first steps again.", Button(t, "Start again", self.again)),
+                  Row("Something is wrong?", "The last messages of Freefall, without anything private.", Button(t, "Copy", self.copy, detail="Copy the diagnostics")),
+                  Row("Quit Freefall", "", Button(t, "Quit", self.quit))))
+        put(words("Freefall for Windows · Xenode Labs", "small"))
+
+    # ---- what the buttons do
+    def show_list(self):
+        from .setup import LIST
+        self.d.handsfree.panel.present(LIST, True)
+
+    def again(self):
+        self.accept()
+        QTimer.singleShot(0, self.d, self.d.setup.begin)
+
+    def copy(self):
+        d = self.d
+        QApplication.clipboard().setText("\n".join([f"Freefall for Windows · Python {sys.version.split()[0]} · {plans.chosen(d.s)} · {d.s.get('cloud_provider')} · {plans.model(d.s, d.s.get('cloud_provider'))}", *d.logs]))
+        self.tell("Copied.")
+
+    def quit(self):
+        self.d.question("When I am closed I cannot hear you, and somebody has to start me again. Shall I really close?", lambda yes: self.d.quit() if yes else None)
+
+    def closeEvent(self, event):
+        super().closeEvent(event)
+
+    def done(self, result):
+        if self.brain:
+            self.brain.give_up()
+        super().done(result)
+        self.d.sheet_closed(self)
+
+    # ---- by voice
+    def main(self):
+        return self.brain.use if self.brain and self.brain.use and self.brain.use.isVisibleTo(self) else None
+
+    def intro(self):
+        return f"My settings. The pages are: {', '.join(self.names)}. Say the name of a page, “read it”, or “close”."
+
+    def introduce(self):
+        if self.d.s.get("voice_replies"):
+            super().introduce()
+
+    def read(self):
+        switches = [f"{w.title}: {'on' if w.isChecked() else 'off'}." for w in self.shown(Switch)]
+        rest = [name for name, _, w in self.choices() if getattr(w, "kind", "") not in ("switch", "page")]
+        return f"{self.names[self.now]}. " + " ".join(switches) + (" Buttons: " + ", ".join(rest) + "." if rest else "")
+
+    def turn(self, step):
+        n = self.now + step
+        if 0 <= n < len(self.names):
+            self.nav.button(n).setChecked(True)
+        return True
+
+    def answer(self, text):
+        from ffdrive.mind import bare
+        key = bare(text)
+        if self.brain and self.brain.said(key):
+            return True
+        page = next((n for n, name in enumerate(self.names) if re.fullmatch(rf"(?:(?:open|show|go to|the) )*{name.lower()}(?: (?:page|settings))?", key)), None)
+        if page is not None:
+            self.nav.button(page).setChecked(True)
+            return True
+        return super().answer(text)
+
+
+assert Press            # the kinds of things that Voiced finds here

@@ -66,6 +66,8 @@ def _key(code, up, unit=None):
 
 
 class Hands(Router):
+    sees = True                 # these are the user's own words: a page for signing in is open to them
+
     def __init__(self, emit, stopped, *, ui_pid=0, focus_hwnd=0, named_apps=()):
         super().__init__(emit, stopped, drive=True)
         self.ui_pid, self.focus_hwnd, self.named_apps = ui_pid, focus_hwnd, named_apps

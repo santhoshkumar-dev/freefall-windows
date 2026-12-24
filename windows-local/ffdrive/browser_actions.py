@@ -183,7 +183,7 @@ def execute(router,commands):
             win=candidates[0]
     if win and not any(w.hwnd==win.hwnd for w in wu.windows_of(win.exe)):
         win=None
-    if not win or wu.AUTH_TITLE.search(win.title):
+    if not win:
         return router.fail("I couldn't identify the browser window safely.")
     router._check()
     if not wu.focus(win.hwnd,timeout=.8):

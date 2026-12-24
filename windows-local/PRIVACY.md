@@ -1,50 +1,30 @@
 # Privacy
 
-## Using Freefall by voice
+You choose who thinks for Freefall: a provider with your own key, or a model on your own PC. Nothing is sent before you have agreed to that, once for each provider.
 
 | What | Where it goes |
 |---|---|
-| Your voice | Stays on this PC when "Keep my voice on this PC" is on. A first start by voice sets it like that. It is not saved. |
-| What you asked for, as text | To the provider of the model. Fixed commands such as "stop", "scroll down", "show numbers" and dictation do not go there. |
-| What you ask for, when it is no fixed command | Your words, a picture of the window in front and the names of what is on it, again after each action until the task is done. So whatever you can see in that window can be in the picture, also a private chat or document. Password fields, recognised secrets and other windows are painted over first. That can miss something. Sign-in pages, password managers and windows of administrators are never sent. |
-| Research on a page | The text of the whole page, also what is scrolled away, and the names of its links. Lines that look like secrets are left out. The addresses of the links stay on this PC. |
-| What Freefall draws on the screen | It is in no picture. A short description of it in words goes along, such as "Nina 0" and its place, so that you can say "make it red". |
-| What is playing | The title of the song or video that Windows shows in its media controls, with each of these requests. |
-| Passwords, user names and codes that you say after "save a login" or "log me in" | Stay on this PC. They are not shown, not logged and not sent. |
+| Your voice | It stays on this PC. A speech model on your graphics card writes down what you say, and the sound is not saved. |
+| What you ask for | Your words and the names of what is on the window in front go to the AI you chose, again after each action until the task is done. A picture of that window goes along when the names say too little, when your words are about how something looks, or when the AI asks for it. So whatever you can see in that window can be sent, also a private chat or document. Fixed commands such as "stop", "scroll down", "show numbers" and dictation are not sent. |
+| With a model on this PC | The same goes only to that model, on this PC or in your home network. |
+| Passwords, codes and letters that you read out | They are typed on this PC. They are not sent and not logged. The AI learns only that something was written. A password shows as dots, a code as it is. |
+| A password in the middle of a request | The AI would need it. Freefall asks before it sends that. |
+| Pages for signing in | The AI sees them like any other page, so that it can sign you in and out. Password fields are painted black in the picture, and what is in them is never read. Of the other fields on such a page it learns only whether something is in them. |
+| Passwords, keys, card numbers and codes that stand on the screen | They are masked in the text and painted black in the picture, where Freefall recognises them: behind "password:", beside such a word, or by their form. That can miss something. |
+| Password managers, command lines, safety settings | Closed until you say yes. Then they are treated like any other window until Freefall is closed. |
+| Windows of administrators, the lock screen, questions of Windows for permission | Never. Windows lets no ordinary program in. |
+| The line to the AI | With OpenAI and Foundry it stays open between two questions and is closed after four minutes without one. Freefall asks for nothing to be stored. As long as it is open, the provider keeps the last question and answer in memory. |
+| Research on a page, or a long text | The text of the whole page or chat, also what is scrolled away, and the names of its links. Of a very long one about 36,000 letters around what is on the screen. The addresses of the links stay on this PC. |
+| What Freefall draws on the screen | It is in no picture. A short description in words goes along, such as "Nina 0" and its place, so that you can say "make it red". |
+| What is playing | The title of the song or video that Windows shows, with each request. |
 | Saved logins | In a file in your Windows profile, encrypted for your Windows account. Other programs that run under your account could open it unless you set a passphrase. |
-| "Remember that …", own words and own commands | In plain files in your Windows profile. A fact is sent along only when your request has to do with it. Freefall refuses what sounds like a password. |
-| Logs | Actions and results, for finding mistakes. They can contain names of windows and the words of your requests. |
+| What Freefall remembers about you, own words and own commands | In plain files in your Windows profile. What it remembers goes along with each request, so that the AI knows whom it works for. You can read and delete it in the settings under Memory. Passwords, codes and bank details are not kept. |
+| The conversation | Freefall can work with Codex, the open agent of OpenAI, as a program on this PC. It keeps what was said and done for the next task, in memory only: nothing of it is written to the disk, and it is forgotten after 20 minutes without a word. It gets no key and sends nothing by itself. All of it goes through Freefall to the AI you chose. The AI gets the earlier words and results of the conversation again, but only the newest screen. |
+| A chess board | Freefall reads it on this PC. In the middle of a game the AI gets one picture of the board alone, to tell what stands where. |
+| Keys for a provider | In the Credential Manager of Windows, for that provider and address only. They are in no settings file, no log and no command line. |
+| The list of models, and "Test it" | Both happen only when you press them, or when you begin to use a model. The test sends a plain picture with one red spot, and nothing of your screen. |
+| Logs | Actions and results, for finding mistakes. They can contain names of windows and the words of your requests. They stay on this PC. |
 
-Do not say a password outside of the sign-in commands. Freefall recognises many of them by the words around them, not all.
+The windows of Freefall itself, its answers and what it draws are in no picture of the screen, neither its own nor one of another program.
 
----
-
-## Cloud privacy
-
-Local is the default. Cloud mode blocks private and redacted-input tasks and hides Background. Provider checks in Models are explicit. Discovery sends a key and a catalog request. Generation checks send a synthetic prompt with separate approval.
-
-A cloud inference request sends the submitted task text, the selected model and Freefall's fixed instructions. Plain text requests attach no screenshots, accessibility information, files, audio or conversation history. Freefall blocks identified protected windows and recognizable credential and payment patterns. Free-form text detection cannot recognize every secret. Keep confidential requests in Local.
-
-Keys are stored in Windows Credential Manager, scoped to the provider and HTTPS base URL. Preferences and process arguments carry no saved keys. Cloud responses do not enter task memory, and provider error bodies do not enter logs. Requests use certificate-validated HTTPS and reject redirects. Provider retention policies apply. OpenRouter may send the request to the host serving the selected model.
-
-## Gemini Live audio
-
-When continuous listening is active, the microphone streams 16 kHz mono audio to Google, including pauses and nearby sounds. Listening can incur charges even if Freefall takes no actions. A visible indicator stays on while the bar is hidden. There is no wake word or speaker identification. Audio is not saved by the live session. A disconnection clears pending speech and triggers bounded retries. Turn off the microphone, say “stop listening”, or use Ctrl+Alt+X to disconnect. Startup listening requires a separate setting.
-
-In single-clip mode, finishing the recording submits audio directly if enabled, otherwise the app asks first. Temporary playback files are removed during normal operation. Drive uses the input transcript. Live voice receives no camera or screen feed.
-
-## Foundry testing
-
-With Foundry selected, microphone audio still streams to Google when "Listen with Gemini Live" is on. If that is off or fails, each spoken phrase goes to the Azure account in the chosen `.env` file instead, and silence stays on this PC. Tasks, window images and control labels go to that Azure account. Direct sending to Foundry is a separate switch from Gemini's and is off by default. Spoken replies use the Windows voice and send nothing.
-
-## Cloud Drive observations
-
-Cloud Drive scopes observations to the foreground app and explicitly named apps. Direct Gemini submission skips per-task review. It can send redacted screenshots of those apps and visible accessibility control labels. Screenshots may include visible documents or page contents. No file attachment, raw accessibility tree or unrelated window is sent. Use disposable test fixtures for benchmarking and decline if a window contains confidential data. Redaction cannot recognize confidential information shown as arbitrary ordinary page text. Protected windows, detected credential fields and captures whose foreground identity changed are blocked before upload.
-
-## Free Gemini keys
-
-Google states that it uses content sent on the free tier to improve its products. For Cloud Drive that includes screenshots of the window in front. Paid use is excluded. Use a key from a billed project before working with anything private.
-
-## Direct Gemini submission
-
-Run or Enter can send text immediately. View sends one image of the chosen window only when + Window is selected. Drive can make several paid requests with current window screenshots and control labels. The bar identifies automatic mode and the provider. Turn off direct sending under Settings → Privacy to restore the review sheet. Turn off Automatic Drive under Settings → Safety to require session approval. Voice submission and execution are separate controls in Settings → Voice.
+Requests go over HTTPS with a checked certificate. Without encryption Freefall only talks to an address on your own PC or home network. What a provider keeps, and whether it learns from it, is up to that provider. Google says that it uses what is sent with a free Gemini key to improve its products, so use a key from a billed project for anything private.

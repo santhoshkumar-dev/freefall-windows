@@ -11,6 +11,7 @@ import sys
 import time
 import unittest
 from unittest.mock import patch
+from PySide6.QtWidgets import QDialog
 
 import test_listening as L
 from ffdesk import plan as planning, runtime, spoken, watch
@@ -166,10 +167,11 @@ class Local(Case):
             self.assertEqual(len(self.runs), 1)
             self.done()
             d.start_step("type", "hello")
-            self.assertEqual(len(self.runs), 1, "the plan's own typing stays out")
+            self.assertEqual(len(self.runs), 2, "it is open to the user's words")
+            self.done()
             with patch.object(winutil, "protected_reason", return_value="administrator"):
                 self.order()
-                self.assertEqual(len(self.runs), 1)
+                self.assertEqual(len(self.runs), 2)
 
     def test_several_come_one_after_the_other(self):
         for n in range(3):
@@ -193,14 +195,11 @@ class Answers(Case):
         self.hear("Yes, please.")
         self.assertEqual(answers(), [True])
 
-    def test_paying_has_to_be_named(self):
-        for answer in ("Yes.", "Okay.", "Do it."):
+    def test_a_plain_yes_is_enough_for_paying(self):
+        for answer in ("Yes.", "Okay.", "I'm allowing it."):
             answers = self.confirm('Click "Pay now"')
             self.hear(answer)
-            self.assertEqual(answers(), [], answer)
-            self.assertIn("pay", self.spoken[-1])
-        self.hear("Yes, pay it.")
-        self.assertEqual(answers(), [True])
+            self.assertEqual(answers(), [True], answer)
 
     def test_a_yes_to_something_else_is_none(self):
         answers = self.confirm("Send this to Asha")
@@ -221,7 +220,7 @@ class Answers(Case):
         self.assertEqual((answers(), self.spoken), ([], ["Please say that again."]))
 
     def test_questions_of_freefall_itself(self):
-        for answer, act, want in (("Yes.", "", [True]), ("No.", "", [False]), ("Yes.", "delete", []), ("Yes, delete them.", "delete", [True]), ("Stop.", "", [False])):
+        for answer, act, want in (("Yes.", "", [True]), ("No.", "", [False]), ("Yes.", "delete", [True]), ("Yes, delete them.", "delete", [True]), ("Stop.", "", [False])):
             got = []
             d.question("Forget everything about you. Shall I?", got.append, act)
             self.hear(answer)
@@ -299,12 +298,6 @@ class Repairs(Case):
             v.handle(dict(event="nothing"))
         self.assertEqual(self.spoken, ["I did not understand that. Please say it again."])
 
-    def test_settings_while_a_task_runs(self):
-        self.say("Open Paint.")
-        self.spoken.clear()
-        d.open_settings()
-        self.assertIn("still working", " ".join(self.spoken))
-
     def test_an_own_question_ends_by_itself(self):
         answers = []
         d.question("I could restart. Shall I?", answers.append, act="deaf")
@@ -320,22 +313,16 @@ class Repairs(Case):
         self.assertEqual(self.spoken, ["I could restart. Shall I?"] * 2)
         d.own.stop()
 
-    def test_the_word_to_name_is_one_of_the_question(self):
+    def test_a_plain_yes_is_enough_for_restarting(self):
         answers = []
         d.question("Restarting closes everything. Shall I restart the computer?", answers.append, act="deaf")
         self.hear("Yes.")
-        self.assertIn("restart", self.spoken[-1])
-        self.assertNotIn("deaf", " ".join(self.spoken))
-        self.hear("Yes, restart.")
         self.assertEqual(answers, [True])
-        self.confirm("Shut down the computer")
-        self.hear("Yes.")
-        self.assertIn("shut", self.spoken[-1])
 
     def test_a_question_of_a_task_is_asked_again_once(self):
         """Whoever did not hear it cannot look it up. After that it stays quiet."""
         p = d.plan
-        for ask in (lambda: setattr(p, "asked", "Which Asha?"), lambda: setattr(d, "pending_q", dict(id=1))):
+        for ask in (lambda: setattr(p, "asked", "Which Asha?"), lambda: setattr(d, "pending_q", ("", "Which Asha?", time.monotonic()))):
             p.turn += 1                     # the same question for another request
             p.tell("Which Asha?")
             ask()
@@ -358,7 +345,7 @@ class Repairs(Case):
     def test_any_window_of_freefall_closes_by_voice(self):
         for text in ("Close.", "Cancel.", "Stop.", "Close this window."):
             closed = []
-            sheet = runtime.QDialog(d)
+            sheet = QDialog(d)
             sheet.reject = lambda: closed.append(True)
             with patch.object(runtime.QApplication, "activeModalWidget", return_value=sheet):
                 self.hear(text)
@@ -428,6 +415,7 @@ class Repairs(Case):
     def test_the_first_start_listens_on_this_pc_and_sends_nothing(self):
         class Setup:
             on, got = True, []
+            sheet = None
             def hear(self, text): self.got.append(text); return True
             def stop(self): pass
         first, d.setup = d.setup, Setup()

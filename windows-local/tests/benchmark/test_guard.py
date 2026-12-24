@@ -502,7 +502,7 @@ class Deaf(unittest.TestCase):
                 name, question = WA.deaf(text)
                 self.assertEqual(name, word)
                 self.assertRegex(question, "Shall I\\?")
-                self.assertTrue(question.endswith(f"please name it: {word}."))
+                self.assertTrue(question.endswith("Shall I?"))
                 self.assertNotRegex(question, r"\b(?:yes|no)\b")
                 self.assertTrue(intent.named(mind.bare(f"yes, {word}"), word))
                 self.assertFalse(intent.named("yes", word))

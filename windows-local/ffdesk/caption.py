@@ -17,6 +17,11 @@ LONGEST = 1.3
 AIR = 26                # around the capsule: for its shadow and the pen
 
 
+def plain(line):
+    """One line without blanks to spare. The two strokes of an address are set a little apart: this typeface makes one of them."""
+    return " ".join(line.split()).replace("//", "/\u200a/")
+
+
 class Caption(QWidget):
     def __init__(self, desk=None):
         super().__init__(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput)
@@ -29,7 +34,7 @@ class Caption(QWidget):
         self.text = self.left = ""      # what is shown, and what of it did not fit
         self.waits = ""                 # an open question
         self.size_, self.many = 30.0, False
-        self.anchor = None
+        self.anchor, self.raised = None, False          # raised: a question, where otherwise the pill or the field stands
         self.since = self.gone = 0.0
         self.dismiss = QTimer(self, singleShot=True, timeout=self.clear)
         self.clock = QTimer(self, interval=16, timerType=Qt.PreciseTimer, timeout=self.step)
@@ -74,7 +79,7 @@ class Caption(QWidget):
 
     def stay(self, question):
         """An open question stays on the screen until it is answered. Something else may take its place for a moment."""
-        question = " ".join(question.split())
+        question = plain(question)
         if question:
             if not self.isVisible() or self.gone:
                 self.present(question)
@@ -88,7 +93,7 @@ class Caption(QWidget):
     def present(self, text, finished=False):
         """A text, or a list of many lines that stays for a minute."""
         many = not isinstance(text, str)
-        texts = [" ".join(line.split()) for line in (text if many else text.split("\n")) if line.strip()]
+        texts = [plain(line) for line in (text if many else text.split("\n")) if line.strip()]
         if not texts:
             return
         self.dismiss.stop()
@@ -143,7 +148,9 @@ class Caption(QWidget):
             x, y = at.x() + 6 - AIR, at.y() + 26 - AIR
         else:
             x = area.center().x() - wide // 2
-            y = area.bottom() - high - 10 if self.place == "bottom" else area.top() + round(97 * k) - AIR
+            asks = self.desk is not None and self.desk.asks()       # then the two buttons stand below it, and nothing between it and the blossom
+            self.raised = asks and self.place == "top"
+            y = area.bottom() - high - 10 if self.place == "bottom" else area.top() + round((58 if asks else 97) * k) - AIR
         return max(area.left() + 6 - AIR, min(x, area.right() - wide - 6 + AIR)), max(area.top() + 6 - AIR, min(y, area.bottom() - high - 6 + AIR)), wide, high
 
     def capsule(self):

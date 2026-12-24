@@ -576,7 +576,113 @@ def watch(page, login, had, stopped):
     return dict(status="done", summary="Sent.", seen="still")
 
 
+# ---- what the user reads out: a password, a code, letters and digits. It goes from the ear into the field, and nowhere else.
+
+NAMES = {"card": re.compile(r"card ?(?:number|no\b|nr)|kartennummer|numéro de (?:la )?carte|número de (?:la )?tarjeta", re.I),
+         "cvv": re.compile(r"\bcv[vc]2?\b|security code|card code|sicherheitscode|prüf(?:nummer|ziffer)|código de seguridad", re.I),
+         "expiry": re.compile(r"expir|valid (?:thru|until)|mm ?/ ?yy|gültig bis|ablauf|caducidad|vencimiento", re.I),
+         "phone": re.compile(r"phone|mobile|handy|telefon|téléphone|teléfono|móvil", re.I)}
+CAREFUL = ((re.compile(r"isn't encrypted"), "This page isn't encrypted, so others in the network could read it"), (re.compile(r"comes from another website"), "The field comes from another website than the page"),
+           (re.compile(r"address at the top"), "The address at the top is not the one of this page"), (re.compile(r"Other programs could change"), "Other programs could change this app"))
+
+
+def spot(page, what, label, text):
+    """(the fields that these characters are for, how many boxes take one each). ([], 0) when that cannot be told."""
+    rows = page.fields()
+    hidden, cursor = [el for el in rows if page.secret(el)], [el for el in rows if page.prop(el, KEYBOARD) is True]
+
+    def words(name): return set(re.findall(r"[^\W_]+", name.casefold()))
+
+    def best(found):        # the one with the cursor, else the first that is still empty
+        return [next((el for el in found if page.prop(el, KEYBOARD) is True), None) or next((el for el in found if not page.prop(el, VALUE)), found[0])] if found else []
+    if what in ("code", "pin") or not what and text.isdigit() and not (cursor and not page.boxes(rows)):
+        codes, size = page.coded()
+        if codes:
+            return (codes, size) if size else (best(codes), 0)
+        if what and hidden:
+            return best(hidden), 0
+    if what == "password" and hidden:
+        new = page.wanted("new") if len(hidden) > 1 else []         # a new one has to be written twice
+        return (new if len(new) == 2 and not any(page.prop(el, VALUE) for el in new) else best(hidden)), 0
+    if what in NAMES and (found := [el for el in rows if NAMES[what].search(page.name(el))]):
+        return best(found), 0
+    if what == "user" and (found := page.wanted("user")):
+        return best(found), 0
+    if label and (found := [el for el in rows if words(label) and words(label) <= words(page.name(el))]):
+        return best(found), 0
+    if cursor:
+        return cursor[:1], 0
+    return (hidden if len(hidden) == 1 else rows if len(rows) == 1 else []), 0
+
+
+def say_in(win, what, label, text, same, keys, sure=False):
+    """Write what was read out into the field that it is for. `same()`: the window is still in front. `keys(page, field, text)`: write it as
+    on a keyboard, for a field that takes nothing else. `sure`: the user has heard what speaks against it, and wants it all the same."""
+    with opened(win) as page:
+        fields, boxes = spot(page, what, label, text)
+        if not fields:
+            return blocked("I see no field for that here.", seen="none")
+        sealed = any(page.secret(el) for el in fields)
+        if page.browser and not sure and (sealed or what in ("password", "pin", "code", "card", "cvv")):
+            why = page.where()[1]
+            if warning := next((told for pattern, told in CAREFUL if pattern.search(why)), ""):
+                return blocked(warning, seen="careful")
+        if boxes and len(text) != boxes:
+            return blocked(f"There are {boxes} boxes, and that were {len(text)} characters.", seen="more" if len(text) < boxes else "many", want=boxes, have=len(text))
+        name = page.name(fields[0])[:60]
+        for way in (page.put, lambda el, part: keys(page, el, part)):
+            try:
+                for n, el in enumerate(fields):
+                    if not same() or not page.usable(el):
+                        return blocked("The page changed, so I stopped.", seen="moved")
+                    way(el, text[n] if boxes else text)
+                if boxes and not page.wanted("code"):
+                    break               # the page has taken the code, and went on by itself
+                if page.check(fields, 1 if boxes else len(text))["status"] == "done":
+                    break
+            except OSError:
+                continue
+        else:
+            return dict(status="failed", summary="The field did not take it.", seen="length")
+        return dict(status="done", summary="Filled in.", seen="sealed" if sealed else "field", size=len(text), name=name, boxes=boxes)
+
+
+def code_in(text, last=False):
+    """The code in the text of a message, or "". Only digits close to the word. `last`: the newest one of a chat, which stands at its end."""
+    found = [re.sub(r"\D", "", m[1] or m[2]) for m in re.finditer(
+        r"\b(?:code|pin|password|otp|passcode)\b[^.!?\d]{0,60}(\d{3,4}[ -]?\d{3,4}|\d{4,8})\b|\b(\d{3,4}[ -]?\d{3,4}|\d{4,8})\b[^.!?\d]{0,50}\b(?:code|otp|pin|passcode|password)\b", text, re.I)]
+    return (found[-1] if last else found[0]) if found else ""
+
+
 class Hands(steps.Hands):
+    def keys(self, page, el, text):
+        """The cursor goes into the field, what is in it is marked, and the characters are written as on a keyboard."""
+        from .router import VK_CONTROL
+        page.focus(el)
+        end = time.monotonic() + 1
+        while page.prop(el, KEYBOARD) is not True and time.monotonic() < end:
+            time.sleep(.03)
+        if page.prop(el, KEYBOARD) is not True:
+            raise OSError("the field does not take the cursor")
+        self.expected = page.win.hwnd
+        self._chord(VK_CONTROL, ord("A"))
+        self.write(text)
+
+    def do_secret(self, arg, what="", place="", text="", sure=False, blind=False):
+        """Something that the user has read out. `blind`: write it where the cursor is, whatever that place is."""
+        win = self.front()
+        if not win or not self.same(win):
+            self._check()
+            return blocked("I can't write in this window.", seen="closed")
+        if blind:
+            self.expected = win.hwnd
+            self.write(text)
+            return dict(status="done", summary="Written.", seen="blind", size=len(text), name="", boxes=0)
+        try:
+            return say_in(win, what, place, text, lambda: self.same(win), self.keys, sure)
+        except (OSError, ValueError):
+            return blocked("I could not read this window.", seen="none")
+
     def front(self):
         """The window that the person sees. A sign-in page is what is wanted here, so its title is no reason to refuse."""
         win = wu.foreground()

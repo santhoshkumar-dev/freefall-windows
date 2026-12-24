@@ -384,7 +384,7 @@ class Hands(steps.Hands):
         """The field with the cursor. Without one, or in a password field, this step ends."""
         now = self.see(win, **how)
         if now == SECRET:
-            self.refuse("secret", "that is a password field. Say “log me in”")
+            self.refuse("secret", "that is a password field. Say “my password is” and the password, and I write it there")
         if now is None:
             self.refuse("no_field", "the cursor is not in a text field. Say “click” and its name")
         return now

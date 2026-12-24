@@ -275,7 +275,7 @@ class Talk:
         vault.PATH = memory.FOLDER / "logins.bin"       # nor the logins, here and in the task processes
         os.environ["FFBENCH_LOGINS"] = str(vault.PATH)
         self.d = d = ui["Desk"](theme, QSystemTrayIcon(ui["icon"](theme)))
-        d.mode_btns["drive"].setChecked(True)
+        d.set_mode("drive")
         d.mode_changed()
         self.place, self.show, self.log, self.began = place, show, [], time.monotonic()
         self.dry, self.detail = dry, False

@@ -463,13 +463,13 @@ def reveal(win, words, limit=4000):
 
 
 def text(win, limit=20000):
-    """The page or document in a window as plain text, from the app itself. "" when it offers none."""
+    """The page or document in a window as plain text, from the app itself. "" when it offers none.
+    Some apps put one document into another of the same size, and only the inner one has the text."""
     with session(win.hwnd) as (root, _, engine):
         if prop(root,30002) != win.pid:
             raise OSError("Accessibility identity changed")
         query = interface(engine,23,(I,VARIANT),30003,VARIANT(vt=3,val=50030))     # documents
-        found = None
-        best, size = None, 0
+        found, shown = None, []
         try:
             found = interface(root,6,(I,P),4,query)
             count = I()
@@ -478,12 +478,16 @@ def text(win, limit=20000):
                 el = interface(found,4,(I,),n)
                 rect = prop(el,30001)
                 area = rect[2]*rect[3] if rect and prop(el,30022) is False and prop(el,30019) is False else 0
-                if area > size:
-                    el, best, size = best, el, area
-                release(el)
-            return _document(best,limit) or "" if best else ""
+                if area > 0:
+                    shown.append((area,n,el))
+                else:
+                    release(el)
+            for _, _, el in sorted(shown,key=lambda one: (-one[0],one[1])):
+                if (words := _document(el,limit) or "").strip():
+                    return words
+            return ""
         finally:
-            for ptr in (best,found,query):
+            for ptr in (*(one[2] for one in shown),found,query):
                 release(ptr)
 
 
@@ -516,6 +520,35 @@ def masks(win):
             release(matches)
             release(query)
     return result
+
+
+def sealed(win):
+    """The password fields of a window: their name and place, whether the cursor is in one, and whether something is in it (None: this app does
+    not say so). What that is, is never handed on: only its being there is looked at."""
+    found = []
+    with session(win.hwnd) as (root, _, engine):
+        if prop(root,30002) != win.pid:
+            raise OSError("Accessibility identity changed")
+        query = interface(engine,23,(I,VARIANT),30019,VARIANT(vt=11,val=-1))
+        matches = None
+        try:
+            matches = interface(root,6,(I,P),4,query)
+            count = I()
+            call(matches,3,(P,),c.byref(count))
+            for n in range(min(count.value,32)):
+                el = interface(matches,4,(I,),n)
+                try:
+                    rect = prop(el,30001)
+                    if not prop(el,30022) and rect and min(rect[2:]) > 0:
+                        found.append(dict(title=" ".join((prop(el,30005) or "").split())[:80],kind=50004,rect=rect,enabled=prop(el,30010) is True,selected=False,
+                                          focused=prop(el,30008) is True,value="",sealed=True,
+                                          filled=True if prop(el,30045) else False if prop(el,30024) in ("Chrome","Gecko") else None))
+                finally:
+                    release(el)
+        finally:
+            release(matches)
+            release(query)
+    return found
 
 
 def focus_info(win):

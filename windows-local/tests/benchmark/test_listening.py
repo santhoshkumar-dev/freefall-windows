@@ -32,7 +32,7 @@ class Case(base.Case):
         super().setUp()
         self.more = [patch.object(continuous, "Microphone", Mic), patch.object(continuous.Continuous, "open", lambda s, proc: None),
                      patch.object(continuous.Continuous, "prepare", lambda s: None), patch.object(runtime, "release_input", lambda: None),
-                     patch.object(continuous, "stay_awake", side_effect=lambda on: setattr(Mic, "awake", on)), patch.object(v, "back_after", 20), patch.object(d, "emergency_unavailable", False, create=True)]
+                     patch.object(continuous, "stay_awake", side_effect=lambda on: setattr(Mic, "awake", on)), patch.object(v, "back_after", 20)]
         for one in self.more:
             one.start()
         Mic.data, Mic.broken = b"\0" * 3200, False
@@ -128,26 +128,12 @@ class Heard(Case):
         d.emergency_stop()
         self.assertTrue(v.active)
 
-    def test_a_dialog_ends_nothing(self):
-        with patch("ffdesk.pages.History") as shown:
-            d.open_history()
-        shown.assert_called()
-        self.assertTrue(v.active)
-
-
     def test_the_pc_stays_awake_as_long_as_it_listens(self):
         self.assertTrue(Mic.awake)
         self.hear("Go to sleep.")
         self.assertTrue(Mic.awake, "else “wake up” is not heard")
         v.toggle()
         self.assertFalse(Mic.awake)
-
-    def test_another_program_with_the_emergency_shortcut_does_not_lock_the_user_out(self):
-        with patch.object(d, "emergency_unavailable", True):
-            self.assertTrue(p.enabled())
-            v.toggle()
-            self.assertFalse(d.can_run(), "without voice nothing could stop a task")
-            v.toggle()
 
     def test_a_protected_window_can_be_left(self):
         with patch.object(winutil, "protected_reason", return_value="administrator"):

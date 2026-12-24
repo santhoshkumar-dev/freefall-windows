@@ -39,7 +39,7 @@ class Screen:
     def __enter__(self):
         front = lambda: next((w for w in self.order if w.hwnd not in self.minimized), None)
         user32 = SimpleNamespace(GetForegroundWindow=lambda: front().hwnd if front() else 0, IsIconic=lambda h: h in self.minimized,
-                                 GetAncestor=lambda h, how: h, IsWindow=lambda h: any(w.hwnd == h for w in self.order), IsZoomed=lambda h: False, IsHungAppWindow=lambda h: False)
+                                 GetAncestor=lambda h, how: h, GetWindowLongW=lambda h, n: 0, IsWindow=lambda h: any(w.hwnd == h for w in self.order), IsZoomed=lambda h: False, IsHungAppWindow=lambda h: False)
         self.patches = [patch.object(wu, "top_windows", lambda: list(self.order)), patch.object(wu, "foreground", front),
                         patch.object(wu, "focus", self.focus), patch.object(wu, "user32", user32),
                         patch.object(WA, "user32", user32), patch.object(wu, "input_desktop", lambda: "Default"),

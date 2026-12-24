@@ -5,7 +5,7 @@ import time
 from PySide6.QtCore import QTimer
 
 from ffdrive.cloud import withheld
-from ffdrive.intent import differs, named, word
+from ffdrive.intent import differs, only_names
 from ffdrive.mind import agreed, bare, refused
 
 SLEEP = {"sleep", "stop listening", "stop listening to me", "you can stop listening", "go to sleep", "sleep now", "stand by", "voice sleep", "turn off the microphone",
@@ -83,12 +83,9 @@ class Own:
                 return False
             self.d.listener.tell("That question is too old. Please tell me again what you want.")
             return True
-        if agreed(key) or act and re.match(r"(?:yes|yeah|okay|ok|please)\b", key) and named(key, act):
+        if agreed(key) or act and only_names(key, act, question) and not refused(key):
             if differs(key, act, question):
                 self.d.say(question, 400)
-                return True
-            if act and not named(key, act):
-                self.d.listener.tell(f"Please name it together with your answer: {word(act, question)}.")
                 return True
             if 0 < self.d.listener.began < self.since:
                 self.d.listener.tell("Please say that again.")      # it was said before the question
@@ -101,8 +98,6 @@ class Own:
                 otherwise()
             else:
                 self.d.listener.tell("Okay, I won't.")
-        elif act and len(key.split()) <= 3 and key.startswith(word(act, question)):
-            self.d.listener.tell(f"Please agree first, and then name it: {word(act, question)}.")
         elif len(key.split()) <= 3 or key in REPEAT:
             self.d.say(question, 400)
         else:
@@ -122,8 +117,7 @@ class Own:
         elif name in {"close freefall", "quit freefall", "exit freefall", "end freefall", "turn off freefall", "shut down freefall"}:
             self.ask("When I am closed I cannot hear you, and somebody has to start me again. I could go to sleep instead. Shall I really close?", d.quit)
         elif key in MODES:
-            d.mode_btns[MODES[key]].setChecked(True)
-            d.mode_changed()
+            d.set_mode(MODES[key])
             ear.tell("Drive mode. I can work on your computer." if d.mode() == "drive" else
                      "View mode. I only answer questions. Say “drive mode” when I should work for you.")
         elif key in SLEEP:
