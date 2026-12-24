@@ -299,6 +299,34 @@ class Numbers(Case):
             self.done()
         self.assertEqual(self.asked, [])
 
+    def several_songs(self):
+        """Freefall has asked which song is meant."""
+        self.runs.clear()
+        self.hear("Play Silver Lines")
+        self.done("many", "I see it 3 times. Which one do you mean?", rows=[dict(control(f"Play Silver Lines {n}", 100, 40 * n), request=f"Play number {n + 3} on this page") for n in (1, 2, 3)])
+        self.assertEqual(sorted(self.tags()), ["1", "2", "3"])
+
+    def test_a_song_with_a_number_is_played_and_not_only_clicked(self):
+        for said, want in (("Two", 5), ("Number two.", 5), ("Play number two.", 5), ("The second one.", 5), ("Play the second one", 5), ("The first", 4), ("Play three", 6), ("The last one, please.", 6), ("I mean the third one", 6)):
+            self.several_songs()
+            self.tell(said)
+            self.assertEqual(self.runs[1:], [f"Play number {want} on this page"], said)
+            self.assertEqual(self.tags(), {}, said)
+            self.done()
+        self.assertEqual(self.asked, [])
+
+    def test_numbers_do_not_wait_for_an_advertisement(self):
+        self.buttons("a", "b")
+        self.hear("Play Midnight Rain")
+        d.on_event(dict(ev="free", summary="An advertisement comes first.", generation=d.generation))
+        self.tell("Show numbers", until=self.tags)
+        self.assertEqual(sorted(self.tags()), ["1", "2"])
+
+    def test_a_name_with_a_number_in_it_is_not_one_of_the_numbers(self):
+        self.several_songs()
+        for text in ("Play 2048", "Open the first email", "Play the second one from the last album"):
+            self.assertFalse(self.reach.hear(text), text)
+
     def test_right_click_waits_for_its_number(self):
         self.buttons("a", "b")
         self.tell("Show numbers")

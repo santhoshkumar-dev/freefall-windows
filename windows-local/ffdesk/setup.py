@@ -43,9 +43,9 @@ TUNE = [(re.compile(pattern), key, step) for pattern, key, step in (
 STEPS = {"voice_rate": (range(-9, 10, 2), 1, "I speak faster now.", "I speak slower now.", "I am already as fast or slow as I can be."),
          "voice_volume": (range(20, 101, 20), 100, "My voice is louder now.", "My voice is softer now.", "My voice is already at its end. Say “louder” to turn up the whole PC."),
          "pause": ((0, 1.0, 1.5, 2.0, 2.5, 3.0), 0, "I wait longer now when you pause.", "I answer sooner now when you pause.", "That is already as far as it goes."),
-         "voice_replies": ((False, True), True, "I speak again.", "From now on I only show what I say, my questions too.", "That is how it is already."),
+         "voice_replies": ((False, True), False, "I speak from now on.", "From now on I only show what I say, my questions too.", "That is how it is already."),
          "caption_size": ((15, 19, 24, 30, 38), 15, "The captions are larger.", "The captions are smaller.", "That is already the last size.")}
-PROVED = ("voice_rate", "voice_volume", "pause", "voice_replies")       # without them nobody may be understood any more: they need an answer
+PROVED = ("voice_rate", "voice_volume", "pause")       # without them nobody may be understood any more: they need an answer
 
 WITH_WINDOWS = re.compile(r"(?:start|open)(?: yourself| by yourself| automatically)? (?:with windows|with the (?:pc|computer)|when i sign in|at (?:login|sign ?in)|when windows starts)|start (?:by yourself|automatically)")
 SETTINGS = {"freefall settings", "open freefall settings", "open the freefall settings", "show freefall settings", "open settings of freefall", "open your settings", "show your settings", "your settings"}
@@ -74,7 +74,7 @@ LIST = ("What you can say. Your own words work as well.",
         "While I work: stop, wait, continue, skip that, try again",
         "About me: what are you doing, what did you do, say that again, read on",
         "My ear: go to sleep, wake up, wait longer, wait less",
-        "My voice: speak slower, speak faster, speak louder, speak less, speak more",
+        "My answers: I write them. Voice on, voice off, speak slower, speak louder",
         "Captions: larger captions, smaller captions, captions at the top, at the bottom",
         "Settings: Freefall settings, set up hands-free, start with Windows, check my sign-in",
         "Help: what can I say, show me how it works, open history",
@@ -188,7 +188,7 @@ class Setup:
     def ask_to_send(self):
         code, s = self.planner(), self.d.s
         blocked = "You had blocked that, and I would allow it again. " if s.get("private") or s.get("redact_typing") else ""
-        self.ask(f"I would listen all the time, on this PC. To plan your tasks I send your words, the names of what is on the screen, and sometimes a picture of the window "
+        self.ask(f"I would listen all the time, on this PC. To plan your tasks I send your words, the names of what is on the screen, and a picture of the window in front "
                  f"to {NAMES[code]}. {blocked}That can cost money. Before I send, pay or delete something, I ask you. Shall I work like that? Then please name it: allow.",
                  lambda: self.grant(code), self.not_allowed, "allow")
 
@@ -197,7 +197,7 @@ class Setup:
         d = self.d
         wanted = {"cloud_provider": code, "cloud_models": {**d.s.get("cloud_models", {}), code: self.model(code)}, "cloud_mode": "Cloud", "private": False, "redact_typing": False,
                   "allow_drive": True, "benchmark_planner": False, code + "_direct_tasks": True, "gemini_auto_drive": True, "gemini_auto_voice": True,
-                  "gemini_continuous": True, "gemini_live_start": True, "local_voice": True, "voice_replies": True}
+                  "gemini_continuous": True, "gemini_live_start": True, "local_voice": True}
         d.listener.provider = code      # the ear on this PC stays the same
         for key, value in wanted.items():
             if d.s.get(key) != value:
@@ -272,7 +272,7 @@ class Setup:
         elif self.waiting == "trial" and any(s.state == "done" and s.kind != "say" and not any(s is old for old in self.seen) for s in d.plan.steps):
             from .pages import update
             update(d, "onboarded", True)
-            self.over("It works. You are ready. Say “help” to hear what you can say, and “go to sleep” when I should not listen.")
+            self.over("It works. You are ready. Say “help” to see what you can say, and “go to sleep” when I should not listen.")
         elif not self.waiting:
             self.clock.stop()
 
@@ -387,8 +387,11 @@ class Setup:
     def wear(self):
         """Use what is in the settings."""
         s, voice = self.d.s, self.d.listener.voice
-        voice.rate, voice.volume = s.get("voice_rate", 1), s.get("voice_volume", 100)
-        voice.tune()
+        voice.rate, voice.volume, voice.on = s.get("voice_rate", 1), s.get("voice_volume", 100), bool(s.get("voice_replies"))
+        if voice.on:
+            voice.tune()
+        else:
+            voice.stop()
         self.d.handsfree.panel.tune(s.get("caption_size", 15), s.get("caption_place", "pointer"))
 
     def put(self, key, value):

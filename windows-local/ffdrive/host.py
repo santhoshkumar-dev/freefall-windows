@@ -43,7 +43,7 @@ ensure_dpi_aware()
 
 from ffdrive import launcher as L  # noqa: E402
 from ffdrive import router as R  # noqa: E402
-from ffdrive import parity, uia, intent, evidence, mate, documents, bench, names, agent
+from ffdrive import parity, uia, intent, evidence, mate, documents, bench, names, agent, eyes
 from ffdrive.profiles import PROFILES
 from ffdrive import winutil as wu  # noqa: E402
 
@@ -133,6 +133,10 @@ class Control:
         self.planned = {"model": 0, "rules": 0}
         self.answers: dict[str, bool] = {}
         self.replies = {}
+        self.dropped = set()        # questions whose answer nobody waits for any more
+        self.talking = False        # the user is speaking right now
+        self.words = []             # what they said while the task runs, not taken in yet
+        self.heard = 0              # how much of that was taken in
         self.step = None
         self.landings = {}
         self.cv = threading.Condition()
@@ -166,7 +170,18 @@ class Control:
                     self.cv.notify_all()
             elif msg.get("cmd") == "reply":
                 with self.cv:
+                    if str(msg.get("id")) in self.dropped:
+                        continue        # it answers a question from before the user spoke
                     self.replies[str(msg.get("id"))] = msg
+                    self.cv.notify_all()
+            elif msg.get("cmd") in ("hold", "go"):
+                with self.cv:
+                    self.talking = msg["cmd"] == "hold"
+                    self.cv.notify_all()
+            elif msg.get("cmd") == "said":
+                with self.cv:
+                    self.words.append(str(msg.get("text") or ""))
+                    self.talking = False
                     self.cv.notify_all()
         # stdin closed: the panel went away. Stop everything.
         self.stop.set()
@@ -175,6 +190,18 @@ class Control:
                 fn("panel closed")
             except Exception:
                 pass
+
+    def wait(self, seconds):
+        """Until something comes from the panel, or the time is over."""
+        with self.cv:
+            self.cv.wait(seconds)
+
+    def taken(self):
+        """What the user has said since the last time."""
+        with self.cv:
+            words, self.words = self.words, []
+            self.heard += len(words)
+            return words
 
     def flight(self, x, y, verb):
         if not self.animated:
@@ -191,17 +218,22 @@ class Control:
             return self.landings.pop(token)
 
     def ask(self, text: str, use: str = "act", jpeg: bytes | None = None, effort: str = "", timeout: float = 90) -> str:
-        """One question to the model, over the connection that Freefall keeps open."""
+        """One question to the model, over the connection that Freefall keeps open. `use` "see": when the user says something
+        meanwhile, the answer is about how things were before, and nobody waits for it."""
         import base64
         token = os.urandom(6).hex()
         began = time.monotonic()
         emit("ask", id=token, text=text, use=use, effort=effort, **(dict(image=base64.b64encode(jpeg).decode("ascii")) if jpeg else {}))
         with self.cv:
-            self.cv.wait_for(lambda: token in self.replies or self.stop.is_set(), timeout)
+            self.cv.wait_for(lambda: token in self.replies or self.stop.is_set() or use == "see" and self.words, timeout)
             reply = self.replies.pop(token, {})
+            if not reply:
+                self.dropped.add(token)
         emit("infer", ms=round((time.monotonic() - began) * 1000), role="controls")
         if self.stop.is_set():
             raise R._Stopped()
+        if not reply and use == "see" and self.words:
+            raise eyes.Heard()
         if not reply.get("text"):
             raise R._Unexpected(str(reply.get("error") or "the model did not answer").rstrip("."))
         return reply["text"]
@@ -1728,14 +1760,15 @@ def arm_hooks(ctl: Control):
 
 
 def by_agent(args, ctl):
-    """The task inside apps: looked at, carried out and checked."""
-    emit("route", kind="agent", label="Reading the controls")
+    """The task inside apps: looked at, carried out and checked. With --see or --eyes by the model that sees the screen."""
+    see = args.see or args.eyes
+    emit("route", kind="agent", label="Looking at the screen" if see else "Reading the controls")
     monitor = arm_hooks(ctl)
     try:
-        worker = agent.Agent(emit, ctl.stop.is_set, ask=ctl.ask, confirm=ctl.permit, apps=args.cloud_apps,
-                             task=agent.worded(args.text, args.said, args.whole),
-                             ui_pid=args.ui_pid, focus_hwnd=args.focus_hwnd, flight=ctl.flight, stale_diff=args.stale_diff,
-                             named_apps=task_scope(args.text), auto=ctl.auto_verified, memo=json.loads(args.memo or "{}"))
+        more = dict(ask=ctl.ask, confirm=ctl.permit, apps=args.cloud_apps, ui_pid=args.ui_pid, focus_hwnd=args.focus_hwnd, flight=ctl.flight,
+                    stale_diff=args.stale_diff, named_apps=task_scope(args.text), auto=ctl.auto_verified, memo=json.loads(args.memo or "{}"))
+        worker = (eyes.Eyes(emit, ctl.stop.is_set, task=args.text, ear=ctl, scope=task_scope, **more) if see else
+                  agent.Agent(emit, ctl.stop.is_set, task=agent.worded(args.text, args.said, args.whole), **more))
         res = worker.work()
     finally:
         if monitor:
@@ -1746,10 +1779,39 @@ def by_agent(args, ctl):
     return res
 
 
+def play(args, ctl):
+    """Something is to be played: what is on the page first, then a search for it. None when that is not what was asked, or nothing there can be played."""
+    from ffdrive import onpage
+    if asked := onpage.answered(args.text):
+        if asked[2] == "no":
+            return dict(status="done", summary="Okay, I left it.")
+        args.text = asked[1]            # "yes", or something else that is to be played
+    wanted = asked[0] if asked and asked[2] else onpage.wish(args.text)
+    if not wanted or wanted.title and not wanted.here and not wanted.site and L.resolve_app(wanted.title):
+        return None
+    emit("route", kind="play", label="Looking for that on the page")
+    monitor = arm_hooks(ctl)
+    try:
+        if wu.input_desktop().lower() != "default":
+            raise RuntimeError("Cannot use Drive on the secure desktop")
+        if args.focus_hwnd and (not (front := wu.foreground()) or front.pid == args.ui_pid):
+            wu.focus(args.focus_hwnd, timeout=1.0)
+        router = R.Router(emit, ctl.stop.is_set, drive=True)
+        router.auto_verified, router.flight, router.ui_pid = ctl.auto_verified, ctl.flight, args.ui_pid
+        router.focus_hwnd, router.stale_diff = args.focus_hwnd, args.stale_diff
+        return onpage.carry_out(wanted, emit, ctl.stop.is_set, search=router.run, fresh=args.new_page, ui_pid=args.ui_pid, named_apps=task_scope(args.text), flight=ctl.flight, stale_diff=args.stale_diff)
+    finally:
+        if monitor:
+            monitor.stop()
+
+
 def standby():
     """Started ahead of time: everything is loaded, and the task comes over the pipe. Until then nothing is read or done."""
     from freefall.config import load_config  # noqa: F401
-    from ffdrive import cloud, cloud_drive, ground, media, sequence, steps, window_actions  # noqa: F401
+    from ffdrive import browser_actions, cloud, cloud_drive, consent, ground, media, nowplaying, onpage, sequence, steps, window_actions  # noqa: F401
+    import mss  # noqa: F401
+    from PIL import Image, ImageChops, ImageDraw, ImageStat  # noqa: F401
+    Image.preinit()
     line = sys.stdin.readline()
     if not line.strip():
         sys.exit(0)             # Freefall was closed
@@ -1792,6 +1854,8 @@ def main() -> int:
     ap.add_argument("--said", default="", help="The user's own words")
     ap.add_argument("--whole", action="store_true", help="Everything that the user said belongs to this step")
     ap.add_argument("--inside", action="store_true", help="A step for the app in front, as the planner decided")
+    ap.add_argument("--see", action="store_true", help="The user's own words, for the model that sees the screen. No rule comes before it")
+    ap.add_argument("--eyes", action="store_true", help="What the fixed commands cannot do goes to the model that sees the screen")
     ap.add_argument("--memo", default="", help="JSON: how far an interrupted try of this task got")
     ap.add_argument("--new-page", action="store_true", help="The page was only just opened and may still be loading")
     ap.add_argument("--flight",action="store_true")
@@ -1885,12 +1949,14 @@ def main() -> int:
             # We only asked what a stray phrase meant: the answer is the request.
             args.text = args.text.split("\nThe user answered: ", 1)[1].strip()
         chain, override, res = None, "", None
+        if args.see and args.mode == "drive" and args.cloud_provider and not args.target:
+            res = by_agent(args, ctl)
         readonly=args.mode=="view" or (args.mode=="drive" and intent.read_only(args.text) and not args.cloud_provider)
         from ffdrive.sequence import Sequence
         general=bool(args.inside and args.cloud_provider)       # the agent does these itself
         semantic=args.mode=="drive" and not args.target and not readonly and not general and Sequence.parse(args.text)
         latest=not general and documents.request(args.text)
-        if args.mode == "drive" and not args.no_router and not readonly and not latest and not semantic and not args.memo:
+        if res is None and args.mode == "drive" and not args.no_router and not readonly and not latest and not semantic and not args.memo:
             chain, override = WA.continuation(args.text, R.parse)
             if chain is None:
                 chain = WA.plan(args.text, R.parse)
@@ -1905,7 +1971,7 @@ def main() -> int:
                 router = R.Router(emit, ctl.stop.is_set, drive=args.mode in ("drive", "route"))
                 router.auto_verified, router.flight, router.ui_pid = ctl.auto_verified, ctl.flight, args.ui_pid
                 router.focus_hwnd, router.stale_diff = args.focus_hwnd, args.stale_diff
-                runner = WA.Runner(emit, ctl.stop.is_set, ui_pid=args.ui_pid, focus_hwnd=args.focus_hwnd)
+                runner = WA.Runner(emit, ctl.stop.is_set, ui_pid=args.ui_pid, focus_hwnd=args.focus_hwnd, flight=ctl.flight)
                 res = runner.run(chain, override, plan_runner=router.run)
             except RuntimeError as e:
                 res = {"status": "failed", "summary": str(e)}
@@ -1926,10 +1992,13 @@ def main() -> int:
                 r"|what(?:'s| is) on (?:my|the) screen(?: right now| now)?", WA.clean(args.text), _re_mod.I)):
             res = run_view(args, cfg)
         else:
-            plan = None if args.no_router or latest or args.memo else R.parse(args.text)
+            fixed = not (args.no_router or latest or args.memo)
+            if fixed and args.mode == "drive":
+                res = play(args, ctl)
+            plan = R.parse(args.text) if fixed and not res else None
             if args.inside and R.web_search(plan):
                 plan = None         # "Search for the mail from Ravi" is meant for the app in front, never for a web search
-            asked = None if plan or args.no_router or args.mode!="drive" or latest or args.memo else names.request(args.text)
+            asked = None if res or plan or args.no_router or args.mode!="drive" or latest or args.memo else names.request(args.text)
             if asked:
                 # "Open Asha Rao", "click Settings": Windows knows the names on screen. No model, nothing shared.
                 emit("route", kind="named", label="Looking for that on the screen")
@@ -1965,20 +2034,12 @@ def main() -> int:
                         router.focus_hwnd=args.focus_hwnd
                         router.stale_diff=args.stale_diff
                         res = router.run(plan)
-                    if plan.play and args.mode == "drive":
-                        plan.then = ""
-                        emit("phase", phase="navigation_dispatch", ms=res.get("ms"))
-                        if res["status"] in ("done","unverified") and not ctl.stop.is_set():
-                            from ffdrive import ground as G
-                            G.flight = ctl.flight
-                            res = G.play_top_result(emit, ctl.stop.is_set, query=plan.play,
-                                browser=res.get("browser"), ui_pid=args.ui_pid, stale_diff=args.stale_diff)
                 finally:
                     if monitor:
                         monitor.stop()
                 res["routed"] = True
                 if plan.then and args.mode == "drive" and not ctl.stop.is_set() \
-                        and (res.get("status") in ("done", "unverified") or (plan.play and "nothing was clicked" in res.get("summary", ""))):
+                        and res.get("status") in ("done", "unverified"):
                     # The fixed part is done (site open / search results showing); the planner finishes it.
                     emit("log", msg=f"router done ({res.get('summary')}); planner continues: {plan.then}")
                     wait_settled()
@@ -2003,7 +2064,8 @@ def main() -> int:
         res = {"status": "stopped", "summary": "stopped"}
     except Exception as e:
         import traceback
-        emit("failure",failure=type(e).__name__)
+        # Where it broke, for the log: names of files and lines, never a value.
+        emit("failure",failure=type(e).__name__,path=" < ".join(f"{Path(one.filename).name}:{one.lineno}" for one in traceback.extract_tb(e.__traceback__)[-5:][::-1]))
         service = args.cloud_provider or "the local service"
         res={"status":"error","summary":f"I could not verify the target or reach {service}. Check the active window and model."}
     finally:

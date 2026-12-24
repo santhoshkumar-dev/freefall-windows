@@ -235,7 +235,7 @@ class Private:
     def aloud(self, text, shown):
         """Said, but not shown. Where nothing is spoken it is the other way round."""
         ear = self.d.listener
-        if self.d.s.get("quiet") or not self.d.s.get("voice_replies", True):
+        if self.d.s.get("quiet") or not self.d.s.get("voice_replies"):
             return self.d.handsfree.panel.present(text, True)
         self.d.handsfree.panel.present(shown, True)
         ear.voice.say(text, 500)
@@ -412,9 +412,15 @@ class Private:
                     return self.which_button(outcome["names"])
                 return self.end(outcome.get("summary") or "That did not work.")
             if what == "submit":
-                return self.after(outcome)
+                return self.came(outcome)
             self.go(*rest)
         self.step(what, over, **more)
+
+    def came(self, outcome):
+        """A form was sent, and this is what the page showed then."""
+        if outcome.get("seen") == "code":
+            self.seen = dict(self.seen, digits=outcome.get("digits", 0))
+        self.after(outcome)
 
     def which_button(self, names):
         question = f"I filled it in. Which button should I press? {', '.join(names[:-1])}{', or ' * (len(names) > 1)}{names[-1]}."
@@ -464,7 +470,7 @@ class Private:
             hits = vault.find(self.logins, self.place)
             self.login = hits[0] if len(hits) == 1 else None
             if not self.seen["code"]:
-                return self.end("I don't see one field for a code here. If there is a box for each digit, click the first one and dictate the code.")
+                return self.end("I don't see a field for a code here. You can click into it and dictate the code.")
             self.wants_code()
         key = self.key
         self.job(lambda: vault.load(vault.PATH, key), ready)        # without a passphrase the code is simply read out
@@ -475,19 +481,25 @@ class Private:
             return self.fill_code(text)
         self.listen(self.read_code, "It wants a code. Read it to me, in pairs.")
 
-    def read_code(self, text):
-        found = code(text)
-        if len(found) == 6:
+    def read_code(self, text, before=""):
+        """Where nothing tells how many digits a code has, six are usual, and the same again counts."""
+        found, known = code(text), self.seen.get("digits")
+        if len(found) == (known or 6) or found and found == before and not known:
             return self.fill_code(found)
-        self.listen(self.read_code, f"I heard {many(len(found), 'digit').lower()}. It should be six. Again, in pairs please." if found else
-                    "I didn't get that. Read me the six digits, in pairs please.")
+        size = count(known or 6)
+        self.listen(lambda text: self.read_code(text, found), f"I heard {many(len(found), 'digit').lower()}. It should be {size}. Again, in pairs please." if found else
+                    f"I didn't get that. Read me the {size} digits, in pairs please.")
 
     def fill_code(self, text):
+        size = len(text) or 6               # an authenticator shows six
+
         def over(outcome):
             if outcome.get("status") != "done":
-                return self.end((outcome.get("summary") or "That did not work.") + " If there is a box for each digit, click the first one and dictate the code.")
-            self.say("Six digits. Filled in.")
-            self.go("submit")
+                return self.end((outcome.get("summary") or "That did not work.") + " You can click into the field and dictate the code." * (outcome.get("seen") != "size"))
+            self.say(f"{many(size, 'digit')}. Filled in.")
+            if outcome.get("seen"):         # the page has sent it by itself
+                return self.came(outcome)
+            self.go("submit", had="code")
         self.step("code", over, **(dict(text=text) if text else {}))
 
     def do_message(self, _):
@@ -528,9 +540,10 @@ class Private:
         if agreed(bare(text)):
             return self.named()
         self.letters = True
-        if refused(bare(text)):
+        rest = re.sub(r"^\W*(?:no|nope|wrong)\b\W*", "", text, flags=re.I)
+        if refused(bare(text)) and not re.search(r"\w@\w", rest):
             return self.listen(self.hear_user, "Say it again, or spell it.", self.local)
-        self.hear_user(re.sub(r"^\W*(?:no|nope|wrong)\b\W*", "", text, flags=re.I))
+        self.hear_user(rest)
 
     def spell_password(self):
         self.finish = self.save_password

@@ -7,7 +7,7 @@ It answers in short lines, one step each: few tokens, so a plan takes about a se
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 
 from .intent import sensitive, strong
@@ -18,7 +18,7 @@ Reply only with lines from this list, one step per line, in the order to do them
 app NAME = open an app or bring it to the front
 site NAME = open a website by name or address
 search WHERE: WORDS = show search results. WHERE is google, youtube, wikipedia or bing
-play WORDS = play a song, artist or video
+play WORDS = play a song, artist, video or playlist, for everything that the user wants to hear or watch. Keep where the user said it is: play the second one, play Midnight Rain on the screen, play this playlist
 wiki TOPIC = research a topic on Wikipedia: opens the article, tells the user the main points, keeps notes
 web QUESTION = research anything else on the web: opens results, tells the user the answer, keeps notes
 read QUESTION = answer from the page or window in front, or summarise it, and keep notes
@@ -32,7 +32,7 @@ scroll up, scroll down, scroll top or scroll bottom
 window minimize, maximize, restore, close, left, right, desktop, or window NAME to switch to it
 tab new, close, next, previous, reopen, back, forward, reload, or tab NAME to switch to it
 volume up, volume down, volume mute, volume unmute or volume 40
-media pause, media play, media next or media previous
+media pause, media play, media next, media previous, or media what to say what is playing
 do TASK = anything else that needs looking at the screen, also in several apps one after the other: fill in a form, send a message, change a setting, find something and write it down. Give the complete task in the user's own words, with every name and the exact text
 say TEXT = answer a question or talk to the user, in one or two short sentences
 ask QUESTION = only when you cannot go on without the answer
@@ -89,7 +89,7 @@ KINDS = FREE | FLOW | {"press", "scroll", "window", "tab", "volume", "media"}
 LOCAL = dict(point="pointer", drag="pointer", roll="pointer", dictate="dictate", edit="dictate", login="vault")
 CHOICES = {
     "scroll": {"up", "down", "top", "bottom"},
-    "media": {"pause", "play", "next", "previous"},
+    "media": {"pause", "play", "next", "previous", "what"},
     "volume": {"up", "down", "mute", "unmute"},
 }
 # Opening something is harmless and easy to leave again, so it may start while the user is still talking.
@@ -119,8 +119,10 @@ class Step:
     began: float = 0.0
     took: float = 0.0
     memo: dict = None           # how far a longer task got, to go on from there
+    sent: list = field(default_factory=list)    # what was said while its task ran, and was handed to it
     order: dict = None          # what a local step works with. It is never shown, kept or sent to a model
     then: object = None         # called with the outcome of a local step
+    free: str = ""              # it is done as far as the user is concerned. The task only watches what comes of it, and nothing has to wait for that
 
     @property
     def label(self):
@@ -342,7 +344,7 @@ def command(step):
 
 def describe(step):
     """The step as the user reads it in the plan."""
-    arg = " ".join((step.said if step.kind in LOCAL else step.arg).split())
+    arg = " ".join((step.said if step.kind in LOCAL else step.arg.partition("\n")[0] if step.kind == "do" else step.arg).split())
     short = arg if len(arg) <= 60 else arg[:57].rsplit(" ", 1)[0] + "…"
     return {
         "app": f"Open {short}", "site": f"Open {short}", "search": f"Search {short}", "play": f"Play {short}",
@@ -385,6 +387,15 @@ def refused(key):
     return key in NO or key in STOP or bool(REFUSED.match(key)) and len(key.split()) <= 4
 
 
+def answers(text, question):
+    """"yes" or "no" when that is all that an answer to “Shall I …?” says, also in the words of the question: "Yes, search for it". "" for anything else."""
+    key, asked = bare(text), re.search(r"\bshall i\b([^?]*)\?\W*$", question, re.I)
+    if agreed(key) or refused(key):
+        return "yes" if agreed(key) else "no"
+    said = re.sub(r"^(?:(?:yes|yeah|yep|yup|sure|okay|ok|please|no|nope|nah|dont|do not|not)\b\s*)+", "", key).split()
+    return ("no" if REFUSED.match(key) else "yes") if asked and said and set(said) <= set(bare(asked[1]).split()) else ""
+
+
 NODS = {"uh", "huh", "uhhuh", "uhuh", "aha", "right", "write", "great", "good", "nice", "cool", "perfect", "awesome", "alright", "all", "okay",
         "ok", "yeah", "yep", "yes", "sure", "fine", "wow", "oh", "ah", "super", "excellent", "wonderful", "lovely", "very", "got", "it", "i", "see"}
 
@@ -399,7 +410,9 @@ def bare(text):
     """A phrase as compared: no punctuation, no name, no politeness."""
     text = " ".join(re.sub(r"[^\w ]", "", text.casefold().replace("’", "'").replace("'", "")).split())
     text = re.sub(r"^(?:(?:hey|ok|okay|please|freefall|free fall)\s+)+(?=\w)", "", text)
-    return re.sub(r"(?<=\w)(?:\s+(?:please|freefall|free fall|right now|now))+$", "", text)
+    text = re.sub(r"(?<=\w)(?:\s+(?:please|freefall|free fall|right now|now))+$", "", text)
+    again = re.fullmatch(r"(.+?)(?: \1)+", text)       # "Stop! Stop! Stop!"
+    return again[1] if again and any(again[1] in words for words in (STOP, HOLD, QUIET, GO, SKIP, YES, NO)) else text
 
 
 # ---- commands that need no model
@@ -419,10 +432,12 @@ _QUICK = [(re.compile(pattern, re.I), kind, arg) for pattern, kind, arg in (
     (r"(?:turn |put )?(?:the )?(?:volume|sound) down(?: a (?:bit|little))?|(?:turn it down|quieter|(?:decrease|lower|reduce) (?:the )?(?:volume|sound))", "volume", "down"),
     (r"mute(?: (?:it|the (?:sound|volume|computer|pc)|sound))?", "volume", "mute"),
     (r"unmute(?: (?:it|the (?:sound|volume|computer|pc)|sound))?", "volume", "unmute"),
-    (r"(?:pause|stop)(?: (?:the|this))? (?:music|song|video|playback|audio)", "media", "pause"),
-    (r"(?:resume|continue|unpause|play)(?: (?:the|this))? (?:music|song|video|playback|audio)", "media", "play"),
-    (r"(?:play )?(?:the )?next (?:song|track|video)|skip (?:this |the )?(?:song|track)", "media", "next"),
-    (r"(?:play )?(?:the )?(?:previous|last) (?:song|track)", "media", "previous"))]
+    (r"(?:pause|stop|turn off)(?: (?:the|this))? (?:music|song|video|playback|audio)", "media", "pause"),
+    (r"(?:resume|unpause|play|(?:continue|go on|carry on)(?: (?:with|playing))?|start)(?: (?:the|this))? (?:music|song|video|playback|audio)(?: again)?|play|(?:keep|continue|resume) playing", "media", "play"),
+    (r"(?:play |go to |skip to )?(?:the )?next (?:song|track|video)|skip (?:this |the )?(?:song|track)", "media", "next"),
+    (r"(?:play |go to |go back to )?(?:the )?(?:previous|last) (?:song|track)", "media", "previous"),
+    (r"what(?:s|'s|’s| is)(?: currently| now)? playing(?: here)?(?: right)?(?: now)?|(?:what|which) (?:song|track|music|tune|video) is (?:this|that|it|playing)(?: playing)?(?: right)?(?: now)?"
+     r"|(?:what(?:s|'s|’s| is) (?:the (?:name|title) of )?|who (?:sings|is singing|made) )this(?: (?:song|track|music|tune|video)(?: called)?)|who(?:s|'s|’s| is) singing(?: this)?|what am i (?:listening to|hearing)", "media", "what"))]
 
 
 def tidy(text):
@@ -451,6 +466,27 @@ def quick(text):
                      r"(?:research|read)(?: (?:on|about))? (.{2,80}?) (?:on|in|from|using) (?:the )?wikipedia", t, re.I)
     if m and not re.search(r"\b(?:and|then)\b", t, re.I):
         return [Step("wiki", (m[1] or m[2]).strip(), said=text)]
+    return None
+
+
+ITSELF = re.compile(r"(?:(?:the|this|that|current|my|active) )*(?:it|this|that|the|my|current|active|window|app|page|screen|browser|one|tab)?", re.I)
+RESUMES = re.compile(r"\b(?:resume|unpause|continue|go on|carry on|keep)\b", re.I)
+AT_ONCE = {"scroll", "minimize_all", "new_tab", "next_tab", "prev_tab", "reopen_tab", "back", "forward", "close_tab", "minimize", "maximize", "restore", "close"}
+
+
+def obvious(text):
+    """Steps for the few commands that mean the same on every screen: a key, the sound, the player, scrolling, the window or the tab in front,
+    and an app of Windows by its name. Everything else has to be understood by somebody who sees the screen."""
+    from . import launcher as L, window_actions as WA
+    steps = [s for s in quick(text) or () if s.kind == "volume" or s.kind == "press" and s.arg != "ctrl+s" or s.kind == "media" and (s.arg != "play" or RESUMES.search(text))]
+    if steps:
+        return steps
+    ops = WA.plan(text, None) or ()
+    if len(ops) == 1 and ops[0].kind in AT_ONCE and ITSELF.fullmatch(ops[0].target.strip()) and not (ops[0].kind == "close_tab" and ops[0].arg):
+        return [Step("run", text, said=text)]
+    app = re.fullmatch(r"(?:open|start|launch)(?: up)? (?:the |my )?(.+?)(?: app)?", tidy(text), re.I)
+    if app and app[1].casefold() in L.APPS and app[1].casefold() not in ("files", "browser", "calc"):
+        return [Step("run", text, said=text)]
     return None
 
 

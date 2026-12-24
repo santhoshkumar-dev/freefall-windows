@@ -35,6 +35,8 @@ HIDE = re.compile(r"(?:hide|remove|close|clear|turn off|no more)(?: the| all| th
 SHOW = re.compile(r"(?:show|display)(?: me)?(?: all| the)*(?: the)? numbers(?P<bar> on (?:the )?task ?bar)?(?: here| on (?:the )?(?:screen|window|page))?")
 GRID = re.compile(r"(?:(?:show|open|display)(?: me)? )?(?:the |a )?(?:mouse ?)?grid(?: on)?(?: the| my)?(?P<rest>(?: [\w]+)*)")
 HOW = re.compile(r"(?P<how>double ?click|right ?click|click|tap|choose|pick|select|mark|number|move(?: the (?:mouse|pointer))?(?: to)?)?(?: on)?(?: (?:number|field))?\s*(?P<n>[\w ]*)")
+PLACES = {word: n for n, word in enumerate("first second third fourth fifth sixth seventh eighth ninth tenth".split(), 1)} | {"last": -1}
+PLACED = re.compile(rf"(?:(?:play|open|click|tap|take|choose|pick|select|i mean|i meant|i want|its) )?(?:(?:the )?(?P<place>{'|'.join(PLACES)})(?: one)?|(?:number )?(?P<n>[\w ]+))")
 CLICK = re.compile(r"(double|right|)[ -]?(?:click|tap)(?: on)?\s+(.{1,80})", re.I)
 DRAG = re.compile(r"drag(?: and drop)?\s+(.+?)\s+(?:to|into|onto|on|over)\s+(.+)", re.I)
 ROLL = re.compile(r"(?:start|keep|keep on|begin|go on)(?: with)? scrolling(?: the page)?(?: (?P<way>up|down)(?:wards?)?)?")
@@ -416,11 +418,18 @@ class Reach:
                 self.send("stop")
             turn = self.turn
             QTimer.singleShot(150, lambda: turn == self.turn and self.hear(text))
+        elif plan.let_go():
+            self.after(text, self.turn)
         elif plan.active or plan.todo and not plan.hold:
             self.tell("I am still working. Say “stop” first, or wait a moment.")
         else:
             return True
         return False
+
+    def after(self, text, turn):
+        """Hear it once more as soon as the task that only watched something is gone."""
+        if turn == self.turn:
+            QTimer.singleShot(50, lambda: self.after(text, turn)) if self.d.task else self.hear(text)
 
     def choose(self, key):
         """A word for the numbers or the grid on the screen."""
@@ -449,6 +458,9 @@ class Reach:
             return True
         m = HOW.fullmatch(re.sub(r" (?:there|here|it|that|this)$", "", key))
         n = digits(m["n"]) if m else ""
+        if not grid and not n and (one := self.placed(key)):
+            self.act(one, self.how, key)
+            return True
         if not m or m["n"] and not n or not n and not m["how"]:
             return False
         how = {"right": "right", "doubl": "double", "move": "move", "mark": "mark", "move ": "move"}.get((m["how"] or "")[:5], "click" if m["how"] in ("click", "tap") else "")
@@ -465,6 +477,12 @@ class Reach:
         elif one := self.numbered(n):
             self.act(one, how or self.how, f"{ {'double': 'double click', 'right': 'right click'}.get(how or self.how, how or self.how)} {n}")
         return True
+
+    def placed(self, key):
+        """“The second one”, “play number two”, “the last”: one of these numbers, said as people say it."""
+        m = PLACED.fullmatch(key)
+        n = m and (PLACES.get(m["place"]) or int(digits(m["n"] or "") or 0))
+        return self.shown[n - 1 if n > 0 else n] if n and abs(n) <= len(self.shown) else None
 
     def numbered(self, n):
         if 0 < int(n) <= len(self.shown):
@@ -665,6 +683,8 @@ class Reach:
 
     def point(self, one, how, label):
         self.hide()
+        if how == "click" and one.get("request"):       # a song is played and checked, not only clicked
+            return self.d.plan.extend([Step("run", one["request"])], one["request"], first=True)
         named = one.get("under") or one
         act = asks(named, how)
         there = {**self.place(named if act else one), "x": one["x"], "y": one["y"]}       # what was asked about must still be there
@@ -750,11 +770,13 @@ class Reach:
                 missing = next((one[0] for one, hit in zip(wanted, hits) if len(hit) != 1), "")
                 if not missing:
                     return self.drag(hits[0][0], hits[1][0], said)
+                if plan.eyes:
+                    return plan.hear(text, True)        # the AI sees where these things are
                 if not found:
                     return self.tell(why or "I can't see any controls here. Say “show grid”, go to the thing and say “mark”.")
                 self.show(found)
                 return self.tell(f"I am not sure where {missing} is. Say “drag”, the number of the thing, “to”, and the number of the place.")
-            if len(hits[0]) > 1:
+            if len(hits[0]) > 1 and not plan.eyes:     # the AI sees which of them is meant, and asks when it does not
                 self.show(hits[0], how)
                 return self.tell("I see several. Which number?")
             one = next(iter(hits[0]), None)

@@ -15,7 +15,7 @@ from urllib.error import HTTPError, URLError
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from ffdrive import cloud, foundry, intent, mind, names, router, window_actions as WA, winutil as wu  # noqa: E402
+from ffdrive import cloud, foundry, intent, mind, names, onpage, router, window_actions as WA, winutil as wu  # noqa: E402
 from test_everyday import BUTTON, EDGE1, EDIT, LINK, NOTE1, OTHER, PAGE, TEXT, Screen, chat, item, window  # noqa: E402
 
 SECRET = """
@@ -365,6 +365,59 @@ LEAVING = ("Switch to Notepad", "Show the desktop", "Minimize this window", "Min
            "Close this window", "Open a new tab", "Search for cheap flights", "Wi-Fi settings", "Can you please switch to Notepad?", "Open Notepad and maximize it")
 STAYING = ("type hello", "click OK", "scroll down", "press enter", "go back", "Maximize this window", "maximize this and open Edge", "read this page", "click Allow", "write hello and open Notepad",
            "select everything", "what does it say", "undo that", "Snap this to the left")
+
+
+VIDEO = window(24, "msedge.exe", "How to tie a tie - YouTube - Microsoft Edge")
+NOTE = window(25, "notepad.exe", "Untitled - Notepad", "Notepad")
+
+
+class WholeScreen(unittest.TestCase):
+    """A video that fills the screen, and the way back."""
+
+    def run_(self, text, front, video=True, large=False, answers=(27,)):
+        """`answers`: the keys that end it. -> (what came of it, the keys, how the window was changed)"""
+        now, keys, shown = dict(large=large), [], []
+        def full(win, *a, **k):
+            if not video:
+                return None
+            now["large"] = True
+            return True, "The video fills the screen."
+        def pressed(self, w, *vks):
+            keys.append(vks)
+            if vks[0] in answers:
+                now["large"] = False
+        with Pretend(front) as screen, patch.object(onpage, "full", full), patch.object(onpage, "_fills", lambda win: now["large"]), patch.object(WA.Runner, "_keys_to", pressed):
+            wu.user32.ShowWindow = lambda h, how: shown.append(how)
+            wu.user32.IsZoomed = lambda h: WA.SW_MAXIMIZE in shown[-1:]
+            return run(text), keys, shown
+
+    def test_the_video_and_not_the_window(self):
+        for text in ("Full screen.", "Make the video full screen."):
+            result, _, shown = self.run_(text, VIDEO)
+            self.assertEqual((result["status"], result["summary"], shown), ("done", "The video fills the screen.", []))
+
+    def test_without_a_video_it_is_the_window(self):
+        for front in (NOTE, VIDEO):
+            result, _, shown = self.run_("Full screen.", front, video=False)
+            self.assertEqual((result["status"], shown), ("done", [WA.SW_MAXIMIZE]))
+            self.assertIn("Maximized", result["summary"])
+
+    def test_a_video_that_is_not_there(self):
+        result, _, shown = self.run_("Make the video full screen.", VIDEO, video=False)
+        self.assertEqual((result["status"], shown), ("unverified", []))
+        self.assertIn("no button for full screen", result["summary"])
+
+    def test_out_of_it_again(self):
+        result, keys, _ = self.run_("Leave full screen.", VIDEO, large=True)
+        self.assertEqual((result["status"], keys), ("done", [(27,)]))
+        result, keys, _ = self.run_("Exit full screen, please.", VIDEO, large=True, answers=(0x7A,))
+        self.assertEqual((result["status"], keys), ("done", [(27,), (0x7A,)]), "that was the browser itself")
+        result, keys, _ = self.run_("Leave full screen.", VIDEO, large=True, answers=())
+        self.assertEqual(result["status"], "unverified")
+
+    def test_nothing_fills_the_screen(self):
+        result, keys, shown = self.run_("Leave full screen.", VIDEO)
+        self.assertEqual((result["status"], result["summary"], keys, shown), ("done", "Nothing fills the screen now.", [], []))
 
 
 class WaysOut(unittest.TestCase):

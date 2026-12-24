@@ -264,6 +264,51 @@ class Work(unittest.TestCase):
     def form(self):
         self.page["shown"] = [control("Title", EDIT, y=100, readonly=False), control("Day", COMBO, y=150, value="Monday"), control("Save", BUTTON, y=200), control("Cancel", BUTTON, y=240)]
 
+    # ---- what lies over a page
+    def cookies(self, **after):
+        shown = self.page["shown"]
+        self.page["shown"] = [*shown, control("We use cookies to make this better.", TEXT, y=600), *[control(name, BUTTON, y=640 + 30 * n) for n, name in enumerate(("Accept all", "Reject all", "Manage cookies"))]]
+        self.page["after"] = {"Reject all": lambda: self.page.update(shown=shown)} if not after else after
+
+    def test_a_question_about_cookies_is_refused_first(self):
+        """It needs neither the person nor the model."""
+        self.cookies()
+        result = self.worker("click New event\ndone: Created it.").work()
+        self.assertEqual(self.did, [("click", "Reject all"), ("click", "New event")])
+        self.assertNotIn("Accept all", self.questions[0])
+        self.assertEqual((result["status"], result["actions"]), ("done", 1))
+        self.assertIn("Reject all", " ".join(result["story"]))
+
+    def test_a_question_about_cookies_that_stays_is_for_the_model(self):
+        self.cookies(none=None)
+        self.worker("click Manage cookies", "click New event\ndone: Created it.").work()
+        self.assertEqual(self.did, [("click", "Reject all"), ("click", "Manage cookies"), ("click", "New event")])
+
+    def test_whoever_talks_about_cookies_decides_himself(self):
+        self.cookies()
+        self.worker("click Accept all\ndone: Accepted them.", task="Accept the cookies").work()
+        self.assertEqual(self.did, [("click", "Accept all")])
+
+    # ---- what cannot be done
+    def test_a_page_that_wants_an_account(self):
+        """No other way leads around that, so the person hears it at once."""
+        for why in ("Spotify requires an account to play the song.", "Playing the first song requires signing in.", "The article is only for subscribers.", "The site asks you to log in first.", "You need to be signed in to see it.",
+                    "This needs a paid subscription.", "It wants a login."):
+            self.questions.clear()
+            result = self.worker(f"stuck: {why}").work()
+            self.assertEqual((result["status"], len(self.questions)), ("failed", 1), why)
+        for why in ("There is no such button.", "The list of accounts is empty.", "The subscription page did not open."):
+            self.questions.clear()
+            self.worker(f"stuck: {why}", "click New event\ndone: Created it.").work()
+            self.assertEqual(len(self.questions), 2, why)
+
+    def test_stuck_twice_with_nothing_done_in_between(self):
+        pages = [[control(f"Page {n}", TEXT, y=100), control("Next", BUTTON, y=150)] for n in ("one", "two", "three")]
+        self.page["shown"] = pages[0]
+        self.page["after"] = {"Next": lambda: self.page.update(shown=pages[1])}
+        result = self.worker("click Next\nstuck: It is nowhere.", "stuck: It is nowhere.").work()
+        self.assertEqual((result["status"], len(self.questions)), ("failed", 2))
+
     # ---- answers and actions
     def test_a_saved_note_is_known_by_its_window(self):
         for title, known in (("ideas.txt - Notepad", True), ("*ideas.txt - Notepad", False)):

@@ -23,7 +23,7 @@ class Case(R.Case):
     def setUp(self):
         super().setUp()
         d.private = PRIVATE
-        self.folder = tempfile.TemporaryDirectory()
+        self.folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)       # a thread or the virus scanner may still look at a file in it
         here = Path(self.folder.name)
         self.page = dict(place="https://example.com", why="", passwords=1, user=True, code=False, filled=False, buttons=["Sign in"])
         self.more_fakes = [patch.object(*a, **k) for a, k in (

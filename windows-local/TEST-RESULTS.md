@@ -1,5 +1,25 @@
 # Freefall Windows test results · 24 December 2026
 
+## The version of 24 December, afternoon: not run through these cases yet
+
+Freefall works in another way now. One model gets the user's own words together with a picture of the window in front, and decides what they mean. Before that a planner knew only the words, and fixed rules came before it. The answers are text on the screen, and nothing is spoken unless that is switched on. **All numbers from the next heading on belong to the version before that change.** Some of the offline tests describe the old way too and do not fit any more.
+
+What was measured so far, always with invented pages and computer voices:
+
+| Check | Result |
+|---|---|
+| 16 invented situations, one try each: a game is asked for while music is open, a song that is in the list or is not, "the third one", a correction, a tab that came up by itself, half a sentence, a television | 16 understood |
+| Six places in a picture that have no name | 6 hit exactly |
+| Time for one answer of GPT-6.1 Terra with a picture, on an open connection | 1.1 to 1.3 s, for a move in a game 1.5 to 2.6 s |
+| Speech recognition with Qwen3-ASR 1.7B (8 bit) on the graphics card: everyday sentences | 186 of 195 right. Moonshine Streaming Medium: 167 |
+| The same: hard sentences with unusual names and noise | 246 of 304 right. Moonshine: 142 to 144, Whisper: 140 to 160 |
+| The same: titles of songs | 48 of 55 right |
+| Time from the last sound to the text | 0.6 s, with the processor alone about 1 s |
+
+Not tested: complete tasks on the real screen with this version, and a real voice with an accent.
+
+## The version before that
+
 **Freefall can be set up and used by voice alone. In one complete run of all 116 on-screen cases on one version, 108 came out right.** The complete run before that had 107.
 
 After that run, code was repaired once more. On the repaired version only the failed cases were repeated, not all 116.

@@ -42,6 +42,8 @@ DEFAULTS = {
     "model": "smart", "mode": "drive", "topmost": True, "takeover": "pause", "strict": False,
     "voice_autorun": False, "redact_typing": False, "log_runs": False, "auto_background": True,
     "max_edge_fast": 1024, "max_edge_smart": 1024, "max_turns": 14, "seconds": 240, "router": True,
+    "voice_replies": False,     # answers are read, not heard
+    "eyes": True,               # the AI sees the screen and decides what is meant. False: the planner that knows words only, and its fixed rules
 }
 
 
@@ -146,7 +148,7 @@ class Dialog(Voiced, QDialog):
         round_corners(self)
 
 
-# Whisper on this PC listens for all of them, and only the words are sent. With that turned off, Azure Whisper listens
+# The speech model on this PC listens for all of them, and only the words are sent. With that turned off, Azure Whisper listens
 # for Foundry and Gemini Live for the others. Single recordings always go to the provider.
 VOICE_PROVIDERS = ("gemini", "foundry", "openai")
 VOICE_HINT = "Open Notepad. Open Gmail in Edge. Open YouTube Music in Edge. Calculator, File Explorer, new tab."
@@ -716,7 +718,11 @@ class Runtime(QWidget):
             return False
         drive = desk_mode == "drive"
         attached = mode=="Cloud" and not drive and self.share.isChecked()
-        previous = self.continuation_for(text) if drive else None
+        seeing = drive and "--see" in extra         # the model that sees the screen gets the words as they are, and finds the way out of a closed window itself
+
+        def closed():
+            return "" if seeing and winutil.input_desktop().lower() == "default" else self.untouchable(text if drive else "")
+        previous = self.continuation_for(text) if drive and not seeing else None
         if previous:
             from ffdrive.intent import fill_answer
             text = fill_answer(previous[0], previous[1], text)
@@ -732,7 +738,7 @@ class Runtime(QWidget):
             self.prev_fg = next((w.hwnd for w in app_windows(os.getpid()) if not user32.IsIconic(w.hwnd) and not winutil.protected_reason(w)), 0)
         original_focus = self.prev_fg
         source = winutil.info(original_focus) if original_focus else None
-        if why := self.untouchable(text if drive else ""):
+        if why := closed():
             self.note(why, "warn")
             return True
 
@@ -800,7 +806,7 @@ class Runtime(QWidget):
             return True
         self.track_foreground()
         source = winutil.info(original_focus) if original_focus else None
-        if self.prev_fg != original_focus or original_focus and not source or self.untouchable(text if drive else ""):
+        if not seeing and (self.prev_fg != original_focus or original_focus and not source) or closed():
             self.note("The active window changed. Run the request again.", "warn")
             return True
         if drive:
@@ -1098,7 +1104,7 @@ class Runtime(QWidget):
     def watch_task(self, p, args):
         """End a task process that takes too long. A task inside apps may take long, as long as it reports something."""
         self.alive = began = time.monotonic()
-        most, silence = (900, 120) if "--inside" in args else (max(1, int(self.s["seconds"])) + 10, float("inf"))
+        most, silence = (3660, 120) if "--see" in args else (900, 120) if "--inside" in args else (max(1, int(self.s["seconds"])) + 10, float("inf"))
 
         def check():
             if self.task is not p or p.poll() is not None:
@@ -1299,11 +1305,10 @@ class Runtime(QWidget):
 
     def say(self, text, limit=300):
         """Show it and say it. With other people around only what is harmless is spoken."""
-        if self.s.get("quiet"):
+        if self.s.get("quiet") and self.s.get("voice_replies"):
             self.handsfree.panel.present(text, True)
-            text = "It is on the screen."
-            if self.listener.wanted and self.s.get("voice_replies", True):
-                self.listener.voice.say(text)
+            if self.listener.wanted:
+                self.listener.voice.say("It is on the screen.")
         else:
             self.listener.tell(text, limit)
 

@@ -37,9 +37,9 @@ EDGE = winutil.Window(77, "Sign in", "Chrome_WidgetWin_1", 218, "msedge.exe", (0
 
 class Node:
     """One thing on the screen."""
-    def __init__(self, kind, name="", *inside, value="", hidden=False, enabled=True, seen=True, readonly=False, focused=False, act=None):
+    def __init__(self, kind, name="", *inside, value="", hidden=False, enabled=True, seen=True, readonly=False, focused=False, act=None, rect=(10, 10, 200, 30)):
         self.kind, self.name, self.inside, self.value, self.hidden = kind, name, list(inside), value, hidden
-        self.enabled, self.seen, self.readonly, self.focused, self.act, self.parent = enabled, seen, readonly, focused, act, None
+        self.enabled, self.seen, self.readonly, self.focused, self.act, self.parent, self.rect = enabled, seen, readonly, focused, act, None, rect
 
     def all(self, parent=None):
         self.parent = parent
@@ -50,6 +50,9 @@ class Node:
 
 def field(name="", **more): return Node(vault.EDIT, name, **more)
 def hidden(name="Password", **more): return Node(vault.EDIT, name, hidden=True, **more)
+def boxes(n=6, name="", gap=12, wide=44, high=48, **more):
+    """A field for each digit of a code, side by side. `name` may hold the number of the box. After the third one there may be more space."""
+    return [Node(vault.EDIT, name.format(i + 1), rect=(100 + i * (wide + gap) + (more.get("half", 0) if i > 2 else 0), 300, wide, high), **{k: v for k, v in more.items() if k != "half"}) for i in range(n)]
 def button(name, act=None, **more): return Node(vault.BUTTON, name, act=act, **more)
 def document(address, *inside, **more): return Node(vault.DOCUMENT, "Page", *inside, value=address, **more)
 
@@ -70,7 +73,7 @@ class Page(vault.Page):
     def prop(self, el, number):
         self.looks += 1
         return {vault.KIND: el.kind, vault.NAME: el.name, vault.VALUE: "•" * len(el.value) if el.hidden else el.value, vault.PASSWORD: el.hidden, vault.ENABLED: el.enabled,
-                vault.OFFSCREEN: not el.seen, vault.RECT: (0, 0, 900, 700) if el.kind == vault.DOCUMENT else (10, 10, 200, 30), vault.READONLY: el.readonly, vault.KEYBOARD: el.focused, vault.PID: self.win.pid}[number]
+                vault.OFFSCREEN: not el.seen, vault.RECT: (0, 0, 900, 700) if el.kind == vault.DOCUMENT else el.rect, vault.READONLY: el.readonly, vault.KEYBOARD: el.focused, vault.PID: self.win.pid}[number]
 
     def put(self, el, text):
         el.value = text[:self.limit]
@@ -130,6 +133,19 @@ class Storage(Quick):
                 vault.load(self.path, key)
             self.assertNotIn(SECRET, repr(caught.exception))
             self.assertEqual(self.path.read_bytes(), bad)
+
+    def test_a_file_that_is_looked_at_for_a_moment_is_saved_all_the_same(self):
+        """The virus scanner opens a new file right away."""
+        vault.save(self.path, [Login(SITE, password="old")])
+        looking = open(self.path, "rb")
+        threading.Timer(.15, looking.close).start()
+        vault.save(self.path, [Login(SITE, password=SECRET)])
+        self.assertEqual(vault.load(self.path)[0].password, SECRET)
+
+    def test_a_file_that_stays_closed_is_said(self):
+        vault.save(self.path, [Login(SITE, password="old")])
+        with open(self.path, "rb"), patch.object(vault.time, "sleep", lambda _: None):
+            self.assertRaises(PermissionError, vault.save, self.path, [])
 
     def test_an_interrupted_save_leaves_the_old_file(self):
         vault.save(self.path, [Login(SITE, password=SECRET)])
@@ -283,6 +299,46 @@ class Fill(Quick):
                 ("no field for a code", [document(good, field("Postal code"), field("Promo code"), field("Card security code"))], dict(what="code", text="482913"), [])):
             with self.subTest(name):
                 self.assertEqual(self.fill(*inside, **more)[0], want)
+
+    def test_a_box_for_each_digit(self):
+        good, digits = self.good, list("482913")
+        for name, row in (("without names", boxes()), ("numbered", boxes(name="Digit {} of 6")), ("called code", boxes(name="Verification code, character {}")), ("hidden like a password", boxes(hidden=True)),
+                          ("in two halves", boxes(half=40)), ("close together", boxes(gap=0)), ("narrow", boxes(wide=30, high=50))):
+            with self.subTest(name):
+                done, result = self.fill(document(good, field("Search"), *row, button("Verify")), what="code", text="482913")
+                self.assertEqual((done, result["summary"]), (digits, "Filled in."))
+        self.assertEqual(self.fill(document(good, *boxes(4)), what="code", text="4829")[0], list("4829"))
+
+    def test_what_is_no_row_of_boxes_for_a_code(self):
+        good, column = self.good, [Node(vault.EDIT, "", rect=(100, 100 + 60 * n, 44, 48)) for n in range(6)]
+        for name, row in (("three are a date", boxes(3)), ("wide ones", boxes(wide=120)), ("a card", boxes(4, name="Card number, part {}")), ("below each other", column), ("too many", boxes(12)), ("one of them is in another frame", [*boxes()[:3], document(good, *boxes()[3:])])):
+            with self.subTest(name):
+                self.assertEqual(self.fill(document(good, *row), what="code", text="482913")[0], [])
+
+    def test_boxes_that_take_another_number_of_digits_stay_empty(self):
+        done, result = self.fill(document(self.good, *boxes(4)), what="code", text="482913")
+        self.assertEqual((done, result["status"], result["seen"]), ([], "blocked", "size"))
+
+    def test_boxes_are_no_password_and_no_user_name(self):
+        page = Page(document(self.good, field("Email"), hidden(), *boxes(hidden=True)))
+        self.assertEqual([[el.name for el in page.wanted(what)] for what in ("user", "password")], [["Email"], ["Password"]])
+        with patch.object(vault, "opened", contextmanager(lambda win: (yield page))):
+            seen = vault.look(EDGE)
+        self.assertEqual((seen["passwords"], seen["code"], seen["digits"]), (1, True, 6))
+        page.show(document(self.good, field("Code")))
+        with patch.object(vault, "opened", contextmanager(lambda win: (yield page))):
+            self.assertEqual([vault.look(EDGE)[name] for name in ("code", "digits")], [True, 0])
+
+    def test_a_page_that_sends_the_code_by_itself(self):
+        """There is no button to press then, and the boxes are gone."""
+        page = Page(document(self.good, *boxes()))
+        def put(el, text):
+            Page.put(page, el, text)
+            if len(page.done) == 6:
+                page.show(document("https://example.com/home"))
+        with patch.object(page, "put", put):
+            result = vault.fill(page, Login(SITE), "code", lambda: True, "482913")
+        self.assertEqual((result["status"], result["seen"]), ("done", "in"))
 
     def test_a_program_gets_only_its_own_login(self):
         app = winutil.Window(5, "App", "", 6, "app.exe", (0, 0, 9, 9))
@@ -519,9 +575,9 @@ if H:
 
     class Site(Page):
         """A pretend website that knows its password."""
-        def __init__(self, kind="one", password=SECRET, code="", limit=99, address="https://example.com/login", user=""):
+        def __init__(self, kind="one", password=SECRET, code="", limit=99, address="https://example.com/login", user="", digits=0, late=0):
             super().__init__(limit=limit, bar=address.split("//")[1])
-            self.kind, self.password, self.code, self.address, self.user = kind, password, code, address, user
+            self.kind, self.password, self.code, self.address, self.user, self.digits, self.late = kind, password, code, address, user, digits, late
             getattr(self, kind)()
 
         def values(self): return [n.value for n in self.search(vault.EDIT)[1:]]
@@ -536,8 +592,14 @@ if H:
             self.show(document(self.address, field("Email"), button("Next", lambda: self.show(document(self.address + "/2", hidden(), button("Sign in", send))))))
 
         def asks(self):
-            def send(): self.home() if self.values()[-1] == self.code else self.asks()
-            self.show(document(self.address + "/code", field("Verification code"), button("Verify", send)))
+            def send(): self.home() if "".join(self.values()[-(self.digits or 1):]) == self.code else self.asks()
+            self.show(document(self.address + "/code", *(boxes(self.digits) if self.digits else [field("Verification code")]), *[] if self.late else [button("Verify", send)]))
+
+        def put(self, el, text):
+            """With `late` the page has no button: it sends the code by itself, that many looks after the last box is full."""
+            super().put(el, text)
+            if self.late and len(self.values()) == self.digits and all(self.values()):
+                threading.Timer(self.late, self.home).start()
 
         def new(self):
             def send():
@@ -695,6 +757,30 @@ if H:
             self.assertEqual(self.asked, [])
             self.clean("482913", "48, 29", "forty-eight", SECRET)
 
+        def test_a_code_for_a_row_of_boxes(self):
+            for late in (0, .001, .05):
+                with self.subTest(late=late):
+                    self.site = Site(code="482913", digits=6, late=late)
+                    self.keep()
+                    self.assertIn("It wants a code.", self.talk("Log me in."))
+                    self.assertIn("I heard five digits. It should be six.", self.talk("48, 29, 1."))
+                    said = self.talk("48, 29, 13.")
+                    self.assertIn("Six digits. Filled in.", said)
+                    self.assertIn("signed in", said)
+                    self.assertEqual([text for _, text in self.site.done[-6:]], list("482913"))
+                    self.clean("482913", "48, 29", SECRET)
+
+        def test_a_code_of_another_length(self):
+            self.site = Site("asks", code="4829", digits=4)
+            self.assertIn("It wants a code.", self.talk("Read in the code."))
+            self.assertIn("I heard six digits. It should be four.", self.talk("48, 29, 13."))
+            self.assertIn("Four digits. Filled in.", self.talk("48, 29."))
+            self.site = Site("asks", code="48291357")            # one field does not tell how many it takes: the same again counts
+            self.talk("Read in the code.")
+            self.assertIn("I heard eight digits. It should be six.", self.talk("48, 29, 13, 57."))
+            self.assertIn("Eight digits. Filled in.", self.talk("48, 29, 13, 57."))
+            self.clean("48291357", "48, 29")
+
         def test_an_authenticator_in_the_vault_answers_itself(self):
             self.site = Site(code="287082")
             self.keep(Login(SITE, user="asha", password=SECRET, totp="GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"))
@@ -767,6 +853,10 @@ if H:
                 self.assertNotIn(name, " ".join(self.shown).lower())
             self.talk("Yes.", "Kilo, kilo.", "Done.")
             self.assertEqual(self.kept()[0].user, "asha@example.com")
+
+        def test_a_correction_that_is_written_as_an_address_is_taken_at_once(self):
+            self.talk("Save a login.", "Usher@example.com.")
+            self.assertIn("a s h a at example dot com", self.talk("No, asha@example.com."))
 
         def test_help_and_wait_are_no_user_names(self):
             self.assertIn("What's the user name?", self.talk("Save a login."))

@@ -115,6 +115,18 @@ class Gate:
         filled = self.do("code", text="482913")
         point("the code is filled in and accepted", filled["status"] == "done" and self.do("submit").get("seen") == "in", filled["summary"])
 
+    def with_boxes(self):
+        for alone, name in ((False, "with a button"), (True, "sent by itself")):
+            self.show("signin", code="482913", boxes=True, alone=alone)
+            self.do("user"), self.do("password")
+            sent, look = self.do("submit"), vault.look(self.window())
+            point(f"a box for each digit, {name}: the row is seen", (sent.get("seen"), sent.get("digits"), look["code"], look["digits"]) == ("code", 6, True, 6), f"{sent.get('seen')} {sent.get('digits')} {look['digits']}")
+            if not alone:
+                point("a code of four digits is not filled into six boxes", self.do("code", text="4829").get("seen") == "size")
+            filled = self.do("code", text="482913")
+            last = filled if filled.get("seen") else self.do("submit", had="code")
+            point(f"a box for each digit, {name}: accepted", (filled["status"], last.get("seen"), self.town.state["signin"]["inside"]) == ("done", "in", True), f"{filled['summary']} {filled.get('ms')} ms, {last.get('seen')} {last.get('ms')} ms")
+
     def wrong_password(self):
         self.show("signin", password="something-else-1")
         self.do("user"), self.do("password")
@@ -173,7 +185,7 @@ with tempfile.TemporaryDirectory(prefix="ffgate-", ignore_cleanup_errors=True) a
     gate = None
     try:
         gate = Gate(folder)
-        for check in (gate.one_page, gate.two_pages, gate.with_code, gate.wrong_password, gate.too_long, gate.changing, gate.refused, gate.address_bar):
+        for check in (gate.one_page, gate.two_pages, gate.with_code, gate.with_boxes, gate.wrong_password, gate.too_long, gate.changing, gate.refused, gate.address_bar):
             try:
                 check()
             except Exception as problem:        # the text of an error may hold what was filled in

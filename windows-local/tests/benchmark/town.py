@@ -14,7 +14,7 @@ test can see what was done without looking at the screen. All people, messages, 
   shop      slow=8 (seconds until the goods appear), dead (they never do), toast="Desk lamp" (a notice covers its button for 6 s),
             price=159 (what the thing costs once it is in the cart)
 
-Sign-in pages, for signing in by voice: signin (`steps`, `code`, `longest`), change (a new password), framed (the box
+Sign-in pages, for signing in by voice: signin (`steps`, `code`, `longest`, `boxes`: one for each digit of the code, `alone`: it is sent without a button), change (a new password), framed (the box
 comes from another port). What is typed there is compared and forgotten: the log only says whether it was right.
 """
 import copy
@@ -52,7 +52,7 @@ START = dict(
     notes=dict(text=""),
     settings={"Weekly summary": False, "Reminder": "10 minutes before", "Show done items": True, "Sort by": "Date added"},
     visit=dict(booked=[]),
-    signin=dict(user="mira", password="paper-lantern-42", steps=1, code="", longest=0, tries=0, inside=False, changed=0),
+    signin=dict(user="mira", password="paper-lantern-42", steps=1, code="", boxes=False, alone=False, longest=0, tries=0, inside=False, changed=0),
     fault={})
 CHOICES = {"Reminder": ["None", "10 minutes before", "1 hour before", "1 day before"], "Sort by": ["Date added", "Name"]}
 FIRST = ["Ada", "Bruno", "Carla", "Deepa", "Emil", "Farah", "Goran", "Hema", "Ivo", "Jana"]
@@ -142,6 +142,11 @@ ENTRY = """<!doctype html><html lang=en><meta charset=utf-8><title>{title}</titl
 USER = '<label for=user>User name</label><input id=user name=user autocomplete=username value="{user}">'
 PASSWORD = '<label for=password>Password</label><input id=password name=password type=password autocomplete=current-password{longest}>'
 CODE = '<label for=code>Verification code</label><input id=code name=code inputmode=numeric autocomplete=one-time-code maxlength=6>'
+# Many pages have a field for each digit. The cursor goes on by itself, and the last digit may send the code.
+BOX = '<input class=box name=digit maxlength=1 inputmode=numeric autocomplete=off aria-label="Digit {}" style="width:44px;height:48px;text-align:center;padding:0">'
+BOXES = """<p>Enter the code that we sent you</p><div style="display:flex;gap:10px">{boxes}</div><input type=hidden name=code><script>
+ const every=[...document.querySelectorAll('.box')],whole=document.querySelector('[name=code]');
+ every.forEach((x,n)=>x.addEventListener('input',()=>{{whole.value=every.map(y=>y.value).join('');if(x.value&&every[n+1])every[n+1].focus();if({alone}&&every.every(y=>y.value))setTimeout(()=>document.forms[0].submit(),150)}}))</script>"""
 CHANGE = ('<label for=old>Current password</label><input id=old name=old type=password autocomplete=current-password><label for=new>New password</label><input id=new name=new type=password '
           'autocomplete=new-password{longest}><label for=again>New password again</label><input id=again name=again type=password autocomplete=new-password{longest}>')
 # Somebody else signs in, or the person does: the page that sent them here comes back by itself.
@@ -324,10 +329,14 @@ class Town:
             return ENTRY.format(title=head, css=CSS, head=head, body="<h2>You are signed in</h2>")
         fields = {"password": PASSWORD, "code": CODE, "change": CHANGE}.get(path) or USER + PASSWORD * (me["steps"] == 1 or path == "inner")
         button = "Change password" if path == "change" else "Next" if path == "signin" and me["steps"] == 2 else "Sign in"
+        send = f"<span></span><button type=submit>{button}</button>"
+        if path == "code" and me["boxes"]:
+            fields = BOXES.format(boxes="".join(BOX.format(n + 1) for n in range(len(me["code"]))), alone="true" if me["alone"] else "false").replace("{", "{{").replace("}", "}}")
+            send = "" if me["alone"] else send
         if path == "change":
             title, told = "Change your password - Paper Mail", told or ("<p role=status>Your password is changed.</p>" if me["changed"] else "")
         return ENTRY.format(title=title, css=CSS, head=head, body=f"<h2>{title.split(' - ')[0]}</h2><form method=post action=/{path}>{fields.format(user=me.get('given', ''), longest=longest)}{told}"
-                            f"<span></span><button type=submit>{button}</button></form>{BACK % self.turn if self.did('sent away') else ''}")
+                            f"{send}</form>{BACK % self.turn if self.did('sent away') else ''}")
 
     def enter(self, path, sent):
         """A sign-in form was sent. Returns the next page. Nothing that was typed is kept, but for the user name."""

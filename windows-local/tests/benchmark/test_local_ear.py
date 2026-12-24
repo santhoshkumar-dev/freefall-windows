@@ -1,7 +1,7 @@
-"""The ear on this PC, with a fake microphone, a fake pause detector and a fake Whisper. No sound is played or recorded.
+"""The ear on this PC, with a fake microphone, a fake pause detector and a fake speech model. No sound is played or recorded.
 
-Only `Noise` uses the real pause detector and the small model, on the processor alone. It is left out where they are not
-installed; FREEFALL_ROOT may name the folder that holds `models` and `whisper`.
+Only `Noise` uses the real pause detector and the real model. It is left out where they are not installed. What the model
+is asked, and what is made of its answers, is in test_qwen_ear.py.
 
   app/brain/python/python.exe -B tests/benchmark/test_local_ear.py
 """
@@ -9,7 +9,6 @@ import array
 import io
 import json
 import math
-import os
 import random
 import sys
 import tempfile
@@ -22,7 +21,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from ffdesk import silero
-from ffdrive import local_ear as L
+from ffdrive import local_ear as L, qwen_ear as Q
 
 VOICE, QUIET = b"\1\20" * (L.FRAME // 2), bytes(L.FRAME)
 LOW = b"\1\2" * (L.FRAME // 2)       # an eighth as loud
@@ -58,7 +57,7 @@ class Ears(unittest.TestCase):
         return events
 
     @staticmethod
-    def phrase(voice=8, quiet=L.PAUSE): return [VOICE] * voice + [QUIET] * quiet
+    def phrase(voice=4, quiet=L.PAUSE): return [VOICE] * voice + [QUIET] * quiet
 
     def finals(self, events): return [text for kind, text, _ in events if kind == "final"]
 
@@ -67,7 +66,7 @@ class Ears(unittest.TestCase):
         self.assertEqual(self.finals(events), ["Open Paint."])
         order = [kind for kind, *_ in events if kind != "partial"]
         self.assertEqual(order, ["hearing", "quiet", "final"])
-        self.assertEqual(next(at for kind, _, at in events if kind == "final"), 5 + 8 + L.PAUSE - 1, "with the last quiet frame, not later")
+        self.assertEqual(next(at for kind, _, at in events if kind == "final"), 5 + 4 + L.PAUSE - 1, "with the last quiet frame, not later")
         self.assertEqual(len(self.jobs), 1, "read once, at the first short pause")
 
     def test_stop_does_not_wait_for_the_end_of_the_phrase(self):
@@ -81,11 +80,11 @@ class Ears(unittest.TestCase):
         self.assertEqual(self.finals(events), ["Stop.", "Open Edge."])
 
     def test_a_short_pause_inside_a_sentence_does_not_cut_it(self):
-        events = self.run_ear([VOICE] * 6 + [QUIET] * 3 + self.phrase(6), ("Open Notepad.", .9), ("Open Notepad and note milk.", .9))
+        events = self.run_ear([VOICE] * 4 + [QUIET] * 3 + self.phrase(4), ("Open Notepad.", .9), ("Open Notepad and note milk.", .9))
         self.assertEqual(self.finals(events), ["Open Notepad and note milk."])
 
     def test_an_unfinished_sentence_gets_more_time(self):
-        events = self.run_ear([VOICE] * 6 + [QUIET] * (L.PAUSE + 3) + self.phrase(6),
+        events = self.run_ear([VOICE] * 4 + [QUIET] * (L.PAUSE + 3) + self.phrase(4),
                               ("Open Notepad and", .9), ("Open Notepad and note milk.", .9))
         self.assertEqual(self.finals(events), ["Open Notepad and note milk."])
         self.assertEqual(self.finals(self.run_ear(self.phrase(6, L.WAIT), ("Open Notepad and", .9))), ["Open Notepad and"])
@@ -108,7 +107,7 @@ class Ears(unittest.TestCase):
         self.assertEqual([t for k, t in events if k == "final"], ["one", "two"])
 
     def test_noise_is_not_a_command(self):
-        for noise in (("", 0), ("Thank you.", .8), ("you", .6), (". . .", .7), ("Open Edge.", .2)):
+        for noise in (("", 0), (". . .", .7), ("Open Edge.", .2)):
             events = self.run_ear(self.phrase(4), noise)
             self.assertEqual(self.finals(events), [], noise)
             self.assertIn("nothing", [kind for kind, *_ in events], noise)
@@ -143,11 +142,11 @@ class Ears(unittest.TestCase):
         self.assertEqual(self.finals(self.run_ear(self.phrase() + [self.later(20)] + far, *two)), ["Add salt.", "Open Paint."])
 
     def test_a_longer_pause_for_somebody_who_speaks_slowly(self):
-        slow = [VOICE] * 6 + [QUIET] * 12 + [VOICE] * 6
+        slow = [VOICE] * 4 + [QUIET] * 12 + [VOICE] * 4
         answers = ("Write to Asha.", .9), ("Write to Asha that I am late.", .9)
         self.assertEqual(self.finals(self.run_ear(slow + [QUIET] * 15, *answers, pause=15)), ["Write to Asha that I am late."])
         self.assertEqual(len(self.finals(self.run_ear(slow + [QUIET] * 15, *answers))), 2, "without it the sentence is cut")
-        self.assertEqual(self.finals(self.run_ear([VOICE] * 6 + [QUIET] * 18 + self.phrase(6, 15), ("Write to", .9), ("Write to Asha.", .9), pause=15)), ["Write to Asha."])
+        self.assertEqual(self.finals(self.run_ear([VOICE] * 4 + [QUIET] * 18 + self.phrase(4, 15), ("Write to", .9), ("Write to Asha.", .9), pause=15)), ["Write to Asha."])
         events = self.run_ear(self.phrase(4, 9), ("Stop.", .9), pause=40)
         self.assertEqual(self.finals(events), ["Stop."], "stop never waits")
 
@@ -160,14 +159,50 @@ class Ears(unittest.TestCase):
         self.assertEqual([t for k, t, _ in events if k == "partial"][:2], ["Please research", "Please research black"])
         self.assertEqual(self.finals(events), ["Please research black holes."])
 
+    def test_the_first_words_are_read_after_half_a_second(self):
+        events = self.run_ear([VOICE] * 15 + [QUIET] * L.PAUSE, ("Please", .9), ("Please research", .9), ("Please research black holes.", .9))
+        self.assertEqual([(text, at) for kind, text, at in events if kind == "partial"][:2], [("Please", 6), ("Please research", 11)])
+
+    def test_a_slow_ear_looks_less_often(self):
+        """What is read while somebody talks on must not keep the end of the phrase waiting."""
+        ear = L.Ear(Detector(), lambda *a, **k: None)
+        phrase = L.Phrase([VOICE])
+        phrase.voiced = 9
+        ear.todo.append(phrase)
+        for took, frames, looks in ((.2, 5, False), (.2, 7, True), (1.0, 20, False), (1.0, 31, True)):
+            with self.subTest(took=took, frames=frames):
+                ear.took, phrase.frames = took, [VOICE] * (1 + frames)
+                self.assertEqual(ear.job() is phrase, looks)
+
     def test_a_very_long_phrase_goes_on_as_the_next_one(self):
         events = self.run_ear([VOICE] * (L.LONGEST + 20) + [QUIET] * L.PAUSE)
         self.assertEqual(len(self.finals(events)), 2)
         self.assertLessEqual(max(n for n, _ in self.jobs), L.LONGEST + L.LEAD)
 
+    def test_a_long_phrase_is_cut_where_somebody_breathes(self):
+        breath = [QUIET] * 3
+        events = self.run_ear([VOICE] * 100 + breath + [VOICE] * 120 + breath + [VOICE] * 30 + [QUIET] * L.PAUSE)
+        self.assertEqual([at for kind, _, at in events if kind == "quiet"], [100 + 3 + 120 + 1, 100 + 3 + 120 + 3 + 30 + L.PAUSE - 1])
+        self.assertEqual(len(self.finals(events)), 2)
+
     def test_names_on_screen_are_read_when_somebody_starts_to_talk(self):
         self.run_ear(self.phrase(), names=lambda: ["Asha Rao", "Ravi"])
         self.assertEqual(["Asha Rao", "Ravi"], self.jobs[0][1])
+
+    def test_the_last_look_always_knows_the_names(self):
+        """However long the phrase is: a look while somebody still talks may cover all of it, but it is only for show."""
+        for frames in range(2, 3 * L.PEEK):
+            events = self.run_ear(self.phrase(frames), names=lambda: ["Asha Rao"])
+            self.assertEqual((self.jobs[-1][1], len(self.finals(events))), (["Asha Rao"], 1), f"{frames} frames")
+
+    def test_a_page_that_tells_its_names_only_when_asked_twice(self):
+        answers = [["Guest profile"], ["Guest profile", "Asha Rao", "Noor"]]
+        self.run_ear([VOICE] * 6 + [lambda ear: time.sleep(L.ONCE_MORE + .1)] + [QUIET] * L.PAUSE, names=lambda: answers.pop(0) if len(answers) > 1 else answers[0])
+        self.assertIn("Noor", self.jobs[-1][1])
+
+    def test_a_look_at_half_a_sentence_does_not_take_time_for_names(self):
+        self.run_ear([VOICE] * (L.PEEK * 2 + 3) + [QUIET] * L.PAUSE, names=lambda: ["Asha Rao"])
+        self.assertEqual([list(names) for _, names in self.jobs], [[], [], ["Asha Rao"]])
 
     def test_a_closed_microphone_drops_the_phrase(self):
         self.assertEqual(self.finals(self.run_ear([VOICE] * 6)), [])
@@ -177,20 +212,34 @@ class Worker(unittest.TestCase):
     """The whole worker process, with a stand-in for the models."""
 
     def run_main(self, read, *args, make=None, frames=[VOICE] * 6 + [QUIET] * 9):
-        class Whisper:
-            fast = False
-            def __init__(self, small): self.read = read
+        class Model:
+            def __init__(model, slow): model.read, self.slow = read, slow
+            def close(model): pass
         with tempfile.TemporaryFile("w+", encoding="utf-8") as out:
             class Slow(io.BytesIO):
                 def read(self, size):
                     time.sleep(.01)
                     return super().read(size)
             stdin = SimpleNamespace(buffer=Slow(b"".join(frames)))
-            with patch.object(L, "Whisper", make or Whisper), patch.object(silero, "Silero", Detector), patch.object(sys, "argv", ["ear", "0", *args]), \
+            with patch.object(L, "Qwen", make or Model), patch.object(silero, "Silero", Detector), patch.object(sys, "argv", ["ear", "0", *args]), \
                     patch.object(sys, "stdin", stdin), patch.object(sys, "stdout", out):
                 L.main()
             out.seek(0)
             return [json.loads(line) for line in out]
+
+    def test_a_model_that_loads_for_long_says_that_it_is_still_at_it(self):
+        class Late:
+            def __init__(self, slow): time.sleep(.35)
+            def close(self): pass
+        with patch.object(L, "BEAT", .1):
+            events = [event["event"] for event in self.run_main(None, make=Late, frames=[QUIET])]
+        self.assertGreaterEqual(events.count("loading"), 2)
+        self.assertEqual(events[-1], "ready", "and nothing after that")
+
+    def test_with_the_processor_when_the_graphics_card_failed(self):
+        for args, slow in ((("--words", "x"), False), (("--words", "x", "--processor"), True)):
+            self.run_main(lambda pcm, names: ("", 0), *args)
+            self.assertEqual(self.slow, slow)
 
     def test_whatever_goes_wrong_is_told(self):
         def broken(pcm, names):
@@ -200,10 +249,10 @@ class Worker(unittest.TestCase):
         self.assertNotIn("private", event["text"])
 
     def test_a_missing_model_is_told_in_plain_words(self):
-        with tempfile.TemporaryDirectory() as empty, patch.object(L, "ROOT", Path(empty)):
-            events = self.run_main(None, make=REAL)
-        self.assertEqual([event["event"] for event in events], ["error"])
-        self.assertEqual(events[0]["text"], "The speech model is missing. Somebody has to run the set-up.")
+        with tempfile.TemporaryDirectory() as empty, patch.object(Q, "ROOT", Path(empty)):
+            events = self.run_main(None, make=Q.Qwen)
+        self.assertEqual([event["event"] for event in events if event["event"] != "loading"], ["error"])
+        self.assertEqual(events[-1]["text"], "The speech model is missing. Somebody has to run the set-up.")
 
     def test_a_code_read_out_arrives(self):
         self.assertIn(dict(event="final", text="482 913."), self.run_main(lambda pcm, names: ("482 913.", .9)))
@@ -229,25 +278,8 @@ class Hints(unittest.TestCase):
             file.write_bytes(b"\xff\xfe\x00")
             self.assertEqual(L.own_words(str(file)), [])
 
-    def test_names_on_the_screen_and_own_words_both_find_room(self):
-        text = L.hints(["Asha Rao"], ["Kaveen"]).decode()
-        self.assertLess(text.index("Open Asha Rao."), text.index("Kaveen"))
-        full = L.hints([f"Person Number{n}" for n in range(25)], [f"Longword{n}" for n in range(60)]).decode()
-        self.assertLessEqual(len(full), L.ROOM)
-        self.assertIn("Open Person Number0.", full)
-        self.assertIn("Longword59", full)
-        self.assertNotIn("Kaveen", L.hints([], []).decode())
 
-    def test_half_an_emoji_in_a_name_harms_nobody(self):
-        self.assertIn(b"Asha", L.hints(["Asha \ud83d", "a\0b"], ["Ravi \ud83d"]))
-        self.assertNotIn(b"\0", L.hints(["a\0b"], []))
-
-
-ROOT = Path(os.environ.get("FREEFALL_ROOT") or L.ROOT)
-REAL = L.Whisper
-
-
-@unittest.skipUnless(all((ROOT / name).exists() for name in ("whisper/Release/whisper.dll", "models/ggml-base.bin", "models/ggml-silero-v6.2.0.bin")), "the small model is not installed")
+@unittest.skipUnless(all(path.exists() for path in (*Q.files(), silero.FOLDER / "whisper.dll", silero.MODEL)), "the speech model is not installed")
 class Noise(unittest.TestCase):
     def sound(self, seconds):
         """A room without a voice: a fan, hiss, mains hum, typing, a door, a squeaking chair, a phone that rings."""
@@ -271,36 +303,34 @@ class Noise(unittest.TestCase):
             out.append(max(-32768, min(32767, int(value))))
         return out.tobytes()
 
+    @classmethod
+    def setUpClass(cls):
+        cls.model = Q.Qwen()
+        cls.addClassCleanup(cls.model.close)
+
     def test_two_minutes_of_noise_are_no_command(self):
-        """It is the pause detector that keeps this out. Given the same noise directly, the small model writes "Search YouTube."."""
+        """The pause detector keeps most of it out."""
         events, pcm = [], self.sound(120)
-        with patch.object(L, "ROOT", ROOT):
-            whisper = L.Whisper(small=True)
-        ear = L.Ear(silero.Silero(ROOT / "models/ggml-silero-v6.2.0.bin"), lambda kind, **more: events.append((kind, more.get("text"))))
-        with patch.object(L, "own_words", return_value=["Kaveen", "Asha Rao"]):
-            writer = threading.Thread(target=ear.work, args=(whisper.read,), daemon=True)
-            writer.start()
-            for at in range(0, len(pcm), L.FRAME):
-                ear.feed(pcm[at:at + L.FRAME])
-                ear.rest(30)
-            ear.close()
-            writer.join(5)
+        ear = L.Ear(silero.Silero(), lambda kind, **more: events.append((kind, more.get("text"))), lambda: ["Asha Rao", "Settings", "Library"])
+        writer = threading.Thread(target=ear.work, args=(self.model.read,), daemon=True)
+        writer.start()
+        for at in range(0, len(pcm), L.FRAME):
+            ear.feed(pcm[at:at + L.FRAME])
+            ear.rest(30)
+        ear.close()
+        writer.join(5)
         self.assertEqual([event for event in events if event[0] == "final"], [])
+
+    def test_noise_that_reaches_the_model_is_nothing_either(self):
+        pcm = self.sound(60)
+        for at in range(0, 60, 5):
+            self.assertEqual(self.model.read(pcm[at * 32000:(at + 2) * 32000], ["Asha Rao", "Settings", "Library"]), ("", 0.0), f"second {at}")
 
 
 class Words(unittest.TestCase):
     def test_numbers_are_words_too(self):
         for text, sure, meant in (("482 913.", .9, True), ("4 8 2 9", .4, True), ("7.", .9, True), ("12", .8, True), ("7.", .4, False), ("...", .9, False), ("", .9, False)):
             self.assertEqual(L.meant(text, sure), meant, (text, sure))
-
-    def test_a_phrase_that_whisper_repeats_is_written_once(self):
-        for heard, seconds, meant in (("Stop. Stop. Stop. Stop", .4, "Stop."), ("Go back. Go back.", .6, "Go back."),
-                                      ("Skip that step. Skip that", .9, "Skip that step."), ("Close this tab. Close this tab. Close", 1.0, "Close this tab."),
-                                      ("Okay. Okay.", .4, "Okay."),
-                                      ("Scroll down. Scroll down.", 1.9, "Scroll down. Scroll down."),       # really said twice
-                                      ("Open Edge. Open Notepad.", 1.6, "Open Edge. Open Notepad."), ("No, not that one.", .9, "No, not that one."),
-                                      ("", .4, "")):
-            self.assertEqual(L.once(heard, seconds), meant)
 
     def test_which_sentences_are_unfinished(self):
         for text in ("Open Notepad and", "Research the", "Write milk, eggs,", "Send it to", "Open Notepad and then"):
@@ -313,6 +343,33 @@ class Words(unittest.TestCase):
                                                    ("12:45", 50020), ("https://example.org/a?b=c", 50005), ("The whole long paragraph of a page that nobody would ever call by its name", 50005),
                                                    ("Settings", 50005), ("", 50000), ("PIN 4471", 50000), ("Minimize", 50000))]
         self.assertEqual(L.names_of(rows), ["Asha Rao", "Kaveen Anna", "Settings"])
+
+    def test_titles_of_songs_and_films_are_names_too(self):
+        rows = [dict(title=t, kind=50000) for t in ("Play Kitna Pyaara Tujhe Rabne Banaya", "Kitna Pyaara Tujhe Rabne Banaya", "Play Blinding Lights by Omar Vey", "Play", "Play all", "Next",
+                                                    "Play Viva la Vida - Coldplay - 4 minutes, 2 seconds", "Hymn for the Weekend (Official Video)")]
+        self.assertEqual(L.names_of(rows), ["Kitna Pyaara Tujhe Rabne Banaya", "Blinding Lights", "Omar Vey", "Play all", "Next", "Viva la Vida", "Hymn for the Weekend"])
+
+    def test_a_name_with_a_number_is_offered_without_it(self):
+        """Numbers are never offered: they are heard, or they are wrong."""
+        rows = [dict(title=t, kind=50005) for t in ("90s Tollywood Romance", "Hot Top 50", "4711", "2 unread")]
+        self.assertEqual(L.names_of(rows), ["Tollywood Romance", "Hot Top", "unread"])
+
+    def test_songs_on_the_page_come_under_their_own_names(self):
+        """Some pages glue the number of plays and the singer to the title."""
+        area, link = (0, 0, 1000, 800), "https://gaana.com/song/tu-mil-jaaye"
+        rows = [dict(title="1kTu Mil JaayeOmar-Vey", kind=50005, rect=(100, 100, 400, 60), enabled=True, selected=False, value=link),
+                dict(title="Tu Mil Jaaye", kind=50005, rect=(160, 105, 90, 20), enabled=True, selected=False, value=link), dict(title="Search", kind=50000, rect=(10, 10, 60, 20), enabled=True, selected=False, value="")]
+        self.assertEqual(L.names_on(rows, area)[0], "Tu Mil Jaaye")
+        self.assertIn("Search", L.names_on(rows, area))
+
+    def test_a_chat_is_named_in_front_of_its_last_message(self):
+        rows = [dict(title="Meena Iyer can you please call me back when you are home again tonight", kind=50007), dict(title="Noor ok", kind=50007)]
+        self.assertTrue(L.names_of(rows)[0].startswith("Meena Iyer"))
+        self.assertEqual(L.names_of(rows)[1], "Noor ok")
+
+    def test_a_long_list_keeps_its_end(self):
+        rows = [dict(title="Name " + "".join(chr(97 + int(c)) for c in str(n)) + " Song", kind=50000) for n in range(200)]
+        self.assertEqual(len(L.names_of(rows)), 200)
 
 
 if __name__ == "__main__":

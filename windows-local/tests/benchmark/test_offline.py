@@ -353,6 +353,16 @@ class Bench(unittest.TestCase):
         self.assertIn("please+please+please", router.parse("search youtube for please please please").url)
         self.assertIn("wikipedia.org", router.parse("Look up Ada Lovelace on Wikipedia").url)
 
+    def test_a_second_command_is_no_part_of_the_search(self):
+        for said in ("Search YouTube for how to tie a tie, then play the first video.", "Search YouTube for how to tie a tie and play the first video", "Search Google for the weather in Chennai then read it to me",
+                     "search wikipedia for black holes and write three facts in notepad", "Search YouTube for how to tie a tie. Then play the first one.", "Search for salt and pepper shakers and show me the cheapest",
+                     "Search for red shoes, sort them by price", "Look up Ada Lovelace on Wikipedia and tell me when she was born", "find lofi on youtube and play it", "Open YouTube and search for lofi and play the second one",
+                     "google the capital of Peru and note it", "search bing for tide times. Read them out"):
+            self.assertIsNone(router.parse(said), said)
+        for said, query in (("Search YouTube for tom and jerry", "tom+and+jerry"), ("Search for rock and roll", "rock+and+roll"), ("search google for salt, pepper and oil", "salt%2C+pepper+and+oil"), ("look up drag and drop on wikipedia", "drag+and+drop"),
+                            ("search youtube for the good, the bad and the ugly", "the+good%2C+the+bad+and+the+ugly"), ("Search Google for St. Mary's Island", "St.+Mary"), ("Open YouTube and search for cats and dogs", "cats+and+dogs")):
+            self.assertIn(query, router.parse(said).url, said)
+
     def test_reason_codes_hold_no_names(self):
         self.assertEqual(router.reason_code('"secret app" is not an allowed app'), "app_not_allowed")
         self.assertEqual(router.reason_code("the window in front changed to msedge; stopped"), "foreground_changed")

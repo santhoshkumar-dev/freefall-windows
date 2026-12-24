@@ -1,11 +1,11 @@
 # Using Freefall with your voice only
 
-Freefall listens, does what you ask on your computer, looks whether it worked, and tells you. You need no mouse and no keyboard.
+Freefall listens, looks at your screen, does what you ask, looks whether it worked, and writes the answer on the screen. You need no mouse and no keyboard.
 Speak normally. You do not have to learn the sentences below, but the ones in the tables always work, also without internet.
 
 ## The first start
 
-Somebody has to start Freefall once with `Start.bat`. Then it talks to you: it asks whether it may set everything up with you, whether it may
+Somebody has to start Freefall once with `Start.bat`. Then it asks on the screen whether it may set everything up with you, whether it may
 send what is needed to the model that plans your tasks, and whether it should start by itself when you sign in to Windows.
 Answer aloud. If the key for the model is missing, a helper has to enter it once. Never read a key aloud.
 
@@ -18,9 +18,9 @@ Later you can say "set up hands-free" to go through it again.
 | stop | Everything stops at once. |
 | wait / continue | Pause, and go on. |
 | undo that | Takes back the last change in the app in front. |
-| what are you doing | Freefall tells you what it is working on. |
+| what are you doing | Freefall shows what it is working on. |
 | what did you do | The last steps, and whether each one worked. |
-| say that again | Repeats the last answer. |
+| say that again | Shows the last answer again. |
 | help / what can I say | Examples that fit the app in front. |
 | show all commands | The whole list. |
 | go to sleep | It stops acting on what it hears. |
@@ -37,13 +37,17 @@ Say what you want in your own words, also several things at once:
 - "No, not milk, oat milk." You can correct it while it works.
 - "Then write that down in a note."
 
-When something can be meant in two ways, Freefall asks. Just answer.
+Freefall sees the window in front of you, so you can speak about what is there: "the second one", "what does this say", "close that message".
+You can also give it a job: "play this game by yourself", "go through all of them". It goes on until the job is done or you say stop.
+While it works you can go on talking. It holds still while you speak, and does what you said last.
+
+When something can be meant in two ways, Freefall asks. The question stays on the screen until you answer.
 
 ## Clicking and scrolling
 
 | Say | What happens |
 |---|---|
-| click Save | Clicks the thing with that name. When there are several, each gets a number. |
+| click Save | Clicks the thing with that name. When there are several, Freefall takes the one that fits, or asks. |
 | show numbers, then "seven" | Everything that can be clicked gets a number. |
 | show grid, then "five", "three", "click" | For things without a name. Each number makes the grid smaller. |
 | scroll down / start scrolling / faster / stop | One page, or on and on. |
@@ -93,7 +97,8 @@ People near you can hear a password that you spell. Let Freefall make one, or us
 
 | Say | What happens |
 |---|---|
-| speak slower / faster / louder / softer / less / more | The voice. |
+| voice on / voice off | The answers are text only. “Voice on” reads them out as well. |
+| speak slower / faster / louder / softer | The voice, when it is on. |
 | wait longer / wait less | How long it waits when you pause. |
 | larger captions / captions at the top | The text on the screen. |
 | Freefall settings | Reads out the pages. Say a name, "read it", "turn off …" or "close". |

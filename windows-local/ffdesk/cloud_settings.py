@@ -172,7 +172,7 @@ def controls(desk, layout, *, setup=False, on_mode=None):
         populate(cached, chosen)
         if chosen and not desk.s.get("cloud_models", {}).get(code):
             store_model()
-        voice.setText("Voice does not work with this provider. Without hands, use Google Gemini, OpenAI or Microsoft Foundry." if code not in VOICE_PROVIDERS else "Voice · Whisper on this PC" if desk.s.get("local_voice", True) else "Voice · Azure Whisper, up to 3 phrases a minute" if code == "foundry" else
+        voice.setText("Voice does not work with this provider. Without hands, use Google Gemini, OpenAI or Microsoft Foundry." if code not in VOICE_PROVIDERS else "Voice · understood on this PC" if desk.s.get("local_voice", True) else "Voice · Azure Whisper, up to 3 phrases a minute" if code == "foundry" else
                       "Voice · Gemini Live 1 with your saved Gemini key" if code == "openai" else "Voice · Gemini Live 1 · Uses the same Gemini key")
         for widget in (secret, save_key, remove_key):
             widget.setVisible(code != "foundry")
@@ -217,7 +217,8 @@ def controls(desk, layout, *, setup=False, on_mode=None):
         if chooser.currentData() != "foundry":
             save("foundry_previous", chooser.currentData())
         save("cloud_endpoints", {**desk.s.get("cloud_endpoints", {}), "foundry": base})
-        save("cloud_models", {**desk.s.get("cloud_models", {}), "foundry": values["model"]})
+        chosen = desk.s.get("cloud_models", {})
+        save("cloud_models", {**chosen, "foundry": chosen.get("foundry") or values["model"]})
         if mode.currentText() != "Cloud":
             mode.setCurrentText("Cloud")
         chooser.setCurrentIndex(chooser.findData("foundry"))
@@ -340,7 +341,7 @@ def controls(desk, layout, *, setup=False, on_mode=None):
     details = QWidget()
     layout.addWidget(details)
     content = stack(details, gap=9)
-    foundry = QCheckBox("Temporary testing: use Microsoft Foundry (Luna)")
+    foundry = QCheckBox("Temporary testing: use Microsoft Foundry")
     foundry.toggled.connect(use_foundry)
     foundry.before = lambda on: ("Then your words and what is on the screen go to Microsoft Foundry.", "allow") if on else None
     content.addWidget(foundry)
@@ -361,7 +362,7 @@ def controls(desk, layout, *, setup=False, on_mode=None):
     usage = desk.s.get("cloud_usage", {})
     for period, meters in (() if setup else (("Session", desk.cloud_usage), ("Day", usage.get("daily", {})),
                            ("Month", usage.get("monthly", {})))):
-        counts = " · ".join(f"{meters[key]:,} {key}" for key in ("input", "output", "cached", "reasoning") if key in meters)
+        counts = " · ".join(f"{meters[key]:,} {key}" for key in ("input", "output", "cached", "reasoning", "requests") if key in meters)
         cost = f"${meters['reported_usd']:.6f} on requests reporting cost" if "reported_usd" in meters else "cost unknown"
         date = f" {meters['date']}" if "date" in meters else ""
         if not counts:

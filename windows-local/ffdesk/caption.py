@@ -15,6 +15,8 @@ class Caption(QWidget):
         self.face=QFont("Segoe UI Variable")
         self.tune()
         self.lines=[]
+        self.text=self.left=""          # what is shown, and what of it did not fit
+        self.waits=""                   # an open question
         self.anchor=None
         self.dismiss=QTimer(self,singleShot=True,timeout=self.clear)
 
@@ -28,6 +30,18 @@ class Caption(QWidget):
         self.hide()
         self.anchor=None
 
+    def stay(self,question):
+        """An open question stays on the screen until it is answered. Something else may take its place for a moment."""
+        question=" ".join(question.split())
+        if question:
+            if not self.isVisible():
+                self.present(question)
+            elif self.text==question:
+                self.dismiss.stop()
+        elif self.waits and self.text==self.waits and self.isVisible():
+            self.dismiss.start(1200)
+        self.waits=question
+
     def present(self,text,finished=False):
         """A text, or a list of many lines that stays for a minute."""
         many=not isinstance(text,str)
@@ -40,19 +54,22 @@ class Caption(QWidget):
         screen=QApplication.screenAt(self.anchor) or QApplication.primaryScreen()
         area=screen.availableGeometry()
         metrics=QFontMetrics(self.face)
-        maximum=min(406*self.face.pixelSize()//15,area.width()-84)
-        most=max(1,min(40 if many else 7,(area.height()-60)//metrics.height()))
+        self.text,self.left="\n".join(texts),""
+        # Answers are read, not heard: a long one gets more room, and stays until it can be read.
+        maximum=min((600 if len(self.text)>260 else 406)*self.face.pixelSize()//15,area.width()-84)
+        most=max(1,min(40 if many else 18,(area.height()-60)//metrics.height()))
         lines=[]
         for text in texts:
             while text and len(lines)<most:
-                n=min(len(text),100)
+                n=min(len(text),160)
                 while n>1 and metrics.horizontalAdvance(text[:n])>maximum:
                     n-=1
                 if n<len(text):
+                    gap=text.rfind(" ",0,n+1)
                     if len(lines)==most-1:
                         lines.append(metrics.elidedText(text,Qt.ElideRight,maximum))
+                        self.left="" if many else text[max(gap,1):].strip()
                         break
-                    gap=text.rfind(" ",0,n+1)
                     if gap>0:
                         n=gap
                 lines.append(text[:n])
@@ -76,7 +93,7 @@ class Caption(QWidget):
             self.show()
         self.update()
         if finished:
-            self.dismiss.start(60000 if many else 7000+len(lines)*1500)  # short-lived: the next request clears it anyway
+            self.dismiss.start(60000 if many else 6000+len(lines)*2300)  # the next request clears it anyway
 
     def paintEvent(self,event):
         p=QPainter(self)

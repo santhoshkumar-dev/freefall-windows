@@ -77,10 +77,15 @@ PREVIOUS_WORDS = re.compile(r"\b(previous|prior|last used|other|before|earlier|b
 
 # ----------------------------------------------------------------------------- desktop model
 def app_windows(ui_pid: int = 0) -> list[wu.Window]:
-    """Real application windows in Z order (front first), minimised ones included; never ours."""
-    return [w for w in wu.top_windows()
-            if w.cls not in SKIP_CLASSES and (not ui_pid or w.pid != ui_pid) and w.exe
-            and not (w.exe in OWN_EXES and w.title.lower().startswith("freefall"))]
+    """Real application windows, the one that is used first, then in Z order. Minimised ones included; never ours."""
+    found = [w for w in wu.top_windows()
+             if w.cls not in SKIP_CLASSES and (not ui_pid or w.pid != ui_pid) and w.exe
+             and not (w.exe in OWN_EXES and w.title.lower().startswith("freefall"))]
+    if len(found) > 1:                          # a video that always stays on top is not in use
+        front = user32.GetForegroundWindow()
+        owner = front and user32.GetAncestor(front, 3)      # a dialog belongs to its window
+        found.sort(key=lambda w: w.hwnd not in (front, owner))
+    return found
 
 
 def display_name(w: wu.Window) -> str:
@@ -479,6 +484,7 @@ class Op:
     kind: str             # minimize maximize restore close focus scroll move snap minimize_all
                           # close_tab new_tab next_tab prev_tab reopen_tab select_tab back forward
                           # settings (arg: the page), answer (target: the app that asks, arg: the button)
+                          # full (arg: on or off): the video in front over the whole screen
     target: str = ""      # spoken target phrase ("this", "chat gpt", "the previous app")
     arg: str = ""         # scroll direction / monitor / side / tab name
     amount: str = ""      # scroll amount: bit, page, lot, top, bottom
@@ -487,7 +493,8 @@ class Op:
     def label(self) -> str:
         words = {"close_tab": "Close tab", "new_tab": "New tab", "next_tab": "Next tab", "prev_tab": "Previous tab",
                  "reopen_tab": "Reopen closed tab", "select_tab": "Switch tab", "minimize_all": "Show desktop",
-                 "focus": "Switch to", "move": "Move", "snap": "Snap", "settings": "Settings", "answer": "Answer"}
+                 "focus": "Switch to", "move": "Move", "snap": "Snap", "settings": "Settings", "answer": "Answer",
+                 "full": "Full screen" if self.arg == "on" else "Leave full screen"}
         head = words.get(self.kind, self.kind.title())
         tail = (self.arg if self.kind in ("scroll", "select_tab", "close_tab", "move", "snap") else
                 "" if _norm(self.target) in ("browser", "it", "this") else self.target)
@@ -504,6 +511,12 @@ VERB = (r"(?:minimi[sz]e|maximi[sz]e|restore|un-?minimi[sz]e|close|quit|exit|shu
         r"bring|show|activate|scroll|page|move|snap|put|send|reopen|new|next|previous|full ?screen|make|"
         r"return|jump|flip|open|launch|start|play|search|type|create|add|dismiss)")
 SPLIT = re.compile(r"\s*(?:,\s*)?(?:\band then\b|\bthen\b|\bafter that\b|\band\b|,)\s+(?=" + VERB + r"\b)", re.I)
+
+
+# "Full screen" is about the video in front, if there is one.
+_FILM = r"(?:(?:the|this|that|my) )?(?:youtube )?(?:video|movie|film|clip|player|trailer|episode|stream)(?: player)?"
+_VIDEO = rf"(?:it|this|that|{_FILM})"
+_FULL_SCREEN = r"(?:the )?full[ -]?screen(?: mode| view)?"
 
 
 def clean(text: str) -> str:
@@ -640,6 +653,12 @@ def parse_clause(c: str) -> Op | None:
     m = re.fullmatch(r"(?:snap|move|put|dock) (.+?) (?:to )?(?:the )?(left|right)(?: side| half)?(?: of the screen)?", t)
     if m:
         return Op("snap", target=_obj(m[1]), arg=m[2], text=c)
+    # --- a video over the whole screen, and back
+    if re.fullmatch(rf"(?:leave|exit|quit|end|close|stop|cancel|(?:get|go|come) out of|(?:turn|switch) off) {_FULL_SCREEN}|{_FULL_SCREEN} off|make {_VIDEO} (?:small(?:er)?|normal)(?: again)?", t):
+        return Op("full", target="this", arg="off", text=c)
+    if re.fullmatch(rf"(?:(?:go|switch|change) (?:in ?to |to )?|enter |turn on )?{_FULL_SCREEN}(?: {_VIDEO})?|(?:i want |i'd like )?(?:(?:put|show|watch|play|open|see|have|set|make|get) )?{_VIDEO} (?:(?:in|on|to|into) )?{_FULL_SCREEN}|"
+                    rf"(?:enlarge|maximi[sz]e) {_FILM}|make {_FILM} (?:bigger|larger|big|large)", t):
+        return Op("full", target="this", arg="on", text=c)
     # --- window state (any app)
     m = re.fullmatch(r"(?:minimi[sz]e|hide|put away)(?: (.+))?", t)
     if m:
@@ -649,7 +668,7 @@ def parse_clause(c: str) -> Op | None:
                       re.sub(r"\s*tab$", "", obj), text=c)
         return Op("minimize", target=obj or "this", text=c)
     m = re.fullmatch(r"(?:maximi[sz]e|enlarge|full ?screen)(?: (.+))?|make (.+?) (?:full ?screen|bigger|maximi[sz]ed|big)", t)
-    if m:
+    if m and not re.search(r"\b(?:text|letters?|fonts?|words?|writing|page|website|pictures?|images?|photos?|pointer|cursor|mouse|icons?|everything)$", m[1] or m[2] or ""):    # that is no window
         obj = _obj(m[1] or m[2])
         obj = re.sub(r"\s*tab$", "", obj or "") or obj
         return Op("maximize", target=obj or "this", text=c)
@@ -836,9 +855,10 @@ class Runner:
     """Runs desktop operations with checks between steps and verification after each one.
     `stopped()` is the task's stop flag (Esc twice, Stop, user takeover)."""
 
-    def __init__(self, emit, stopped, *, ui_pid: int = 0, focus_hwnd: int = 0, allow_close: bool = True, strict: bool = False):
+    def __init__(self, emit, stopped, *, ui_pid: int = 0, focus_hwnd: int = 0, allow_close: bool = True, strict: bool = False, flight=None):
         self.emit = emit
         self.stopped = stopped
+        self.flight = flight        # shows where the pointer goes, before it does
         self.desk = Desktop(ui_pid, focus_hwnd)
         self.allow_close = allow_close
         self.strict = strict        # a line of the model: a sign-in page is closed to it
@@ -1061,6 +1081,8 @@ class Runner:
             if ok:
                 self._front(w)
             return ok, f"Maximized {name} (verified)." if ok else f"{name} did not maximize."
+        if k == "full":
+            return self.full(w, op)
         if k == "restore":
             was_min = bool(user32.IsIconic(h))
             if not was_min and not user32.IsZoomed(h):
@@ -1197,6 +1219,27 @@ class Runner:
         w = shown()
         self.desk.remember(w)
         return self._front(w), f"The {name} settings are open. Say “show numbers”" + (f", or “click {name}”." if page in _SWITCHES else ", or what to click.")
+
+    def full(self, w: wu.Window, op: Op) -> tuple[bool, str]:
+        """A video over the whole screen and back. Where there is none, "full screen" is about the window."""
+        from . import onpage
+        if not self._front(w):
+            return False, f"{display_name(w)} would not come to the front."
+        if op.arg == "on":
+            if over := onpage.full(w, self.emit, self.stopped, ui_pid=self.desk.ui_pid, flight=self.flight):
+                return over
+            if re.search(rf"\b{_FILM}\b", op.text.lower()):
+                return False, "I see no button for full screen here."
+            return self.one(Op("maximize", target=op.target, text=op.text), Resolution(w, "current", 1.0))
+        if not onpage._fills(w):
+            if w.exe in L.BROWSER_EXES or not user32.IsZoomed(w.hwnd):
+                return True, "Nothing fills the screen now."
+            return self.one(Op("restore", target=op.target, text=op.text), Resolution(w, "current", 1.0))
+        for key in (0x1B, 0x7A):            # Escape ends that of a video, F11 that of the browser itself
+            self._keys_to(w, key)
+            if _wait(lambda: not onpage._fills(w), 1.5):
+                return True, "Left full screen."
+        return False, "It still fills the screen."
 
     def move_to_monitor(self, w: wu.Window, which: str) -> tuple[bool, str]:
         mons = monitors()

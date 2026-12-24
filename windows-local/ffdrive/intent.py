@@ -133,7 +133,10 @@ def read_only(text):
 
 
 def followup(text,question,starts):
-    if re.search(r"search (?:for|on)|look up|topic|search.*\?",question,re.I):
+    from . import mind
+    if mind.answers(text,question):
+        return True
+    if re.search(r"search (?:for|on)|look up|topic|search.*\?",question,re.I) and not re.search(r"\bshall i\b[^?]*\?\W*$",question,re.I):
         if re.match(r"^(?:open|play|search|go|close)\s",text,re.I):
             if not re.match(r"^(?:open (?:the |my |a )?(?:file explorer|file manager|notepad|calculator|settings|browser|edge|chrome|firefox|gmail|youtube|spotify|word|excel|outlook|[a-z0-9-]+\.\w+)|go (?:back|to)|close (?:this |the |my )?(?:tab|window|browser|app)|play (?:the |a )?(?:song|music)|search (?:for|on))\b",text,re.I):
                 return True

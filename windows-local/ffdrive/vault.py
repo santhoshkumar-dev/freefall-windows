@@ -108,7 +108,13 @@ def save(path, logins, key=b"", salt=OPEN):
         file.write(MARK + salt + dpapi(crypt32.CryptProtectData, json.dumps([asdict(one) for one in logins]).encode(), key))
         file.flush()
         os.fsync(file.fileno())
-    os.replace(fresh, path)
+    for tries in range(20, -1, -1):
+        try:
+            return os.replace(fresh, path)
+        except PermissionError:         # the virus scanner looks at it for a moment
+            if not tries:
+                raise
+            time.sleep(.05)
 
 
 def find(logins, place):
@@ -294,12 +300,35 @@ class Page:
     def fields(self):
         return [el for el in self.search(EDIT, COMBO) if self.usable(el) and self.prop(el, READONLY) is not True and (not self.browser or self.documents(el))]
 
+    def boxes(self, rows):
+        """A row of small fields of one size, side by side: a box for each digit of a code. From four to eight, for a date has three."""
+        line = []
+        for el in [*rows, None]:
+            x, y, w, h = el and self.prop(el, RECT) or (0, 0, 0, 0)
+            if line:
+                a, b, c_, d = self.prop(line[-1], RECT) or (0, 0, 0, 0)
+                if not el or max(abs(y - b), abs(w - c_), abs(h - d)) > 2 or not 0 <= x - a - c_ <= 3 * w or self.documents(el)[:1] != self.documents(line[-1])[:1]:
+                    if 4 <= len(line) <= 8:
+                        break
+                    line = []
+            if el and w <= 1.6 * h and not OTHER.search(self.name(el)):
+                line.append(el)
+        return line if 4 <= len(line) <= 8 else []
+
+    def coded(self):
+        """(the fields for a code, how many digits they take). 0: one field, and nothing tells how many."""
+        rows = self.fields()
+        line = self.boxes(rows)
+        return line or [el for el in rows if CODE.search(self.name(el)) and not OTHER.search(self.name(el))], len(line)
+
     def wanted(self, what):
         """The fields for it. `fill` wants an exact number of them."""
-        rows = self.fields()
-        hidden = [el for el in rows if self.secret(el)]
         if what == "code":
-            return [el for el in rows if CODE.search(self.name(el)) and not OTHER.search(self.name(el))]
+            return self.coded()[0]
+        rows = self.fields()
+        line = self.boxes(rows)
+        rows = [el for el in rows if el not in line]
+        hidden = [el for el in rows if self.secret(el)]
         if what == "user" and hidden:
             home = self.documents(hidden[0])[:1]
             before = [el for el in rows[:rows.index(hidden[0])] if self.documents(el)[:1] == home and not SEARCH.search(self.name(el))]
@@ -363,7 +392,7 @@ class Page:
     def anchor(self):
         """The field that shows which form is meant."""
         rows = self.fields()
-        return next((found[-1] for found in ([el for el in rows if self.secret(el)], self.wanted("code"), self.wanted("user")) if found), rows[0] if len(rows) == 1 else None)
+        return next((found[-1] for found in (self.wanted("password"), self.wanted("code"), self.wanted("user")) if found), rows[0] if len(rows) == 1 else None)
 
     def buttons(self, field, fits):
         """(name, element, whether it comes after the field) of the buttons in the same document."""
@@ -429,7 +458,7 @@ def look(win):
     end, before, since = time.monotonic() + SLOW, None, 0
     with opened(win) as page:
         while True:
-            hidden, user, codes = page.wanted("password"), page.wanted("user"), page.wanted("code")
+            hidden, user, (codes, digits) = page.wanted("password"), page.wanted("user"), page.coded()
             now, when = (len(hidden), len(user), len(codes)), time.monotonic()
             if now != before:
                 before, since = now, when
@@ -441,7 +470,7 @@ def look(win):
         place, why = page.where()
         field = page.anchor() if place else None
         after = [name for name, _, later in page.buttons(field, lambda name: called(name, CREATE)) if later] if field else []
-        return dict(place=place, why=why, passwords=len(hidden), user=len(user) == 1, code=len(codes) == 1,
+        return dict(place=place, why=why, passwords=len(hidden), user=len(user) == 1, code=len(codes) == (digits or 1), digits=digits,
                     filled=len(hidden) == 1 and bool(page.prop(hidden[0], VALUE)), buttons=after)
 
 
@@ -466,34 +495,47 @@ def right(page, el, login):
     return page.usable(el) and bool(places := page.places(el)) and places <= {login.place, *login.also} - {""}
 
 
-def fill(page, login, what, guard, text=""):
+def fill(page, login, what, guard, text="", stopped=lambda: False):
     """Put one value into the right field of the page in front. Anything unclear: nothing happens."""
     secret = text if what == "code" else getattr(login, "password" if what == "new" else what)
     if not secret:
         return blocked("There is nothing saved for that.")
-    targets = page.wanted(what)
+    targets, digits = page.coded() if what == "code" else (page.wanted(what), 0)
     if not targets:
         return blocked("I don't see the field for it here. I didn't fill in anything.", seen="none")
-    if len(targets) != FIELDS[what]:
+    if len(targets) != (digits or FIELDS[what]):
         return blocked("I can't tell which field is the right one. I didn't fill in anything.")
+    if digits and len(secret) != digits:
+        return blocked(f"There are {digits} boxes for the code, and it has {len(secret)} digits. I didn't fill in anything.", seen="size")
     if not guard() or not all(right(page, el, login) for el in targets):
         return blocked("This is not the page the login was saved for.")
-    for el in targets:
+    for n, el in enumerate(targets):
         if not guard() or not right(page, el, login) or what not in ("user", "code") and not page.secret(el):      # once more, right before it counts
             return blocked("The page changed, so I stopped.")
-        page.put(el, secret)
-    return page.check(targets, len(secret))
+        page.put(el, secret[n] if digits else secret)
+    if what == "code":                      # many pages send a code by themselves as soon as it is complete
+        end = time.monotonic() + min(SLOW, 1)
+        while time.monotonic() < end:
+            if not page.wanted("code"):
+                return watch(page, login, "code", stopped)
+            time.sleep(min(TICK, .1))
+    return page.check(targets, 1 if digits else len(secret))
 
 
-def submit(page, login, guard, stopped, text=""):
-    """Press the one button that sends the form, or the one that the person named, and look what comes of it."""
+def submit(page, login, guard, stopped, text="", had=""):
+    """Press the one button that sends the form, or the one that the person named, and look what comes of it. `had`: what was filled in, if it was a code."""
     field = page.anchor()
+    if not field and had:
+        return watch(page, login, had, stopped)
     if not field:
         return blocked("I can't tell which button belongs to it.")
-    had = "password" if page.secret(field) else "code" if page.wanted("code") else "user"
+    codes = page.wanted("code")
+    had = "password" if page.secret(field) and page.id(field) not in map(page.id, codes) else "code" if codes else "user"
     if had == "password" and not page.prop(field, VALUE):
         return blocked("The password field is still empty, so I didn't send it.")
     found = page.buttons(field, lambda name: name == text if text else called(name, CHECK if had == "code" else SEND))
+    if had == "code" and not found and not text and (outcome := watch(page, login, had, stopped))["seen"] != "still":
+        return outcome                      # it was sent without a button
     after = [one for one in found if one[2]]
     hits = (after or found)[:1] if text else after if len(after) == 1 else found
     if len(hits) != 1:
@@ -513,24 +555,24 @@ def watch(page, login, had, stopped):
         try:
             top = page.page() if page.browser else None
             now = origin(page.documents(top)[-1][1]) if top else "" if page.browser else program(page.win.pid)
-            hidden, wants = bool(page.wanted("password")), bool(page.wanted("code"))
+            hidden, (codes, digits) = bool(page.wanted("password")), page.coded()
         except OSError:
             continue            # it is changing right now
         if not now:
             seen = None
         elif now not in saved and domain(now) not in {domain(place) for place in saved} - {""}:
             seen = "elsewhere"
-        elif wants and not hidden and had != "code":
+        elif codes and not hidden and had != "code":
             seen = "code"
         elif hidden and had != "password":
             seen = "password" if now in saved else "elsewhere"
-        elif had == "user" or hidden or wants:
+        elif had == "user" or hidden or codes:
             seen = None
         else:
             seen = "in"
         last, times = seen, times + 1 if seen == last else 1
         if seen and times >= 3:
-            return dict(status="done", summary="Sent.", seen=seen, **(dict(at=now) if seen == "elsewhere" else {}))
+            return dict(status="done", summary="Sent.", seen=seen, **(dict(at=now) if seen == "elsewhere" else dict(digits=digits) if seen == "code" else {}))
     return dict(status="done", summary="Sent.", seen="still")
 
 
@@ -549,8 +591,8 @@ class Hands(steps.Hands):
         return (not self.stopped() and wu.input_desktop().lower() == "default" and bool(now) and (now.hwnd, now.pid) == (win.hwnd, win.pid)
                 and not wu.protected_reason(now))
 
-    def do_login(self, arg, id="", what="", key="", text="", place=""):
-        """`what`: user, password, old, new, code or submit. `text`: a code that was read out, or the name of a button.
+    def do_login(self, arg, id="", what="", key="", text="", place="", had=""):
+        """`what`: user, password, old, new, code or submit. `text`: a code that was read out, or the name of a button. `had`: "code" when that was filled in before.
         Without `id` nothing is saved for this place, and only a code or a button is wanted."""
         if what not in (*FIELDS, "submit") or not id and what not in ("code", "submit"):
             return self.fail("I don't know how to do that.")
@@ -575,12 +617,12 @@ class Hands(steps.Hands):
                     if any(page.prop(el, KEYBOARD) is True for el in page.bars()):
                         return blocked("The cursor is in the address bar. Say “press escape”, then try again.")
                 if what == "submit":
-                    return submit(page, login, lambda: self.same(win), self.stopped, text)
+                    return submit(page, login, lambda: self.same(win), self.stopped, text, had)
                 if what == "code" and not text and login.totp:
                     while 30 - time.time() % 30 < 5:        # one that is about to end is no use
                         self._check()
                         time.sleep(.1)
                     text = code(login.totp, time.time())
-                return fill(page, login, what, lambda: self.same(win), text)
+                return fill(page, login, what, lambda: self.same(win), text, self.stopped)
         except (OSError, ValueError):
             return self.fail("I could not read the page, so I stopped.")

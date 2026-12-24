@@ -79,6 +79,8 @@ def update(d, key, value):
         d.handsfree.cancel()
     d.s[key] = value
     d.save()
+    if key == "voice_replies" and d.setup:
+        d.setup.wear()
     if key in ("private","private_app","allow_drive","gemini_auto_drive","gemini_direct_tasks","foundry_direct_tasks","openai_direct_tasks","redact_typing"):
         d.mode_changed()
 
@@ -129,7 +131,7 @@ def apps(d):
 
 def privacy(d, l):
     heading(l, "What leaves your PC",
-            "Cloud Drive can send approved window images and control labels. View sends text or one attached window. Gemini Live receives voice clips. Private mode blocks cloud sharing.")
+            "Each request sends your words, a picture of the window in front and the names of its controls. Password fields and protected windows are left out. View sends text or one attached window. Gemini Live receives voice clips. Private mode blocks cloud sharing.")
     if d.s.get("cloud_mode") == "Cloud":
         if d.s.get("cloud_provider")=="gemini":
             toggle(d,l,"gemini_direct_tasks","Send tasks directly to Gemini",
@@ -235,7 +237,7 @@ def voice(d, l):
         foundry = d.s.get("cloud_provider") == "foundry"
         local = d.s.get("local_voice", True)
         heading(l, "Your voice stays on this PC" if local else "Azure Whisper" if foundry else "Gemini Live 1",
-                "Whisper writes down what you say, on your graphics card. Only the words go to the model that does the task. Nearby speech can trigger actions."
+                "Qwen3-ASR writes down what you say, on your graphics card. Only the words go to the model that does the task. Nearby speech can trigger actions."
                 if local else "Azure receives each phrase after you pause. Nearby speech can trigger actions and listening can incur charges."
                 if foundry else "Google receives the audio. Live mode streams audio to Google until stopped. Nearby speech can trigger actions and listening can incur charges.")
         from .runtime import VOICE_PROVIDERS
@@ -264,14 +266,14 @@ def voice(d, l):
             toggle(d,l,"gemini_continuous","Continuous listening",
                    "Start once and speak naturally. Say “go to sleep” or click the mic to end. Turn off to record one clip at a time, which goes to Azure.",True)
             toggle(d,l,"gemini_live_start","Start listening when Freefall opens","Nearby voices may control Drive.")
-            toggle(d,l,"voice_replies","Speak short replies","Uses the Windows voice on this PC. You can talk while it speaks.",True)
+            toggle(d,l,"voice_replies","Speak the replies","Off: every answer is shown as text. On: the Windows voice on this PC also reads it out.")
             toggle(d,l,"gemini_auto_voice","Run spoken Drive commands immediately",
                    "Automatic Drive and direct sending must be on. A misheard command can cause an unintended action.")
             l.addWidget(Recorder(d))
             return
         toggle(d,l,"gemini_continuous","Continuous listening",
                "Start once and speak naturally. Say “go to sleep” or click the mic to end. With your voice sent to Gemini, this needs direct audio below.",True)
-        toggle(d,l,"voice_replies","Speak short replies","In live listening. Uses the Windows voice on this PC. You can talk while it speaks.",True)
+        toggle(d,l,"voice_replies","Speak the replies","Off: every answer is shown as text. On: the Windows voice on this PC also reads it out.")
         toggle(d,l,"gemini_send_voice_on_finish","Send audio directly to Gemini",
                "Allow live streaming or send a finished clip immediately. Turn off for single clips with review.")
         toggle(d,l,"gemini_auto_voice","Run spoken Drive commands immediately",
@@ -693,6 +695,8 @@ class Settings(Sheet):
             if d.s.get("cloud_mode")=="Cloud" and d.s.get("cloud_provider") in ("gemini","foundry","openai"):
                 toggle(d,l,"gemini_auto_drive","Automatic Drive",
                        "Start cloud tasks without session approval when direct sending is on in Privacy. Say “stop” or press Ctrl+Alt+X to interrupt.")
+            toggle(d,l,"eyes","Let the AI see the screen and decide",
+                   "Your own words go to the AI together with a picture of the window in front, and it decides what you mean. Off: the earlier planner, which knows only words and has fixed rules.",True)
             toggle(d,l,"auto_verified","Auto for verified actions","Send verified plain-text Gmail drafts to yourself and save requested downloads without another prompt. Drive consent still applies.")
             seconds = QSpinBox()
             seconds.setRange(3,55)

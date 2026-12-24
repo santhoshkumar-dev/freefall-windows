@@ -491,7 +491,7 @@ class Client:
                 body["store"] = False
                 if self.provider == "openai" and model.startswith("gpt-6"):
                     # Hidden reasoning counts toward this limit. At the default effort 800 can run out before any answer.
-                    body["max_output_tokens"] = 2000
+                    body["max_output_tokens"] = {"medium": 5000, "high": 9000}.get(effort, 2000)
                     body["reasoning"] = {"effort": effort or "low"}
                 if jpeg is not None:
                     body["input"] = [{"role": "user", "content": [

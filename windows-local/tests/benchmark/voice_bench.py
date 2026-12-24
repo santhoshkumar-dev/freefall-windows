@@ -473,6 +473,7 @@ def play(case, w, t):
             if not isinstance(what, str):
                 continue
             talk.record([what])         # what it says depends on what is on the screen
+            t.pump(.3)                  # the microphone stood still meanwhile. Without this the words would lie in the past
         samples, words, spoken = sound(what)
         w.script.append(words)
         begin, _ = t.say(words, 0 if isinstance(when, str) else when, sound=samples)

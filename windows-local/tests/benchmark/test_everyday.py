@@ -39,7 +39,7 @@ class Screen:
     def __enter__(self):
         front = lambda: next((w for w in self.order if w.hwnd not in self.minimized), None)
         user32 = SimpleNamespace(GetForegroundWindow=lambda: front().hwnd if front() else 0, IsIconic=lambda h: h in self.minimized,
-                                 IsWindow=lambda h: any(w.hwnd == h for w in self.order), IsZoomed=lambda h: False, IsHungAppWindow=lambda h: False)
+                                 GetAncestor=lambda h, how: h, IsWindow=lambda h: any(w.hwnd == h for w in self.order), IsZoomed=lambda h: False, IsHungAppWindow=lambda h: False)
         self.patches = [patch.object(wu, "top_windows", lambda: list(self.order)), patch.object(wu, "foreground", front),
                         patch.object(wu, "focus", self.focus), patch.object(wu, "user32", user32),
                         patch.object(WA, "user32", user32), patch.object(wu, "input_desktop", lambda: "Default"),
@@ -68,6 +68,25 @@ def windowed(text):
     chain = WA.plan(text, router.parse)
     return WA.Runner(lambda *a, **k: None, lambda: False).run(chain) if chain else routed(text)
 
+
+
+class InFront(unittest.TestCase):
+    """A small video that always stays on top is not what somebody works in."""
+
+    def order(self, foreground, *windows, owner={}):
+        with patch.object(wu, "top_windows", lambda: list(windows)), patch.object(wu.user32, "GetForegroundWindow", lambda: foreground), \
+                patch.object(wu.user32, "GetAncestor", lambda hwnd, how: owner.get(hwnd, hwnd) if how == 3 else hwnd):
+            return [w.hwnd for w in WA.app_windows()]
+
+    def test_the_window_that_has_the_keyboard_comes_first(self):
+        self.assertEqual(self.order(3, EDGE1, NOTE1, EDGE2), [3, 1, 2])
+
+    def test_a_dialog_belongs_to_its_window(self):
+        self.assertEqual(self.order(77, EDGE1, NOTE1, owner={77: 3}), [3, 1])
+
+    def test_otherwise_the_order_stays(self):
+        self.assertEqual(self.order(0, EDGE1, NOTE1), [1, 3])
+        self.assertEqual(self.order(55, EDGE1, NOTE1), [1, 3])
 
 class WhichWindow(unittest.TestCase):
     """2026-12-23: "open Edge" did nothing because two Edge windows were open behind another app."""
@@ -157,7 +176,7 @@ class Sums(unittest.TestCase):
             self.assertEqual(router.shows(shown, text), right, (shown, text))
 
     def test_a_search_of_the_web_can_be_told_from_one_in_an_app(self):
-        for text, web in (("Search for Ravi's email about lunch, extract the event details, and create a calendar event from them.", True),
+        for text, web in (("Search for Ravi's email about lunch", True), ("Search for Ravi's email about lunch, extract the event details, and create a calendar event from them.", False),
                           ("Look up the price of the headphones", True), ("Search google for shoes", False), ("Search youtube for lofi", False), ("Open Edge", False)):
             self.assertEqual(router.web_search(router.parse(text)), web, text)
         self.assertFalse(router.web_search(None))

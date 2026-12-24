@@ -85,8 +85,23 @@ class Heard(Case):
         Mic.broken = False
         self.assertTrue(self.back())
 
+    def test_the_processor_takes_over_when_the_graphics_card_fails(self):
+        v.handle(dict(event="error", text="broken"))
+        self.assertTrue(v.active and v.slow)
+        self.assertEqual(self.spoken, [], "it goes on, only slower")
+        self.assertIn("--processor", v.how())
+
+    def test_a_model_that_loads_for_long_is_not_started_again_and_again(self):
+        v.again()
+        v.watch.start(80)
+        for _ in range(4):
+            pump(.05)
+            v.handle(dict(event="loading"))
+        self.assertTrue(v.watch.isActive())
+        self.assertEqual(v.failures, 0)
+
     def test_a_worker_that_fails_is_started_again(self):
-        v.small = True
+        v.slow = True
         v.handle(dict(event="error", text="broken"))
         self.assertFalse(v.active)
         self.assertTrue(self.spoken)
@@ -154,6 +169,49 @@ class Heard(Case):
                     type(d).save(d)
             file.write_text('{"onb', "utf-8")
             self.assertTrue(runtime.load_settings()["onboarded"])
+
+
+class TalkingOver(Case):
+    """Somebody talks while Freefall does. A loudspeaker brings its own voice back into the microphone, a headset does not."""
+
+    REPLY = "The meeting with Dana Fox is on Thursday at two PM in the small room."
+
+    def over(self, *partials, said=REPLY, echoes=0, clean=0):
+        """After which of the looks at the words Freefall is quiet. None: it talks on."""
+        def hush(): v.voice.busy = False
+        with patch.object(v.voice, "busy", True), patch.object(v.voice, "hush", hush), patch.object(v.voice, "said", [(time.monotonic(), said)]), patch.object(v, "echoes", echoes), patch.object(v, "clean", clean):
+            v.handle(dict(event="hearing"))
+            if not v.voice.busy:
+                return 0
+            for n, text in enumerate(partials, 1):
+                v.handle(dict(event="partial", text=text))
+                if not v.voice.busy:
+                    return n
+            return None
+
+    def test_the_first_words_of_somebody_else_are_enough(self):
+        self.assertEqual(self.over("Play some"), 1)
+        self.assertEqual(self.over("Open", "Open the calendar"), 2)
+        self.assertEqual(self.over("Stop"), 1)
+        self.assertEqual(self.over("No"), 1)
+        self.assertEqual(self.over("Wait a"), 1)
+
+    def test_its_own_voice_out_of_the_loudspeaker_does_not_stop_it(self):
+        self.assertIsNone(self.over("The", "The meeting with", "The meeting with Dana Fox is on", "The meeting with Dana Fox is on Thursday at two PM in the small room."))
+        self.assertIsNone(self.over("The meeting with Dan", "The meeting with Dana Fogs is", "The meeting with Dana Fogs is on Thursday at 2 PM in the"))
+        self.assertIsNone(self.over("meeting with Diana", echoes=3))
+        self.assertIsNone(self.over("Playing Viva la V", "Playing Viva La Vida by Cold Play", said="Playing Viva la Vida by Coldplay."))
+
+    def test_somebody_talks_into_its_voice(self):
+        self.assertEqual(self.over("The meeting with Dana", "The meeting with Dana Fox stop"), 2)
+        self.assertEqual(self.over("The meeting with Dana Fox is on open the calendar"), 1)
+
+    def test_with_a_headset_the_first_sound_is_enough(self):
+        self.assertEqual(self.over("Play some", clean=2), 0)
+
+    def test_asleep_it_does_not_matter(self):
+        v.asleep = True
+        self.assertIsNone(self.over("Play some music for me"))
 
 
 class Sleep(Case):

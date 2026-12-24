@@ -107,6 +107,11 @@ def reason_code(summary: str) -> str:
     return next((code for code, why in _REASONS if re.search(why, summary or "", re.I)), "other")
 
 
+# A second command behind what is searched for: "... and play the first one", "... , then read it", "... . Note it".
+_ALSO = re.compile(r"(?i)\bthen\b|(?:[.;!?,]\s+|\band\s+)(?:also\s+|please\s+)?(?:go|navigate|switch|scroll|delete|remove|click|press|choose|pick|select|open|launch|start|close|play|watch|pause|stop|read|tell|say|show|give|explain|"
+                   r"summari[sz]e|translate|compare|check|sort|filter|find|search|note|write|type|add|put|copy|save|take|make|create|prepare|draft|send|share|print|download|buy|order|book)\s+\S")
+
+
 def parse(task: str) -> Plan | None:
     t = _POLITE.sub("", task.strip()).strip().rstrip(".!")
     t = polite_tail(t)
@@ -181,18 +186,18 @@ def parse(task: str) -> Plan | None:
     # "search youtube for lofi" / "search for cats on google"
     m = re.fullmatch(r"search\s+(google|youtube music|youtube|bing|wikipedia)\s+for\s+(.+?)(?:\s+" + _IN + r"\s+(edge|chrome|firefox))?", t, re.I) \
         or None
-    if m:
+    if m and not _ALSO.search(m.group(2)):
         url = L.search_url(m.group(1), m.group(2))
         if url:
             return Plan("search", app=(m.group(3) or "edge").lower(), url=url, keywords=(), label=f"Search {m.group(1)}")
     m = re.fullmatch(r"(?:search|look\s+up)\s+(?:for\s+)?(.+?)\s+on\s+(google|youtube music|youtube|bing|wikipedia)(?:\s+" + _IN + r"\s+(edge|chrome|firefox))?", t, re.I)
-    if m:
+    if m and not _ALSO.search(m.group(1)):
         url = L.search_url(m.group(2), m.group(1))
         if url:
             return Plan("search", app=(m.group(3) or "edge").lower(), url=url, label=f"Search {m.group(2)}")
 
     generic=re.fullmatch(r"(?:search(?: the web)? for|look up|google)\s+(.+)",t,re.I)
-    if generic and not re.search(r"(?i)\b(?:and then|then|and (?:send|open|click|download|delete|type))\b",t):
+    if generic and not _ALSO.search(generic[1]):
         query=generic[1]
         return Plan("search",app="edge",url=L.search_url("google",query),text=query,
                     label="Searching the web",steps=["context_search"])
@@ -211,35 +216,26 @@ def parse(task: str) -> Plan | None:
             return Plan("switch", app=name, label=f"Switch to {L.normalize(name)}")
         return None
 
-    # "open youtube music and play starboy" / "play starboy on yt music [in edge]" -> its search page, then play
+    # "play starboy", "open youtube music and play starboy": its search page. What is said to be on the screen is never searched for.
+    from . import onpage
+    if (wish := onpage.wish(t)) or re.match(r"play\b", t, re.I):
+        return onpage.looking(wish) if wish else None
+
+    # "open youtube and search for lofi" / "find lofi on yt music [in edge]" -> its search page
     _SITE = r"(?:the\s+)?(youtube music|yt music|ytmusic|youtube|yt)"
     # "in edge", "on the edge browser", or just "... yt music edge"
     _BROWSER = r"(?:\s+(?:" + _IN + r"\s+)?(?:the\s+|my\s+)?(?:edge|microsoft edge|browser)(?:\s+browser)?)?"
-    m = re.fullmatch(_OPEN + r"\s+" + _SITE + _BROWSER + r"\s*,?\s+(?:and|then|and then)\s+(play|search for|search|find)\s+(.+?)"
+    m = re.fullmatch(_OPEN + r"\s+" + _SITE + _BROWSER + r"\s*,?\s+(?:and|then|and then)\s+(search for|search|find)\s+(.+?)"
                      + _BROWSER, t, re.I) \
-        or re.fullmatch(r"(play|search for|search|find)\s+(.+?)\s+(?:on|in|using)\s+" + _SITE + _BROWSER, t, re.I)
-    if not m:
-        # A bare "play X" (no site, not an app) means music: YouTube Music is the default player here.
-        t2 = re.sub(r"\s+(?:" + _IN + r"\s+)?(?:the\s+|my\s+)?(?:microsoft\s+)?(?:edge|browser)(?:\s+browser)?$", "", t, flags=re.I)
-        t2 = re.sub(r"\s+(?:" + _IN + r")\s+(?:the\s+)?(?:youtube music|yt music|ytmusic)$", "", t2, flags=re.I)
-        b = re.fullmatch(r"(play)\s+(?:the\s+)?(?:song\s+)?(.+?)(?:\s+(?:song|track|music))?", t2, re.I)
-        if b and not L.resolve_app(b.group(2)) and not re.search(r"\b(and\s+(?:open|send|delete|type|play|search|click|launch|switch)|then|game|video|movie|file)\b", b.group(2), re.I):
-            g = ("youtube music", "play", b.group(2))
-            url = L.search_url("youtube music", g[2])
-            return Plan("search", app="edge", url=url, label=f'Play "{g[2]}" on youtube music (default player)',
-                        then=(f'The youtube music search results for "{g[2]}" are already open. '
-                              f'Click the top matching result to play it, then reply done.'), play=g[2])
+        or re.fullmatch(r"(search for|search|find)\s+(.+?)\s+(?:on|in|using)\s+" + _SITE + _BROWSER, t, re.I)
     if m:
         g = m.groups()
         site, verb, query = (g[0], g[1], g[2]) if g[0].lower() in ("youtube music", "yt music", "ytmusic", "youtube", "yt") \
             else (g[2], g[0], g[1])
         query = re.sub(r"\s+(?:song|track|music|video|album)$", "", query.strip(), flags=re.I)
         url = L.search_url(site, query)
-        if url and query:
-            then = (f'The {L.normalize(site)} search results for "{query}" are already open. '
-                    f'Click the top matching result to play it, then reply done.') if verb.lower() == "play" else ""
-            return Plan("search", app="edge", url=url, label=f'{verb.title()} "{query}" on {L.normalize(site)}', then=then,
-                        play=query if verb.lower() == "play" else "")
+        if url and query and not _ALSO.search(query):
+            return Plan("search", app="edge", url=url, label=f'{verb.title()} "{query}" on {L.normalize(site)}')
 
     # open X [in Y]
     m = re.fullmatch(_OPEN + r"\s+(.+?)(?:\s+" + _IN + r"\s+(?:the\s+|my\s+)?(edge|microsoft edge|chrome|google chrome|firefox|browser|a new tab|new tab)(?:\s+browser)?)?", t, re.I)

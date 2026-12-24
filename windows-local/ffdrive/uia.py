@@ -253,6 +253,18 @@ def on_screen(win, limit=6000, states=False):
     return rows
 
 
+def at(win, x, y):
+    """What a click at this place would reach: dict(title, kind, rect), or None. A banner of the page can lie over a control."""
+    with session(win.hwnd) as (_, _, engine):
+        el = P(interface(engine,7,(w.POINT,),w.POINT(int(x),int(y))))
+        try:
+            if not el or not within(el,win) or prop(el,30019) is not False:
+                return None
+            return dict(title=prop(el,30005) or "",kind=prop(el,30003),rect=prop(el,30001) or (0,0,0,0))
+        finally:
+            release(el)
+
+
 def _document(el, limit):
     """Text of one element through its text pattern, or None when it has none."""
     unknown = P(interface(el,16,(I,),10014))

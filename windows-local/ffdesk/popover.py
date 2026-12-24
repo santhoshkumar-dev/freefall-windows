@@ -434,6 +434,7 @@ class Desk(Runtime):
         self.answer = ""
         self.render()
 
+    asking = ""             # the question that waits for a yes
     say_after = 500         # ms in which a better sentence about the same thing may be said
 
     def note(self, text, kind="info", aloud=True):
@@ -575,7 +576,8 @@ class Desk(Runtime):
         self.say(f"{what}. Shall I?" + (f" Then please name it: {name}." if name else ""), 400)
         if self.listener.asleep and self.listener.voice.last != told:
             self.listener.voice.say(f"{what}. Shall I? Please begin your answer with my name.", 400)
-        self.handsfree.panel.present(f"{what}. Say “yes{', ' + name if name else ''}” or “no”.", True)
+        self.asking = f"{what}. Say “yes{', ' + name if name else ''}” or “no”."
+        self.handsfree.panel.present(self.asking, True)
 
     def decide(self, ok):
         if not self.confirmation:
@@ -636,6 +638,16 @@ class Desk(Runtime):
         if ev == "progress":
             self.plan.progress(e)
             return
+        if ev == "free":
+            self.plan.aside(e)
+            return
+        if ev == "told":
+            self.handsfree.panel.present(str(e.get("text") or ""), True)
+            self.plan.brief(str(e.get("text") or ""))
+            return
+        if ev == "heeded":
+            self.plan.heeded(e.get("ok") is True)
+            return
         if ev == "panel_in_way":
             self.hide()
             return
@@ -654,6 +666,8 @@ class Desk(Runtime):
         elif ev == "result":
             st = e.get("status", "failed")
             self.outcome = e
+            if e.get("none") or e.get("more"):
+                return                  # nothing was done, so there is nothing to show
             answer = str(e.get("summary") or self.answer)
             self.answer = ""
             self.remember(st + " " + answer)

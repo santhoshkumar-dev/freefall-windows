@@ -16,7 +16,7 @@ import re
 import subprocess
 import time
 from pathlib import Path
-from urllib.parse import quote_plus, urlsplit
+from urllib.parse import quote, quote_plus, urlsplit
 
 from . import winutil as wu
 
@@ -81,6 +81,9 @@ SEARCH = {
     "google": "https://www.google.com/search?q={}",
     "youtube": "https://www.youtube.com/results?search_query={}",
     "youtube music": "https://music.youtube.com/search?q={}",
+    "spotify": "https://open.spotify.com/search/{path}",
+    "soundcloud": "https://soundcloud.com/search?q={}",
+    "apple music": "https://music.apple.com/search?term={}",
     "bing": "https://www.bing.com/search?q={}",
     "wikipedia": "https://en.wikipedia.org/w/index.php?search={}",
 }
@@ -187,7 +190,7 @@ SEARCH_ALIASES = {"yt music": "youtube music", "ytmusic": "youtube music", "yt":
 def search_url(engine: str, query: str) -> str | None:
     e = normalize(engine)
     fmt = SEARCH.get(SEARCH_ALIASES.get(e, e))
-    return fmt.format(quote_plus(query.strip())) if fmt and query.strip() else None
+    return fmt.format(quote_plus(query.strip()), path=quote(query.strip(), safe="")) if fmt and query.strip() else None
 
 
 # Store/MSIX apps whose process is known: lets "open" switch to an already-running window.

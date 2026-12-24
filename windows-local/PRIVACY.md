@@ -5,8 +5,9 @@
 | What | Where it goes |
 |---|---|
 | Your voice | Stays on this PC when "Keep my voice on this PC" is on. A first start by voice sets it like that. It is not saved. |
-| What you asked for, as text | To the provider that plans your tasks. Fixed commands such as "stop", "scroll down", "show numbers" and dictation do not go there. |
-| A task inside an app | The names of what is on the screen of that app, and sometimes a picture of the window. Recognised secrets are removed first. That can miss something. |
+| What you asked for, as text | To the provider of the model. Fixed commands such as "stop", "scroll down", "show numbers" and dictation do not go there. |
+| What you ask for, when it is no fixed command | Your words, a picture of the window in front and the names of what is on it, again after each action until the task is done. So whatever you can see in that window can be in the picture, also a private chat or document. Password fields, recognised secrets and other windows are painted over first. That can miss something. Sign-in pages, password managers and windows of administrators are never sent. |
+| What is playing | The title of the song or video that Windows shows in its media controls, with each of these requests. |
 | Passwords, user names and codes that you say after "save a login" or "log me in" | Stay on this PC. They are not shown, not logged and not sent. |
 | Saved logins | In a file in your Windows profile, encrypted for your Windows account. Other programs that run under your account could open it unless you set a passphrase. |
 | "Remember that …", own words and own commands | In plain files in your Windows profile. A fact is sent along only when your request has to do with it. Freefall refuses what sounds like a password. |

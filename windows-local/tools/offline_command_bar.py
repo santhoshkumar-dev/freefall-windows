@@ -174,9 +174,9 @@ sys.stdin.buffer.read()
         d.mic.click()
         assert "local_ear.py" in worker.return_value.start.call_args.args[1][-2]
         d.listener.handle({"event":"ready"})
-        d.listener.handle({"event":"error","why":"local","text":"no model"})      # it fails: the small model on this PC takes over
-        assert d.listener.active and "small" in caption.call_args.args[0]
-        assert "local_ear.py" in worker.return_value.start.call_args.args[1][2] and worker.return_value.start.call_args.args[1][-1]=="--small"
+        d.listener.handle({"event":"error","why":"local","text":"no model"})      # the graphics card fails: the processor takes over
+        assert d.listener.active and "processor" in caption.call_args.args[0]
+        assert "local_ear.py" in worker.return_value.start.call_args.args[1][2] and worker.return_value.start.call_args.args[1][-1]=="--processor"
         d.listener.handle({"event":"error","why":"local","text":"no model"})      # both fail: listening ends. The voice is never sent anywhere
         assert not d.listener.active and d.live_engine()=="local"
         assert all("foundry_live.py" not in str(call) and "live_session.py" not in str(call) for call in worker.return_value.start.call_args_list)

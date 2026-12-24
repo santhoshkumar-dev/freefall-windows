@@ -71,10 +71,18 @@ def without_echo(heard, said):
     return heard[marks[first].start():end].strip()
 
 
+def interrupts(heard, said):
+    """Whether the words of a phrase so far show that somebody talks into what Freefall says. Its own voice may be misheard, and the last word cut off."""
+    own = {word[:3] for word in words(said)}
+    left = [word for word in words(without_echo(heard, said)) if word[:3] not in own]
+    return len(left) > 1 or any(word in ("stop", "wait", "cancel", "pause", "no", "yes") for word in left)
+
+
 class Spoken:
     """Talks without blocking. `said` keeps the last replies, so their echo is never taken for a command."""
 
     rate, volume = 1, 100       # -10 to 10, and 0 to 100
+    on = False                  # off: nothing is ever heard. What would be said is only kept for “say that again”
 
     def __init__(self, parent=None):
         self.voice = None
@@ -93,7 +101,7 @@ class Spoken:
         return ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, *types)(table[place])(self.voice, *values)
 
     def start(self):
-        if self.voice:
+        if self.voice or not self.on:
             return
         ctypes.windll.ole32.CoInitializeEx(None, 2)
         made = ctypes.c_void_p()
@@ -117,6 +125,9 @@ class Spoken:
 
     def say(self, text, limit=160):
         """Say it now. Something newer always replaces what is being said."""
+        if not self.on:
+            self.last, self.rest = text, ""     # whoever says it shows all of it
+            return
         self.last = aloud(text)
         text = short(self.last, limit)
         whole = short(self.last, len(self.last) + 1)

@@ -127,7 +127,12 @@ class Quick(unittest.TestCase):
                            ("volume up", ("volume", "up")), ("set the volume to 40 percent", ("volume", "40")), ("mute", ("volume", "mute")),
                            ("pause the music", ("media", "pause")), ("next song", ("media", "next")), ("type hello world", ("type", "hello world")),
                            ("Please research about black holes on the Wikipedia.", ("wiki", "black holes")),
-                           ("tell me about Chennai from wikipedia", ("wiki", "Chennai")), ("read about Mars on wikipedia", ("wiki", "Mars"))):
+                           ("tell me about Chennai from wikipedia", ("wiki", "Chennai")), ("read about Mars on wikipedia", ("wiki", "Mars")),
+                           ("What is playing?", ("media", "what")), ("What's playing right now?", ("media", "what")), ("What song is this?", ("media", "what")), ("Which song is playing", ("media", "what")),
+                           ("What is this song called?", ("media", "what")), ("What's the name of this song?", ("media", "what")), ("Who is singing this?", ("media", "what")), ("What am I listening to?", ("media", "what")),
+                           ("skip this song", ("media", "next")), ("Next song please", ("media", "next")), ("play the video", ("media", "play")), ("pause the video", ("media", "pause")),
+                           ("Play.", ("media", "play")), ("Go on with the music.", ("media", "play")), ("Carry on with the song", ("media", "play")), ("Keep playing", ("media", "play")), ("Start the music again", ("media", "play")),
+                           ("Turn off the music", ("media", "pause")), ("Skip the song", ("media", "next")), ("Skip to the next song", ("media", "next")), ("Go to the next track", ("media", "next")), ("Go back to the previous song", ("media", "previous"))):
             got = mind.quick(said)
             self.assertIsNotNone(got, said)
             self.assertEqual(flat(got), [want], said)
@@ -135,8 +140,19 @@ class Quick(unittest.TestCase):
     def test_anything_else_is_left_to_the_model(self):
         for said in ("write a poem about rain", "type hello and press enter", "press the send button", "pause", "copy the first line to notepad",
                      "research black holes on wikipedia and note the main points", "write down buy milk", "volume of a sphere",
-                     "undo the last three changes in the settings", "write this in notepad", "next"):
+                     "undo the last three changes in the settings", "write this in notepad", "next", "what song did Tara Quill write", "what is this", "what is playing at the cinema", "play it again", "play a game", "go on with the report", "go to the next page"):
             self.assertIsNone(mind.quick(said), said)
+
+
+class Bare(unittest.TestCase):
+    def test_a_word_that_is_called_out_again_and_again_is_that_word(self):
+        for said, word in (("Stop. Stop. Stop.", "stop"), ("Stop stop stop stop!", "stop"), ("No, no, no.", "no"), ("Yes, yes, yes!", "yes"), ("Wait, wait, wait.", "wait"),
+                           ("Stop it! Stop it!", "stop it"), ("Freefall, stop, stop, stop.", "stop")):
+            self.assertEqual(mind.bare(said), word)
+
+    def test_a_name_that_is_a_repetition_stays(self):
+        for said, words in (("Naatu Naatu", "naatu naatu"), ("Play Yeah Yeah Yeah", "play yeah yeah yeah"), ("No stop", "no stop"), ("Go back. Go back.", "go back go back")):
+            self.assertEqual(mind.bare(said), words)
 
 
 class Commands(unittest.TestCase):

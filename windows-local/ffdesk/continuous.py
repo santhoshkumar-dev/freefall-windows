@@ -17,7 +17,7 @@ from PySide6.QtWidgets import QApplication
 from .runtime import ROOT,BRAIN_PY
 from .live_voice import Microphone
 from .speech import stop_phrase
-from .spoken import Spoken,without_echo
+from .spoken import Spoken,interrupts,without_echo
 from . import own,signin
 from ffdrive import memory
 from ffdrive.cloud import permits_text,withheld
@@ -46,7 +46,7 @@ class Continuous(QObject):
         self.pending=self.previous=""
         self.engine=self.chosen="local" # who listens: "local", "azure" or "gemini", and who it is by the settings
         self.spare,self.keep=None,False # a local listener that is loaded before it is needed
-        self.small=False                # the small speech model, after the big one failed
+        self.slow=False                 # the processor listens, after the graphics card failed
         self.paced=0                    # the pause that the listener was started with
         self.muted=False
         self.up=False
@@ -117,8 +117,7 @@ class Continuous(QObject):
         self.last_pcm=time.monotonic()
         self.sound.clear()
         self.poll.start()
-        if d.s.get("voice_replies",True):
-            self.voice.start()
+        self.voice.start()              # only when the replies are to be spoken
         if d.plan.enabled() and not self.first:
             d.plan.model.warm()
         self.failures=0
@@ -163,10 +162,13 @@ class Continuous(QObject):
         proc.readyReadStandardOutput.connect(lambda:self.receive(proc))
         proc.finished.connect(lambda *_:self.closed(proc))
         proc.errorOccurred.connect(lambda err:self.closed(proc) if err==QProcess.FailedToStart else None)
-        proc.start(str(BRAIN_PY),["-I","-B",str(ROOT/WORKERS[self.engine]),
-                                      *([str(os.getpid()),"--words",str(memory.WORDS),"--pause",str(self.pace())]+["--small"]*self.small if self.engine=="local" else [])])
+        proc.start(str(BRAIN_PY),["-I","-B",str(ROOT/WORKERS[self.engine]),*self.how()])
         if self.engine=="local":
             self.paced=self.pace()
+
+    def how(self):
+        """What the worker is told when it starts."""
+        return [str(os.getpid()),"--words",str(memory.WORDS),"--pause",str(self.pace())]+["--processor"]*self.slow if self.engine=="local" else []
 
     def pace(self):
         """Seconds of silence that end a phrase, by the settings. 0: as Freefall thinks best."""
@@ -218,6 +220,7 @@ class Continuous(QObject):
         self.watch.stop()
         self.up=False
         self.talking_since=self.quiet_since=0.0
+        self.d.plan.heed(False)
         self.starts.clear()
         p,self.proc=self.proc,None
         if p:
@@ -234,29 +237,29 @@ class Continuous(QObject):
             return
         self.failures+=1
         if self.failures>3:
-            if not self.use_small():
+            if not self.use_processor():
                 self.end("Listening stopped working." if self.engine=="local" else
                          "Voice disconnected. Check your network"+(" and Live access." if self.engine=="gemini" else "."))
             return
         self.status("Reconnecting…")
         self.retry.start(800*self.failures)
 
-    def use_small(self):
-        """The big speech model needs the graphics card. When it fails, the small one goes on with the processor alone.
+    def use_processor(self):
+        """The speech model needs the graphics card to be fast. When that fails, the same model goes on with the processor alone.
         A voice that is to stay on this PC is never sent anywhere instead."""
-        if self.engine!="local" or self.small:
+        if self.engine!="local" or self.slow:
             return False
-        self.small=True
+        self.slow=True
         self.release()
         self.failures=0
-        self.d.handsfree.panel.present("The fast speech model did not start. Using the small one, which makes more mistakes.",True)
+        self.d.handsfree.panel.present("The graphics card did not answer, so the processor listens. Each sentence takes about a second longer.",True)
         self.connect_live()
         return True
 
     def reply(self):
         text=str(self.d.result[1])
         self.d.handsfree.panel.present(text,True)
-        if self.d.s.get("voice_replies",True) and permits_text(text):
+        if permits_text(text):
             self.voice.say(text)
 
     def end(self,error=""):
@@ -266,7 +269,7 @@ class Continuous(QObject):
         self.retry.stop()
         self.poll.stop()
         self.pending=self.previous=""
-        self.small=False                # the next session tries the big model again
+        self.slow=False                 # the next session tries the graphics card again
         self.release()
         if self.mic:
             self.mic.close()
@@ -298,10 +301,9 @@ class Continuous(QObject):
         self.back.start(self.back_after)
 
     def tell(self,text,limit=300):
-        """Show it and say it."""
+        """Show it, and say it when the voice is on."""
         self.d.handsfree.panel.present(text,True)
-        if self.d.s.get("voice_replies",True):
-            self.voice.say(text,limit)
+        self.voice.say(text,limit)
 
     def sleep(self):
         self.asleep=True
@@ -405,6 +407,7 @@ class Continuous(QObject):
             self.starts.append((self.talking_since,0 if self.voice.busy else self.talking_since-self.voice.ended))
             if self.asleep:
                 return
+            d.plan.heed(True)
             if self.voice.busy:
                 self.over_reply=True
                 if self.clean>1 and not self.echoes:
@@ -415,6 +418,7 @@ class Continuous(QObject):
             self.talking_since,self.quiet_since=0.0,time.monotonic()
             self.watch.start()          # a worker that hangs never says what it heard
         elif kind=="nothing":
+            d.plan.heed(False)
             self.watch.stop()
             self.quiet_since=0.0
             began,gap=self.starts.popleft() if self.starts else (0.0,0.0)
@@ -429,14 +433,16 @@ class Continuous(QObject):
             if not d.task and not d.plan.busy:
                 self.status(text)
         elif kind=="notice":
+            d.plan.heed(False)
             if self.asleep:
                 return
             self.tell(text)
             self.late=self.late+1 if "too long ago" in text else 0
             if self.late>1:
                 self.late=0
-                self.use_small()        # the big model does not keep up on this PC
+                self.use_processor()    # the graphics card does not keep up on this PC
         elif kind=="faint" and not self.asleep:
+            d.plan.heed(False)
             d.handsfree.panel.present("Ignored a quiet voice. If that was you, speak up or start with “Freefall”.",True)
             now=time.monotonic()
             if now-self.faint<12:
@@ -446,11 +452,15 @@ class Continuous(QObject):
         elif kind=="usage":
             d.record_cloud_usage(event["meters"])
         elif kind=="error":
-            if not self.use_small():
+            if not self.use_processor():
                 self.end(text or "Listening stopped working.")
+        elif kind=="loading":
+            self.watch.start()          # the first time after the PC was started, the model takes long to load
         elif kind=="retry":
             self.reconnect()
         elif kind=="partial" and text:
+            if self.voice.busy and not self.asleep and interrupts(text,self.voice.echo()):
+                self.voice.hush()           # somebody talks into it: no need to wait until they have finished
             if not self.voice.said and not self.asleep and not (d.private and d.private.on):
                 d.handsfree.panel.present(self.fit(text))
         elif kind=="final" and text:
@@ -464,6 +474,7 @@ class Continuous(QObject):
                 self.heard(text)
             finally:
                 self.began=0.0
+                d.plan.heed(False)
 
     def fit(self,text):
         """What the panel may show of it. Somebody else may be looking."""

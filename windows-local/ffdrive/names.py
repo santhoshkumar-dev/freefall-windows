@@ -59,7 +59,7 @@ def _norm(text: str) -> str:
 
 
 _SOUNDS = [(re.compile(a), b) for a, b in (
-    ("ph", "f"), ("sch|sh", "s"), ("ck|q", "k"), ("c(?=[eiy])", "s"), ("c", "k"), ("x", "ks"), ("w", "v"), ("(?<=.)h", ""),
+    ("mn$", "m"), ("^kn", "n"), ("^wr", "r"), ("ph", "f"), ("sch|sh", "s"), ("ck|q", "k"), ("c(?=[eiy])", "s"), ("c", "k"), ("x", "ks"), ("w", "v"), ("(?<=.)h", ""),
     ("ee|ea|ie|y", "i"), ("oo|ou", "u"), (r"(.)\1+", r"\1"), ("(?<=..)(?:er|ar|ur|uh|ah|eh)$", "a"))]     # "Asher" is how "Asha" sounds
 
 

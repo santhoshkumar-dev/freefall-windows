@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 ui = runpy.run_path(str(ROOT / "FreefallDesk.pyw"))
 from ffdesk import common, continuous, plan as planning, runtime
-from ffdrive import cloud, mind, names, research, steps as hands, winutil
+from ffdrive import cloud, media, mind, names, nowplaying, research, steps as hands, winutil
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication, QSystemTrayIcon
 
@@ -840,6 +840,140 @@ class Research(Case):
             volume.assert_called_once_with("40")
         self.assertEqual((self.runs, d.result), ([], None) if d.result is None else (self.runs, d.result))
         self.assertTrue(p.over)
+
+
+class Music(Case):
+    def test_by_its_name_its_place_or_on_the_screen_it_needs_no_model(self):
+        for text in ("Play the second one.", "Play Midnight Rain on the screen.", "Play this playlist.", "Play Midnight Rain."):
+            self.say(text)
+            self.assertEqual(self.runs[-1], text)
+            self.done()
+        self.assertEqual(self.asked, [])
+
+    def test_what_it_is_the_planner_knows(self):
+        self.replies = ["play Midnight Rain"]
+        self.say("Play it.")
+        self.assertEqual((len(self.asked), self.runs), (1, ["Play Midnight Rain"]))
+
+    def test_the_page_may_have_been_opened_only_just_now(self):
+        self.replies = ["site youtube music\nplay the second one"]
+        self.say("go to youtube music and after that the second one there")
+        self.assertEqual(self.extra, [])
+        self.done()
+        self.assertEqual((self.runs, self.extra), (["Open youtube music", "Play the second one"], ["--new-page"]))
+
+    def test_play_goes_on_with_what_was_playing_and_else_with_the_page(self):
+        with patch.object(media, "control", return_value="Playing.") as control:
+            self.say("Play the video.")
+            pump(.3, lambda: p.over)
+            control.assert_called_once_with("play")
+        self.assertEqual(self.runs, [])
+        with patch.object(media, "control", side_effect=OSError("Nothing is playing.")):
+            self.say("Play the video.")
+            pump(.3, lambda: self.runs)
+        self.assertEqual((self.runs, self.asked), (["Play the video on this page"], []))
+
+    def test_to_go_on_with_the_music_is_not_to_press_something_on_the_page(self):
+        with patch.object(media, "control", side_effect=OSError("Nothing is playing.")):
+            self.say("Resume the music.")
+            pump(.3, lambda: p.over)
+        self.assertEqual((self.runs, self.spoken[-1]), ([], "Nothing is playing."))
+
+    AFTER = "An advertisement comes first, then “Midnight Rain”."
+
+    def waits_for_an_advertisement(self, then=""):
+        self.replies = ["play Midnight Rain" + then]
+        self.say("I would like to hear Midnight Rain" + " and then some more" * bool(then))
+        d.on_event(dict(ev="free", summary=self.AFTER, generation=d.generation))
+
+    def test_an_advertisement_holds_nothing_up(self):
+        """The song is in the player. Freefall only watches until the advertisement is over."""
+        self.waits_for_an_advertisement()
+        self.assertEqual(self.states(), [("play", "active")])
+        with patch.object(hands, "volume", return_value="Volume 60 percent.") as volume:
+            self.say("Volume up.")
+            pump(.4, lambda: volume.called)
+            volume.assert_called_once_with("up")
+        self.assertEqual((self.hosts[0].told[-1]["cmd"], self.states()[0]), ("stop", ("play", "done")))
+        self.assertEqual(p.steps[0].note, self.AFTER)
+
+    def test_the_next_step_does_not_wait_for_an_advertisement(self):
+        self.waits_for_an_advertisement("\napp Notepad")
+        pump(.4, lambda: len(self.runs) == 2)
+        self.assertEqual((self.runs, self.states()), (["Play Midnight Rain", "Open Notepad"], [("play", "done"), ("app", "active")]))
+
+    def test_a_hand_on_the_mouse_during_an_advertisement_is_no_interruption(self):
+        self.waits_for_an_advertisement()
+        d.taken = True
+        self.done("stopped", "You took over.")
+        self.assertEqual((self.states(), p.hold), ([("play", "done")], ""))
+
+    def test_without_an_advertisement_the_next_one_waits_for_the_result(self):
+        self.replies = ["play Midnight Rain"]
+        self.say("I would like to hear Midnight Rain")
+        with patch.object(hands, "volume", return_value="Volume 60 percent."):
+            self.say("Volume up.")
+        self.assertEqual((self.hosts[0].told, self.states()), ([], [("play", "active"), ("volume", "todo")]))
+
+    def test_shall_i_search_for_it(self):
+        self.say("Play Midnight Rain on the screen.")
+        self.done("asked", "I can't find “Midnight Rain” on this page. Shall I search for it?")
+        self.assertIn("Shall I search for it?", self.spoken[-1])
+        self.say("Yes, please.")
+        self.assertEqual((self.runs[-1].split("\n")[-1], self.asked), ("The user answered: Yes, please.", []))
+
+    def test_the_words_of_the_question_are_an_answer(self):
+        """“Yes, search for it.” was taken for a new request, and “it” was looked for."""
+        for answer in ("Yes, search for it.", "Search for it.", "Okay, search for it please."):
+            with self.subTest(answer):
+                self.say("Play Midnight Rain on the screen.")
+                self.done("asked", "I can't find “Midnight Rain” on this page. Shall I search for it?")
+                self.say(answer)
+                self.assertEqual((self.runs[-1].split("\n")[-1], self.asked), (f"The user answered: {answer}", []))
+                self.done("done", "Playing Midnight Rain.")
+        self.say("Play Midnight Rain on the screen.")
+        self.done("asked", "I can't find “Midnight Rain” on this page. Shall I search for it?")
+        self.say("Open Paint.")
+        self.assertEqual(self.runs[-1], "Open Paint.")
+
+    def test_pause_and_continue_are_about_the_music_when_nothing_else_goes_on(self):
+        song = dict(title="Silver Lines", artist="Tara Quill", source="MSEdge", state="Playing")
+        def control(action):
+            did.append(action)
+            song["state"] = {"play": "Playing", "pause": "Paused"}[action]
+            return dict(song)
+        for words, now, wanted in (("Pause.", "Playing", ["pause"]), ("Continue.", "Paused", ["play"]), ("Hold on.", "Playing", ["pause"]), ("Resume.", "Paused", ["play"]), ("Stop.", "Playing", ["pause"]),
+                                   ("Pause.", "Paused", []), ("Stop.", "Paused", [])):
+            with self.subTest(words, now=now), patch.object(nowplaying, "sessions", lambda: [dict(song)]), patch.object(nowplaying, "control", control):
+                did, song["state"] = [], now
+                self.say(words)
+                pump(.4, lambda: bool(did))
+                pump(.3, lambda: p.over)
+                self.assertEqual(did, wanted)
+        self.assertEqual((self.runs, self.asked), ([], []))
+
+    def test_pause_is_about_the_work_while_there_is_some(self):
+        song = dict(title="Silver Lines", artist="Tara Quill", source="MSEdge", state="Playing")
+        self.replies = ["do Sort the list"]
+        self.say("Sort the list for me.")
+        with patch.object(nowplaying, "sessions", lambda: [song]), patch.object(nowplaying, "control") as control:
+            self.say("Pause.")
+            self.assertTrue(p.hold)
+            self.say("Continue.")
+            self.assertFalse(p.hold)
+            self.say("Stop.")
+            pump(.3)
+        control.assert_not_called()
+
+    def test_what_is_playing_is_said(self):
+        song = dict(title="Silver Lines", artist="Tara Quill", source="MSEdge")
+        for sessions, words in (([dict(song, state="Playing")], "Silver Lines by Tara Quill is playing."), ([dict(song, state="Paused")], "Silver Lines by Tara Quill is paused."), ([], "Nothing is playing."),
+                                ([dict(song, state="Paused"), dict(song, title="Parsley", artist="", state="Playing")], "Parsley is playing.")):
+            with patch.object(nowplaying, "sessions", return_value=sessions):
+                self.say("What is playing?")
+                pump(.3, lambda: p.over)
+            self.assertEqual(self.spoken[-1], words)
+        self.assertEqual((self.runs, self.asked), ([], []))
 
 
 if __name__ == "__main__":

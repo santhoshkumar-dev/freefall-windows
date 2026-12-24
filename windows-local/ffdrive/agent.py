@@ -11,6 +11,7 @@ import time
 from collections import Counter
 from types import SimpleNamespace
 
+from . import consent
 from .intent import act, read_only, strong
 from .listed import (LINK, _inside, fits, recipient, brief, overtaken, rivals, BROWSERS, BUTTON, CELL, CHECK, DOC, FIELDS, HINT, MENU, OPTION, PRESS, ROW, SPLIT, TAB, TEXT, TIPS, TREE, WRITING,
                      addressed, again, heading, meant, named, news, numbers, only_a_clock, parse, private, public, question, shortlist, together, written)
@@ -54,6 +55,8 @@ REFUSED = re.compile(r"\b(?:already (?:exists?|taken|used|in use|a (?:file|folde
 SEEKS = re.compile(r"\b(?:search|find|filter|address (?:and search )?bar|go to|such\w*|cherch\w*|recherch\w*|busc\w*)\b", re.I)
 RECEIVER = re.compile(r"\W*(?:to|cc|bcc|subject|recipients?|an|betreff|à|para|asunto|objet)\W*", re.I)
 SIGN_IN = re.compile(r"\b(?:sign ?in|log ?in|log ?on|anmelden|einloggen|se connecter|connexion|iniciar sesi[oó]n)\b", re.I)
+# No other way leads around these: a page that is only for those who have an account there.
+WALL = re.compile(r"\b(?:requir\w+|needs?|wants?|demands?|asks?(?: \w+)? (?:for|to)|must|have to|has to|need to|without|behind|only for)\b.{0,40}\b(?:accounts?|sign(?:ed|ing)?[ -]?(?:in|up)|log(?:ged|ging)?[ -]?(?:in|on)|register(?:ed|ing)?|subscri\w+|membership|paywall)\b", re.I)
 LOG_IN = "This page wants you to sign in. Say “log me in”, or do it and say “continue”."
 
 
@@ -114,6 +117,7 @@ class Agent(Hands):
         self.asks = self.count = 0
         self.doubts = self.eyes = self.strangers = self.waits = 0
         self.trouble = memo.get("trouble", 0)
+        self.stuck = -1                 # how much was done when the model last said that it cannot be done
         self.places, self.dead = Counter(), Counter()   # how often this screen was seen; clicks without effect
         self.hung = False               # it had to be waited for the app
         self.slow = False               # whether the app was silent after the last action
@@ -175,6 +179,8 @@ class Agent(Hands):
             if self.story and FAILED.search(self.story[-1]) and (away := next((r["title"] for r in rows if r["kind"] == BUTTON and AWAY.match(r["title"].strip())), "")) and ("away", away) not in self.warned:
                 self.warned.add(("away", away))
                 self.story.append(f"“{away}” is on the screen. A message may lie over the page, so that nothing else can be clicked. If so, deal with it first")
+            if self.refuses(win, rows):
+                continue
             self.turned(win, rows)
             self.spot = win.exe, frozenset((r["kind"], re.sub(r"\d+", "", r["title"]), r["selected"], r.get("toggle")) for r in rows)      # no clock, no typed text
             self.places[self.spot] += 1
@@ -226,6 +232,18 @@ class Agent(Hands):
             if time.monotonic() > end:
                 break
         return self.give_up("That took too long.")
+
+    def refuses(self, win, rows):
+        """A question about cookies lies over the page: it is answered with no, once for each window. Nobody has to be asked for that."""
+        no = consent.refusal(rows) if win.exe in BROWSERS and not re.search(r"\b(?:cookies?|consent|banner|privacy)\b", self.task, re.I) else None
+        if not no or ("cookies", win.hwnd, no["title"]) in self.warned:
+            return False
+        self.warned.add(("cookies", win.hwnd, no["title"]))
+        if not self.press_on(win, no):
+            return False
+        self.changed(self.sign(win, rows))
+        self.story.append(f'A question about cookies lay over the page. It was answered with "{no["title"][:40]}"')
+        return True
 
     def only_asks(self):
         """The user wants to know something, and nothing is to be done."""
@@ -378,8 +396,9 @@ class Agent(Hands):
     def on_stuck(self, order):
         if any(r.get("locked") for r in self.t.rows) and any(SIGN_IN.search(r["title"]) for r in self.t.rows):
             return dict(status="asked", summary=LOG_IN)
-        if self.level or REFUSED.search(order.text):
+        if self.level or REFUSED.search(order.text) or WALL.search(order.text) or self.stuck == self.count:       # the last: it said so before, and did nothing since
             return self.give_up(order.text or "I could not do that there.")
+        self.stuck = self.count
         self.tell(f"You wrote stuck: {order.text}", False)
         self.trouble = max(2, self.trouble)
         return AGAIN

@@ -20,6 +20,7 @@ HELP = {"help", "help me", "what can i say", "what can you do", "show commands",
         "how do you work", "options"}
 STATE = {"what are you doing", "how far are you", "whats happening", "what is happening", "are you done", "are you still working", "status",
          "are you working", "whats going on", "what is going on", "are you listening"}
+SCREEN = {"whats happening", "what is happening", "whats going on", "what is going on"}         # about the screen, when Freefall does nothing
 DID = {"what did you do", "what have you done", "what did you just do", "what was the last thing you did", "what happened", "did it work"}
 MODES = {"drive mode": "drive", "switch to drive mode": "drive", "use drive mode": "drive", "view mode": "view", "switch to view mode": "view", "use view mode": "view"}
 HEARD = {"what did you hear", "what did i say", "what did you understand"}
@@ -129,15 +130,15 @@ class Own:
             ear.sleep()
         elif key in REPEAT:
             ear.tell(ear.voice.last or "I have not said anything yet.", 600)
-        elif key in MORE and ear.voice.rest:
-            ear.tell(ear.voice.rest, 600)
+        elif key in MORE and (rest := ear.voice.rest or d.handsfree.panel.left):
+            ear.tell(rest, 600)
         elif key in HELP:
             d.setup.help()
         elif key in DID:
             ear.tell(self.did(), 600)
         elif key in WAKE and key not in ("listen", "freefall", "free fall") or name in ("freefall", "hey freefall"):
             ear.tell("I am listening.")
-        elif key in STATE:
+        elif key in STATE and (key not in SCREEN or d.plan.busy or d.pending_q or not d.plan.eyes):
             ear.tell(self.state())
         elif key in HEARD:
             ear.tell(f"I heard: {self.before}" if self.before else "Nothing yet.")

@@ -114,9 +114,11 @@ def case_093(b):
 
 
 def case_094(b):
+    """It sleeps: nothing is done or sent, but the voice can wake it again."""
     b.say("Open Paint"); b.finish(); b.say("Stop listening"); b.say("Open Calculator")
-    b.mic.return_value.close.assert_called()
-    assert not v.active and b.commands() == ["open paint"]
+    assert v.asleep and v.active and b.commands() == ["open paint"]
+    b.say("Freefall, wake up"); b.say("Open Calculator")
+    assert not v.asleep and b.commands() == ["open paint", "open calculator"], b.commands()
 
 
 def case_095(b):
@@ -186,9 +188,10 @@ def case_099(b):
 
 
 def case_100(b):
+    """The task ends and is not done again. The microphone stays on: the voice may be all that the user has."""
     b.say("Open Paint"); v.handle(dict(event="retry")); count = len(Worker.starts)
     d.emergency_stop(); b.pump(1.2)
-    assert not v.active and len(Worker.starts) == count and b.commands() == ["open paint"]
+    assert v.active and not d.drive_ok and len(Worker.starts) == count + 1 and b.commands() == ["open paint"], b.commands()
 
 
 @contextmanager
@@ -221,7 +224,7 @@ def main():
               patch.object(d, "stop_task") as stop, patch.object(d.plan.model, "ask", side_effect=lambda *a: (b.plan, {}))):
             b = Bench(drive, mic)
             stop.side_effect = lambda *a, **k: setattr(b, "stops", b.stops + 1)
-            mic.return_value.read.return_value = b""
+            mic.return_value.read.return_value, mic.return_value.silent = b"", 0
             v.toggle()
             v.handle(dict(event="ready"))
             try:
@@ -229,6 +232,8 @@ def main():
                 verdict, why = "passed", None
             except Exception as exc:
                 verdict, why, failed = "failed", f"{type(exc).__name__}: {exc} {b.commands()}"[:300], failed + 1
+            v.wanted = v.asleep = False     # else it would start again by itself, and the next case would turn it off
+            v.back.stop()
             v.end()
             d.task = None
             d.entry.setText("")

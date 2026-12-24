@@ -38,6 +38,10 @@ with tempfile.TemporaryDirectory() as folder:
             page.grab().save(sys.argv[1])
         box.setChecked(False)
         assert (desk.s["cloud_provider"], desk.s["cloud_models"]["gemini"]) == ("gemini", "gemini-helium")
+        desk.s["cloud_models"]["foundry"] = "terra-x"            # chosen by the person: ticking the box again keeps it
+        box.setChecked(True)
+        assert desk.s["cloud_models"]["foundry"] == "terra-x", desk.s["cloud_models"]
+        box.setChecked(False)
         env.write_text("AZURE_CLIENT_ID=a\n", "utf-8")
         box.setChecked(True)
         assert not box.isChecked() and desk.s["cloud_provider"] == "gemini"
