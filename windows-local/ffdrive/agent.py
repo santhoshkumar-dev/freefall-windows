@@ -107,6 +107,8 @@ def looks(row):
 
 
 class Agent(Hands):
+    QUALITY = 85                        # of the pictures that are sent
+
     def __init__(self, emit, stopped, *, ask, confirm, apps, task, ui_pid=0, focus_hwnd=0, flight=None, stale_diff=30.0,
                  named_apps=(), auto=False, memo=None):
         super().__init__(emit, stopped, ui_pid=ui_pid, focus_hwnd=focus_hwnd, named_apps=named_apps)
@@ -1077,7 +1079,7 @@ class Agent(Hands):
         if scale < 1:
             image = image.resize((round(image.width * scale), round(image.height * scale)))
         data = io.BytesIO()
-        image.save(data, format="JPEG", quality=85)
+        image.save(data, format="JPEG", quality=self.QUALITY, optimize=True)
         return data.getvalue(), scale
 
     def look(self, first=False):

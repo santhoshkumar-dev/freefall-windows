@@ -133,8 +133,9 @@ class Control:
         self.planned = {"model": 0, "rules": 0}
         self.answers: dict[str, bool] = {}
         self.replies = {}
-        self.dropped = set()        # questions whose answer nobody waits for any more
-        self.talking = False        # the user is speaking right now
+        self.dropped = {}           # questions that the user spoke into, with their answers once these come
+        self.talking = False        # there is a voice right now
+        self.speaking = False       # and words come of it
         self.words = []             # what they said while the task runs, not taken in yet
         self.heard = 0              # how much of that was taken in
         self.step = None
@@ -170,18 +171,18 @@ class Control:
                     self.cv.notify_all()
             elif msg.get("cmd") == "reply":
                 with self.cv:
-                    if str(msg.get("id")) in self.dropped:
-                        continue        # it answers a question from before the user spoke
-                    self.replies[str(msg.get("id"))] = msg
+                    # The answer to a question from before the user spoke counts only when their words change nothing.
+                    (self.dropped if str(msg.get("id")) in self.dropped else self.replies)[str(msg.get("id"))] = msg
                     self.cv.notify_all()
             elif msg.get("cmd") in ("hold", "go"):
                 with self.cv:
                     self.talking = msg["cmd"] == "hold"
+                    self.speaking = self.talking and (msg.get("words") is True or self.speaking)
                     self.cv.notify_all()
             elif msg.get("cmd") == "said":
                 with self.cv:
                     self.words.append(str(msg.get("text") or ""))
-                    self.talking = False
+                    self.talking = self.speaking = False
                     self.cv.notify_all()
         # stdin closed: the panel went away. Stop everything.
         self.stop.set()
@@ -195,6 +196,12 @@ class Control:
         """Until something comes from the panel, or the time is over."""
         with self.cv:
             self.cv.wait(seconds)
+
+    def later(self, token, timeout=6.0):
+        """The answer to a question that was broken off, once it is there. "" when it does not come."""
+        with self.cv:
+            self.cv.wait_for(lambda: self.dropped.get(token) or self.stop.is_set() or self.words, timeout)
+            return str((self.dropped.pop(token, None) or {}).get("text") or "")
 
     def taken(self):
         """What the user has said since the last time."""
@@ -228,12 +235,12 @@ class Control:
             self.cv.wait_for(lambda: token in self.replies or self.stop.is_set() or use == "see" and self.words, timeout)
             reply = self.replies.pop(token, {})
             if not reply:
-                self.dropped.add(token)
-        emit("infer", ms=round((time.monotonic() - began) * 1000), role="controls")
+                self.dropped = {token: None}
+        emit("infer", ms=round((time.monotonic() - began) * 1000), role="controls", calls=int(reply.get("tool") or 0))
         if self.stop.is_set():
             raise R._Stopped()
         if not reply and use == "see" and self.words:
-            raise eyes.Heard()
+            raise eyes.Heard(token)
         if not reply.get("text"):
             raise R._Unexpected(str(reply.get("error") or "the model did not answer").rstrip("."))
         return reply["text"]
@@ -1767,7 +1774,7 @@ def by_agent(args, ctl):
     try:
         more = dict(ask=ctl.ask, confirm=ctl.permit, apps=args.cloud_apps, ui_pid=args.ui_pid, focus_hwnd=args.focus_hwnd, flight=ctl.flight,
                     stale_diff=args.stale_diff, named_apps=task_scope(args.text), auto=ctl.auto_verified, memo=json.loads(args.memo or "{}"))
-        worker = (eyes.Eyes(emit, ctl.stop.is_set, task=args.text, ear=ctl, scope=task_scope, **more) if see else
+        worker = (eyes.Eyes(emit, ctl.stop.is_set, task=args.text, ear=ctl, scope=task_scope, asks_first=args.ask_first, **more) if see else
                   agent.Agent(emit, ctl.stop.is_set, task=agent.worded(args.text, args.said, args.whole), **more))
         res = worker.work()
     finally:
@@ -1806,16 +1813,22 @@ def play(args, ctl):
 
 
 def standby():
-    """Started ahead of time: everything is loaded, and the task comes over the pipe. Until then nothing is read or done."""
+    """Started ahead of time: everything is loaded, and the task comes over the pipe. Until then nothing is done. When the user begins
+    to speak it looks at the window in front, and keeps that to itself until they have said what they want."""
     from freefall.config import load_config  # noqa: F401
     from ffdrive import browser_actions, cloud, cloud_drive, consent, ground, media, nowplaying, onpage, sequence, steps, window_actions  # noqa: F401
     import mss  # noqa: F401
     from PIL import Image, ImageChops, ImageDraw, ImageStat  # noqa: F401
     Image.preinit()
-    line = sys.stdin.readline()
-    if not line.strip():
-        sys.exit(0)             # Freefall was closed
-    order = json.loads(line)
+    eyes.warm()
+    while True:
+        line = sys.stdin.readline()
+        if not line.strip():
+            sys.exit(0)         # Freefall was closed
+        order = json.loads(line)
+        if "prepare" not in order:
+            break
+        eyes.prepare(order["prepare"])      # somebody begins to speak
     os.environ.clear()
     os.environ.update(order["env"])
     sys.argv[1:] = order["args"]
@@ -1855,6 +1868,7 @@ def main() -> int:
     ap.add_argument("--whole", action="store_true", help="Everything that the user said belongs to this step")
     ap.add_argument("--inside", action="store_true", help="A step for the app in front, as the planner decided")
     ap.add_argument("--see", action="store_true", help="The user's own words, for the model that sees the screen. No rule comes before it")
+    ap.add_argument("--ask-first", action="store_true", help="A question before everything that sends, pays or deletes")
     ap.add_argument("--eyes", action="store_true", help="What the fixed commands cannot do goes to the model that sees the screen")
     ap.add_argument("--memo", default="", help="JSON: how far an interrupted try of this task got")
     ap.add_argument("--new-page", action="store_true", help="The page was only just opened and may still be loading")

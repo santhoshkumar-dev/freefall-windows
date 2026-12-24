@@ -848,14 +848,7 @@ class Reach:
 
     def hold(self, held):
         self.held = held
-        if self.sign is None and held:
-            self.sign = QLabel()
-            self.sign.setStyleSheet("background:#ffe14d; color:#000; font-weight:600; padding:3px 7px; border-radius:5px;")
-            self.d.pill.text.parentWidget().layout().insertWidget(1, self.sign)
-        if self.sign:
-            self.sign.setText(self.spelled())
-            self.sign.setVisible(bool(held))
-            self.d.pill.resize(448 + (self.sign.sizeHint().width() + 8 if held else 0), self.d.pill.height())
+        self.d.pill.sign(self.spelled() if held else "")
         self.used()
 
     def used(self):

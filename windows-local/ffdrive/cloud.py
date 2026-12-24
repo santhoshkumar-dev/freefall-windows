@@ -465,8 +465,42 @@ class Client:
                 break
         return [found[model] for model in sorted(found)]
 
-    def generate(self, model, instruction, text, *, jpeg=None, effort=None):
-        """`effort` is how long a reasoning model may think ("none", "low"). None keeps this provider's usual."""
+    def with_computer(self, model, instruction, text, jpeg, effort):
+        """The same question with the computer tool of the model at hand. It may answer with lines, with the tool, or with both."""
+        import base64
+        items = [{"role": "user", "content": [{"type": "input_text", "text": text}]}]
+        if jpeg is not None:
+            if not isinstance(jpeg, bytes) or not jpeg.startswith(b"\xff\xd8") or len(jpeg) > 3_000_000:
+                raise CloudError("Invalid desktop image.", "bad_image")
+            # The picture comes as what the tool has just seen. Then the model acts at once, instead of asking for a picture first.
+            items += [{"type": "computer_call", "call_id": "call_0", "status": "completed", "actions": [{"type": "screenshot"}], "pending_safety_checks": []},
+                      {"type": "computer_call_output", "call_id": "call_0", "output": {"type": "computer_screenshot", "detail": "original",
+                       "image_url": "data:image/jpeg;base64," + base64.b64encode(jpeg).decode("ascii")}}]
+        result = self.request("/responses", {"model": model, "store": False, "instructions": instruction, "input": items, "tools": [{"type": "computer"}],
+                                             "reasoning": {"effort": effort or "low"}, "max_output_tokens": {"medium": 5000, "high": 9000}.get(effort, 2000)})
+        lines, acts, warned = [], [], ""
+        for item in result.get("output") or [] if result.get("status") == "completed" else []:
+            if item.get("type") == "message":
+                lines += "".join(part.get("text", "") for part in item.get("content", []) if part.get("type") == "output_text").splitlines()
+            elif item.get("type") == "computer_call":
+                if checks := item.get("pending_safety_checks"):
+                    warned = str((checks[0] or {}).get("message") or "This page may try to mislead me.")
+                acts += item.get("actions") or [item.get("action")]
+        if warned:
+            return [f"ask: {' '.join(warned.split())[:200]} Shall I go on?"], result, len(acts)
+        ends = next((n for n, line in enumerate(lines) if re.match(r"\s*(?:done|ask|stuck|watch)\b", line, re.I)), len(lines))
+        return [*lines[:ends], *computer_lines(acts), *lines[ends:]], result, len(acts)
+
+    def generate(self, model, instruction, text, *, jpeg=None, effort=None, computer=False):
+        """`effort` is how long a reasoning model may think ("none", "low"). None keeps this provider's usual.
+        `computer`: offer the model its own computer tool as well."""
+        if computer and self.provider in ("foundry", "openai") and valid_model(model):
+            lines, result, acts = self.with_computer(model, instruction, text, jpeg, effort)
+            answer = "\n".join(lines).strip()
+            self.observe("response", finish=finish_reason(result), chars=len(answer))
+            if not answer or len(answer) > 12000:
+                raise CloudError("The model gave no usable answer. Please try again.", "empty_answer")
+            return answer, dict(usage(result, "responses", self.provider), **({"tool_calls": acts} if acts else {}))
         if not valid_model(model) or (self.provider == "openrouter" and model.startswith("openrouter/")):
             raise CloudError("Select a valid model in Models.")
         protocol = self.spec.protocol
@@ -554,6 +588,53 @@ class Client:
                              "The model gave no usable answer. Please try again.",
                              "provider_blocked" if blocked else "empty_answer")
         return answer, usage(result, protocol, self.provider)
+
+
+def computer_lines(actions):
+    """What the computer tool of a model wants done, in the lines that listed.py reads. So each of them goes through the same checks
+    as everything else: which window is in front, which button lies there, whether the user asked for that."""
+    names = dict(arrowleft="left", arrowright="right", arrowup="up", arrowdown="down", control="ctrl", cmd="ctrl", command="ctrl", meta="win", super="win", option="alt", esc="escape", ret="enter",
+                 pgup="pageup", pgdn="pagedown", page_up="pageup", page_down="pagedown", spacebar="space")
+
+    def key(name):
+        name = str(name).strip().lower()
+        return names.get(name, name)
+
+    def spot(a): return f"{round(a['x'])},{round(a['y'])}"
+
+    def held(a):
+        keys = [key(k) for k in a.get("keys") or [] if key(k) in ("ctrl", "shift", "alt")]
+        return " holding " + "+".join(dict.fromkeys(keys)) if keys else ""
+    out = []
+    for a in actions:
+        kind = str((a or {}).get("type") or "")
+        try:
+            if kind == "click":
+                button = a.get("button") or "left"
+                if button in ("back", "forward"):
+                    out.append("press alt+" + ("left" if button == "back" else "right"))
+                else:
+                    out.append(f"{'right' if button == 'right' else 'click'} at {spot(a)}{held(a) or (' holding ctrl' if button in ('wheel', 'middle') else '')}")
+            elif kind == "double_click":
+                out.append(f"double at {spot(a)}{held(a)}")
+            elif kind == "move":
+                out.append(f"hover at {spot(a)}")
+            elif kind == "drag":
+                path = [(q["x"], q["y"]) if isinstance(q, dict) else tuple(q) for q in a["path"]]
+                out.append("drag at " + " to ".join(f"{round(x)},{round(y)}" for x, y in path))
+            elif kind == "scroll":
+                across, down = a.get("scroll_x") or 0, a.get("scroll_y") or 0
+                way = ("right" if across > 0 else "left") if abs(across) > abs(down) else "down" if down >= 0 else "up"
+                out.append(f"scroll at {spot(a)} {way} {max(1, min(20, round(max(abs(across), abs(down)) / 100)))}")
+            elif kind == "keypress":
+                out.append("press " + "+".join(key(k) for k in a["keys"]))
+            elif kind == "type":
+                out.append("type: " + str(a["text"]).replace("\r", "").replace("\n", "\\n"))
+            elif kind == "wait" or kind == "screenshot" and len(actions) == 1:
+                out.append("wait")
+        except (KeyError, TypeError, ValueError, IndexError):
+            continue
+    return out
 
 
 def finish_reason(result):

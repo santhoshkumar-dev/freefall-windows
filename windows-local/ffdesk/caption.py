@@ -1,117 +1,203 @@
-"""Non-activating, click-through caption for hands-free feedback."""
-from PySide6.QtCore import Qt,QRectF,QPointF,QTimer
-from PySide6.QtGui import QPainter,QColor,QPen,QCursor,QFont,QFontMetrics
-from PySide6.QtWidgets import QApplication,QWidget
+"""What Freefall answers: words on a black capsule below the blossom, written by its pen. Nothing is spoken.
+
+No click lands on it, no picture of the screen shows it, and it goes away by itself once it can be read. A question stays.
+"""
+import math
+import time
+
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
+from PySide6.QtGui import QColor, QCursor, QFontMetricsF, QPainter, QPen
+from PySide6.QtWidgets import QApplication, QWidget
+
+from . import glass
 from .theme import protect
+
+LETTERS = 52.0          # that many a second, and never longer than LONGEST seconds
+LONGEST = 1.3
+AIR = 26                # around the capsule: for its shadow and the pen
 
 
 class Caption(QWidget):
-    def __init__(self):
-        super().__init__(None,Qt.Tool|Qt.FramelessWindowHint|Qt.WindowStaysOnTopHint|
-                         Qt.WindowDoesNotAcceptFocus|Qt.WindowTransparentForInput)
+    def __init__(self, desk=None):
+        super().__init__(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
-        self.face=QFont("Segoe UI Variable")
-        self.tune()
-        self.lines=[]
-        self.text=self.left=""          # what is shown, and what of it did not fit
-        self.waits=""                   # an open question
-        self.anchor=None
-        self.dismiss=QTimer(self,singleShot=True,timeout=self.clear)
+        self.desk = desk
+        self.larger, self.place = 1.0, "top"
+        self.lines = []
+        self.text = self.left = ""      # what is shown, and what of it did not fit
+        self.waits = ""                 # an open question
+        self.size_, self.many = 30.0, False
+        self.anchor = None
+        self.since = self.gone = 0.0
+        self.dismiss = QTimer(self, singleShot=True, timeout=self.clear)
+        self.clock = QTimer(self, interval=16, timerType=Qt.PreciseTimer, timeout=self.step)
 
-    def tune(self,size=15,place="pointer"):
-        """How large, and where: "pointer", "top" or "bottom"."""
-        self.face.setPixelSize(size)
-        self.place=place
+    def tune(self, size=15, place="top"):
+        """How large, and where: "top", "bottom" or "pointer"."""
+        self.larger, self.place = size / 15, place
 
+    # ---- coming and going
     def clear(self):
         self.dismiss.stop()
+        self.anchor = None
+        if self.isVisible() and not self.gone and not (self.desk and self.desk.theme.reduce):
+            self.gone = time.monotonic()
+            self.clock.start()
+        else:
+            self.away()
+
+    def away(self):
+        self.clock.stop()
+        self.gone = 0.0
         self.hide()
-        self.anchor=None
 
-    def stay(self,question):
+    def linger(self):
+        """The user speaks again: the answer stays a little, because they may mean it: “make that red”."""
+        if self.isVisible() and not self.gone and self.text != self.waits:
+            self.dismiss.start(6000)
+
+    def taken(self, name):
+        """The answer is changed: from now on it is something drawn."""
+        if name == "answer":
+            self.dismiss.stop()
+            self.away()
+
+    def lend(self, only_look=False):
+        """The answer as something drawn, when it is short enough for that."""
+        if not self.isVisible() or self.gone or self.many or len(self.lines) != 1:
+            return None
+        from .overlay import Thing
+        r = self.capsule().translated(self.x(), self.y())
+        return Thing("text", "answer", at=r.center(), text=self.lines[0], size=self.size_, ink=QColor("white"), capsule=True)
+
+    def stay(self, question):
         """An open question stays on the screen until it is answered. Something else may take its place for a moment."""
-        question=" ".join(question.split())
+        question = " ".join(question.split())
         if question:
-            if not self.isVisible():
+            if not self.isVisible() or self.gone:
                 self.present(question)
-            elif self.text==question:
+            elif self.text == question:
                 self.dismiss.stop()
-        elif self.waits and self.text==self.waits and self.isVisible():
+        elif self.waits and self.text == self.waits and self.isVisible():
             self.dismiss.start(1200)
-        self.waits=question
+        self.waits = question
 
-    def present(self,text,finished=False):
+    # ---- what it shows
+    def present(self, text, finished=False):
         """A text, or a list of many lines that stays for a minute."""
-        many=not isinstance(text,str)
-        texts=[" ".join(line.split()) for line in (text if many else [text])]
-        if not any(texts):
+        many = not isinstance(text, str)
+        texts = [" ".join(line.split()) for line in (text if many else text.split("\n")) if line.strip()]
+        if not texts:
             return
         self.dismiss.stop()
-        if self.anchor is None:
-            self.anchor=QCursor.pos()
-        screen=QApplication.screenAt(self.anchor) or QApplication.primaryScreen()
-        area=screen.availableGeometry()
-        metrics=QFontMetrics(self.face)
-        self.text,self.left="\n".join(texts),""
-        # Answers are read, not heard: a long one gets more room, and stays until it can be read.
-        maximum=min((600 if len(self.text)>260 else 406)*self.face.pixelSize()//15,area.width()-84)
-        most=max(1,min(40 if many else 18,(area.height()-60)//metrics.height()))
-        lines=[]
-        for text in texts:
-            while text and len(lines)<most:
-                n=min(len(text),160)
-                while n>1 and metrics.horizontalAdvance(text[:n])>maximum:
-                    n-=1
-                if n<len(text):
-                    gap=text.rfind(" ",0,n+1)
-                    if len(lines)==most-1:
-                        lines.append(metrics.elidedText(text,Qt.ElideRight,maximum))
-                        self.left="" if many else text[max(gap,1):].strip()
+        same = self.isVisible() and not self.gone and "\n".join(texts) == self.text
+        screen = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
+        area, k = screen.availableGeometry(), min(1.7, max(.9, screen.geometry().height() / 1080))
+        self.text, self.left, self.many, self.gone = "\n".join(texts), "", many, 0.0
+        letters = len(self.text)
+        self.size_ = (15.5 if many else 30 if letters <= 40 and len(texts) == 1 else 25 if letters <= 84 else 20 if letters <= 220 else 17) * k * self.larger
+        font = glass.face(self.size_, 430)
+        metrics, line = QFontMetricsF(font), self.size_ * 1.38
+        widest = min(area.width() - 120, (560 if many else 760 if letters > 220 else 680) * k * max(1.0, self.larger * .8))
+        most = max(1, int((area.height() * .72) / line))
+        self.lines = []
+        for one in texts:
+            while one and len(self.lines) < most:
+                n = len(one)
+                if metrics.horizontalAdvance(one) > widest:
+                    low, high = 1, len(one)
+                    while low < high:                       # how many letters fit
+                        middle = (low + high + 1) // 2
+                        low, high = (middle, high) if metrics.horizontalAdvance(one[:middle]) <= widest else (low, middle - 1)
+                    n = one.rfind(" ", 0, low + 1) if one.rfind(" ", 0, low + 1) > 0 else low
+                    if len(self.lines) == most - 1:
+                        self.left = "" if many else one[n:].strip()
+                        self.lines.append(one[:n].rstrip() + " …")
                         break
-                    if gap>0:
-                        n=gap
-                lines.append(text[:n])
-                text=text[n:].lstrip()
-        self.lines=lines
-        width=max(metrics.horizontalAdvance(s) for s in lines)+48
-        height=metrics.height()*len(lines)+26
-        x=self.anchor.x()-width-14
-        y=self.anchor.y()-height-12
-        if x<area.left()+6:
-            x=self.anchor.x()+12
-        if y<area.top()+6:
-            y=self.anchor.y()+24
-        if self.place!="pointer":
-            x=area.center().x()-width//2
-            y=area.top()+66 if self.place=="top" else area.bottom()-height-20
-        self.setGeometry(max(area.left()+6,min(x,area.right()-width-6)),
-                         max(area.top()+6,min(y,area.bottom()-height-6)),width,height)
+                self.lines.append(one[:n].rstrip())
+                one = one[n:].lstrip()
+        wide = max(metrics.horizontalAdvance(s) for s in self.lines)
+        air = self.air()
+        self.setGeometry(*self.spot(area, k, math.ceil(wide + 2 * air[0]) + 2 * AIR, math.ceil(line * len(self.lines) + 2 * air[1]) + 2 * AIR))
+        if not same:
+            self.since = time.monotonic()
         if not self.isVisible():
             protect(self)
             self.show()
+        self.clock.start()
         self.update()
         if finished:
-            self.dismiss.start(60000 if many else 6000+len(lines)*2300)  # the next request clears it anyway
+            self.dismiss.start(60000 if many else 4600 + 66 * letters)      # until it can be read. The next request clears it anyway
 
-    def paintEvent(self,event):
-        p=QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        panel=QRectF(5,4,self.width()-18,self.height()-11)
-        p.setPen(Qt.NoPen)
-        for i in range(4,0,-1):
-            p.setBrush(QColor(17,32,44,7))
-            p.drawRoundedRect(panel.adjusted(-i,-i+2,i,i+2),11+i,11+i)
-        p.setBrush(QColor(238,243,247,245))
-        p.setPen(QPen(QColor(255,255,255,210),1))
-        p.drawRoundedRect(panel,11,11)
-        p.setFont(self.face)
-        p.setPen(QColor("#202b35"))
-        fm=QFontMetrics(self.face)
-        for i,line in enumerate(self.lines):
-            p.drawText(QPointF(17,11+fm.ascent()+i*fm.height()),line)
-        p.setBrush(QColor("#101519"))
-        p.setPen(Qt.NoPen)
-        p.drawEllipse(QPointF(panel.right(),panel.center().y()),6,6)
+    def air(self):
+        """Between the words and the edge of the capsule."""
+        return (self.size_ * .74, self.size_ * .36) if len(self.lines) == 1 else (self.size_ * 1.15, self.size_ * .85)
+
+    def spot(self, area, k, wide, high):
+        """Where on the screen."""
+        if self.place == "pointer":
+            at = self.anchor = self.anchor or QCursor.pos()
+            x, y = at.x() + 6 - AIR, at.y() + 26 - AIR
+        else:
+            x = area.center().x() - wide // 2
+            y = area.bottom() - high - 10 if self.place == "bottom" else area.top() + round(158 * k) - AIR
+        return max(area.left() + 6 - AIR, min(x, area.right() - wide - 6 + AIR)), max(area.top() + 6 - AIR, min(y, area.bottom() - high - 6 + AIR)), wide, high
+
+    def capsule(self):
+        return QRectF(self.rect()).adjusted(AIR, AIR, -AIR, -AIR)
+
+    # ---- painting
+    def step(self):
+        now = time.monotonic()
+        if self.gone and now - self.gone > .2:
+            return self.away()
+        if not self.gone and now - self.since > self.writes() + .3:
+            self.clock.stop()
+        self.update()
+
+    def writes(self):
+        """Seconds until all of it is written."""
+        return .001 if self.many or self.desk and self.desk.theme.reduce else min(LONGEST, len(self.text) / LETTERS)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        self.draw(p, time.monotonic())
         p.end()
+
+    def draw(self, p, now):
+        if not self.lines:
+            return
+        p.setRenderHint(QPainter.Antialiasing)
+        if self.gone:
+            p.setOpacity(max(0.0, 1 - (now - self.gone) / .2))
+        came, long = now - self.since, self.writes()
+        u, rest = min(1.0, came / long), sum(map(len, self.lines))
+        letters = math.ceil(rest * u)
+        font, (x, y), full = glass.face(self.size_, 430), self.air(), self.capsule()
+        metrics, line = QFontMetricsF(font), self.size_ * 1.38
+        shown = []
+        for one in self.lines:
+            shown.append(one[:letters])
+            letters -= len(one)
+            if letters <= 0:
+                break
+        single, dot = len(self.lines) == 1, self.size_ * .36
+        wide = metrics.horizontalAdvance(shown[0]) if single else full.width() - 2 * x
+        r = QRectF(full.left(), full.top(), wide + 2 * x, line * (len(shown) if u < 1 else len(self.lines)) + 2 * y)
+        left = r.left() + x
+        writes = single and came < long + .16 and not self.many
+        if writes:                      # the capsule runs out into the pen
+            r.setRight(r.right() - self.size_ * .3 * (1 - max(0.0, came - long) / .16))
+        end = QPointF(r.right() + self.size_ * .12, r.center().y()) if single else QPointF(left + metrics.horizontalAdvance(shown[-1]) + dot * 1.3, r.top() + y + line * (len(shown) - .5))
+        writing = came < long + .16 and not self.many
+        glass.capsule(p, r, None if single else self.size_ * 1.25)
+        if writes:
+            glass.drip(p, r, end, dot * (1 - max(0.0, came - long) / .16) + .01)
+        p.setPen(QPen(QColor("white")))
+        p.setFont(font)
+        for n, one in enumerate(shown):
+            p.drawText(QPointF(left, r.top() + y + line * (n + .5) + metrics.capHeight() / 2), one)
+        if writing:
+            glass.pen(p, end, dot if single else dot * .8, QColor("white"), 1 - max(0.0, came - long) / .16)

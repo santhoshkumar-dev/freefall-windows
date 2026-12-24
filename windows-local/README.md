@@ -8,6 +8,9 @@ One model gets your own words together with a picture of the window in front and
 decides what they mean. There are no rules for single websites. A few commands
 that mean the same everywhere, such as "stop", "scroll down" or "volume up",
 need no model. What you say while it works changes what it does next.
+It can write and draw over every app, and does longer research over several
+pages. With Foundry and OpenAI the model may also use its own computer tool;
+every action goes through the same checks.
 [HANDS-FREE.md](HANDS-FREE.md) has everything you can say,
 [PRIVACY.md](PRIVACY.md) says what leaves the PC, and
 [TEST-RESULTS.md](TEST-RESULTS.md) says what works and what does not yet.

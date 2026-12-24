@@ -123,7 +123,9 @@ def icon(t, state="idle"):
     pm = QPixmap(84, 84)
     pm.fill(Qt.transparent)
     p = QPainter(pm)
-    drop(p, t, state, 84)
+    from .glass import blossom
+    from PySide6.QtCore import QPointF
+    blossom(p, QPointF(42, 42), 74, {"working": "working", "waiting": "waiting", "error": "error", "done": "working", "listening": "listening"}.get(state, "working"), 1.0, still=True)
     p.end()
     return QIcon(pm)
 

@@ -35,6 +35,8 @@ CHANGE = re.compile(r"\b(?:no|not|stop|cancel|forget|never ?mind|instead|leave|d
 OTHER = re.compile(r"(?:the (?:one|other|first|second|third|\w+ one)\b|the (?:last|next)$|to (?!do\b|be\b)\w|for (?!sure\b|now\b|example\b|instance\b|real\b|certain\b)\w|i mean(?:t)?\b|(?:someone|somebody) else\b|another\b|other\b|wrong\b|(?:not|its not|thats not) (?:that|this|him|her|them|to|the)\b)")
 WHAT = re.compile(r"\b(?:what|who|whom|which|read|repeat|again|say)\b")
 NAMED = re.compile(r"\W*(?:(?:please|now|and|then) )*(?:click|press|tap|select|choose|hit|push)\b", re.I)          # “click Save”: with one Save on the screen nobody has to think
+# “Clear the screen” is about what Freefall has drawn on it, when there is something
+WIPE = re.compile(r"(?:clear|erase|remove|wipe|hide|delete|take away|clean)(?: up| off)? (?:(?:all|the|your|these|those|my|everything|of) )*(?:screen|drawings?|sketch(?:es)?|annotations?|overlay|what you (?:drew|wrote|have drawn|have written)|everything you (?:drew|wrote)|everything (?:from|on) the screen)(?: (?:from|on) the screen)?$")
 OUTSIDE = {"note", "add", "type", "press"}      # typing steps with their own small task
 INSTANT = {"volume", "media"}
 PATIENCE = 4.0      # seconds a step waits for the user to finish talking
@@ -63,6 +65,7 @@ class Model:
         self.d = desk
         self.lines = {use: [] for use in ("plan", "read", "act")}
         self.sent = 0           # requests that are not in the usage yet: also those that failed cost something
+        self.plain = False      # this deployment does not know the computer tool
 
     def line(self, use):
         """A connection that waits for no other answer."""
@@ -104,12 +107,15 @@ class Model:
                 pass        # the request itself will report it
         threading.Thread(target=work, daemon=True).start()
 
-    def ask(self, guide, text, use="plan", jpeg=None, effort=""):
-        """One question to the model, asked once more when that can help. Runs in a worker thread. -> (answer, usage)"""
+    def ask(self, guide, text, use="plan", jpeg=None, effort="", hands=False):
+        """One question to the model, asked once more when that can help. Runs in a worker thread. -> (answer, usage)
+        `hands`: it sees the screen and acts on it, so it may use its own computer tool as well."""
         try:
-            return self.counted(self.question(guide, text, use, jpeg, effort))
+            return self.counted(self.question(guide, text, use, jpeg, effort, hands))
         except CloudError as error:
-            if error.http == 401 and self.settings()[0] == "foundry":
+            if error.http in (400, 404) and self.tool(hands):
+                self.plain = True       # it goes on without that tool, until Freefall is started again
+            elif error.http == 401 and self.settings()[0] == "foundry":
                 from ffdrive.foundry import forget
                 forget()
             elif error.code == "empty_answer":
@@ -120,21 +126,28 @@ class Model:
                 time.sleep(error.retry or 1)
             else:
                 raise
-        return self.counted(self.question(guide, text, use, jpeg, effort))
+        return self.counted(self.question(guide, text, use, jpeg, effort, hands))
 
     def counted(self, result):
         sent, self.sent = self.sent, 0
         return result[0], {**result[1], "requests": sent}
 
-    def question(self, guide, text, use, jpeg, effort):
+    def tool(self, hands):
+        """Whether the model gets its own computer tool beside the lines."""
+        return hands and not self.plain and self.settings()[0] in ("foundry", "openai") and self.d.s.get("computer_tool", True)
+
+    def question(self, guide, text, use, jpeg, effort, hands=False):
         provider, model, custom = self.settings()
+        computer = self.tool(hands)
+        if computer:
+            guide += listed.TOOL
         # In long lists of controls a little thought is worth its 0.3 s: 43 of 45 answers right instead of 39.
         effort = effort or {"act": "low"}.get(use, "none")
         answers = Queue()
 
         def once(line):
             try:
-                answers.put((Client(provider, custom, transport=line).generate(model, guide, text, jpeg=jpeg, effort=effort), None))
+                answers.put((Client(provider, custom, transport=line).generate(model, guide, text, jpeg=jpeg, effort=effort, **({"computer": True} if computer else {})), None))
             except Exception as error:      # the last one is raised below
                 answers.put((None, error))
         # One request for one question. A second one beside a slow first one is billed as well, so it has to be switched on.
@@ -184,6 +197,16 @@ def surroundings(own):
     return (seen[0] if seen else "", seen[1:6])
 
 
+def country():
+    """The two letters of the country that Windows is set to, for shops and prices."""
+    import ctypes
+    name = ctypes.create_unicode_buffer(16)
+    try:
+        return name.value if ctypes.windll.kernel32.GetUserDefaultGeoName(name, 16) and re.fullmatch(r"[A-Z]{2}", name.value) else ""
+    except (OSError, AttributeError):
+        return ""
+
+
 MAKES = re.compile(r"(?:add|create|make|write|put|note|enter|fill|set up|schedule|plan)\b", re.I)
 SWAPS = re.compile(r"(?:replace|change|swap|switch|exchange|correct)\b", re.I)
 
@@ -208,6 +231,7 @@ class Plan(QObject):
         self.told, self.spoken, self.parts, self.better = "", False, set(), ""
         self.handed = None                  # the task process that already got an answer
         self.half = ""                      # a sentence that stopped in the middle
+        self.noisy = False                  # this PC made a sound itself when the voice began
         self.heard = 0.0, ""                # when something was heard last, and what: kept here for 30 s, never sent or written down
         self.landed.connect(lambda then, result, error: then(result, error))
         self.clock = QTimer(self, singleShot=True, timeout=self.advance)
@@ -232,10 +256,15 @@ class Plan(QObject):
         step = self.active
         return bool(self.eyes and step and step.kind == "do" and self.d.task and "host" in self.parts)
 
-    def heed(self, on):
-        """The user begins to speak, or has finished: a task on the screen holds still meanwhile."""
+    def heed(self, on, words=False):
+        """The user begins to speak, or has finished: a task on the screen holds still meanwhile. `words`: they are coming already.
+        While a song or a film plays on this PC a voice says nothing: then only what is understood in the end counts."""
         if self.seeing():
-            self.d.send(dict(cmd="hold" if on else "go"))
+            if on and not words:
+                from ffdrive import steps
+                self.noisy = steps.loud()
+            if not (on and self.noisy):
+                self.d.send(dict(cmd="hold", words=words) if on else dict(cmd="go"))
 
     @property
     def todo(self):
@@ -328,6 +357,9 @@ class Plan(QObject):
         from ffdrive import names, window_actions
         if deaf := window_actions.deaf(text):
             return d.question(deaf[1], lambda yes: self.understand(text) if yes else self.tell("Okay, I won't."), act=deaf[0])
+        if WIPE.match(key) and d.overlay.told():
+            d.overlay.wipe()
+            return self.show()
         if self.eyes:
             steps = mind.obvious(text)
             if self.seeing():           # it is at work, and hears everything but what needs no window
@@ -371,7 +403,7 @@ class Plan(QObject):
 
     def fresh(self, words, problem="", memo=None):
         """A task from the user's own words, with what somebody who has listened all the time would know."""
-        lines = [time.strftime("Time: %A %d %B %Y, %H:%M")]
+        lines = [time.strftime("Time: %A %d %B %Y, %H:%M") + (f", in the country {here}" if (here := country()) else "")]
         if facts := memory.lines(words):
             lines.append("Known about the user, for names and details only, never something to do: " + " | ".join(f'"{fact}"' for fact in facts))
         if self.before:
@@ -881,18 +913,21 @@ class Plan(QObject):
             self.d.listener.voice.say(text)
 
     def show(self, text=""):
-        """Keep the panel, the pill and the caption up to date."""
+        """Keep the panel and the pill up to date. `text`: a short remark, for the pill."""
         d = self.d
-        if text and d.listener.active:
-            d.handsfree.panel.present(text, True)
         if self.active and self.steps:
             place = self.steps.index(self.active) + 1
-            d.pill.text.setText(("Mic on   ·   " if d.listener.active else "") + (f"Step {place} of {len(self.steps)}   ·   " if len(self.steps) > 1 else "")
-                                + d.fontMetrics().elidedText(self.active.note or self.active.label, Qt.ElideRight, 230))
+            d.pill.say((f"{place}/{len(self.steps)} · " if len(self.steps) > 1 else "") + (self.active.note or self.active.label), "working")
+        elif d.pending_q or self.asked:
+            d.pill.say(d.pending_q[1] if d.pending_q else self.asked, "waiting")
+        elif self.hold:
+            d.pill.say("Paused", "waiting")
         elif self.thinking and d.listener.active:
-            d.pill.text.setText("Mic on   ·   Planning…")
+            d.pill.say("Thinking", "working")
         elif d.listener.active and not d.task:
-            d.listener.status(self.hold or d.listener.state)
+            d.listener.status(d.listener.state or "Listening")
+        if text and d.listener.active:
+            d.pill.flash(text)
         d.render()
 
     # ---- running steps
@@ -909,12 +944,12 @@ class Plan(QObject):
                 pass            # Freefall was closed meanwhile
         threading.Thread(target=run, daemon=True).start()
 
-    GUIDES = {"see": listed.SEE, "act": listed.GUIDE, "check": listed.REVIEW, "scope": listed.SCOPE, "explain": listed.EXPLAIN, "read": research.DIGEST}
+    GUIDES = {"see": listed.SEE, "act": listed.GUIDE, "check": listed.REVIEW, "scope": listed.SCOPE, "explain": listed.EXPLAIN, "read": research.DIGEST, "page": research.PAGE}
 
     def progress(self, e):
         """How far the running task has got. It goes on from there after an interruption."""
         if step := self.active:
-            step.memo = dict({"context": step.memo["context"]} if "context" in (step.memo or {}) else {}, story=e.get("story") or [], facts=e.get("facts") or [], silent=e.get("silent") or [])
+            step.memo = dict({"context": step.memo["context"]} if "context" in (step.memo or {}) else {}, story=e.get("story") or [], facts=e.get("facts") or [], silent=e.get("silent") or [], links=e.get("links") or [])
             step.note = str(e.get("now") or "")
             self.show()
 
@@ -969,9 +1004,9 @@ class Plan(QObject):
         def then(result, error):
             if result:
                 self.d.record_cloud_usage(result[1])
-            self.hand(task, dict(cmd="reply", id=e.get("id"), text=result[0] if result else "",
+            self.hand(task, dict(cmd="reply", id=e.get("id"), text=result[0] if result else "", tool=result[1].get("tool_calls", 0) if result else 0,
                                  error=str(error) if isinstance(error, CloudError) else ""), time.monotonic())
-        self.job(lambda: self.model.ask(self.GUIDES[use], str(e.get("text"))[:40000], "act", jpeg, e.get("effort") or ""), then)
+        self.job(lambda: self.model.ask(self.GUIDES[use], str(e.get("text"))[:40000], "act", jpeg, e.get("effort") or "", use == "see"), then)
 
     def hand(self, task, reply, since):
         """Give the task its answer. While the user is saying something nothing new is clicked: it may be a correction."""
@@ -1000,7 +1035,7 @@ class Plan(QObject):
     def background(self, step):
         """What helps the task process with a name: the user's own words, and whether the page was only just opened."""
         if self.eyes and step.kind == "do":
-            return ("--inside", "--see", "--memo", json.dumps(step.memo or {}))
+            return ("--inside", "--see", "--memo", json.dumps(dict(step.memo or {}, ink=self.d.overlay.told(), home=self.d.overlay.home_())))
         if self.eyes and step.kind == "run":
             return ("--eyes",)
         if step.kind == "do":
@@ -1021,6 +1056,8 @@ class Plan(QObject):
         status, summary = outcome.get("status", "unverified"), str(outcome.get("summary") or "")
         if missed := step.sent[int(outcome["heard"]):] if status != "stopped" and "heard" in outcome else ():
             QTimer.singleShot(0, lambda: self.hear(" ".join(missed), self.spoken))          # said in the moment in which it ended
+        if status == "done" and outcome.get("drawn"):        # what is on the screen now is the answer
+            self.told, self.d.result = self.told or " ", None
         if status == "done" and (outcome.get("none") or outcome.get("more")):
             return self.unmeant(step, bool(outcome.get("more")))
         if status == "stopped" and step.free and not self.d.escaped:

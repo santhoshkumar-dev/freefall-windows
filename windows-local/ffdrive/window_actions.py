@@ -326,11 +326,11 @@ def combo(*vks: int) -> None:
     wu._send(items)
 
 
-def wheel(notches: int) -> None:
-    """Mouse wheel at the cursor; positive scrolls down."""
+def wheel(notches: int, sideways: bool = False) -> None:
+    """Mouse wheel at the cursor; positive scrolls down, or to the right."""
     i = wu._INPUT()
     i.type = wu.INPUT_MOUSE
-    i.mi = wu._MI(0, 0, ctypes.c_uint32(-120 * notches).value, 0x0800, 0, wu.OUR_TAG)  # MOUSEEVENTF_WHEEL
+    i.mi = wu._MI(0, 0, ctypes.c_uint32((120 if sideways else -120) * notches).value, 0x1000 if sideways else 0x0800, 0, wu.OUR_TAG)  # MOUSEEVENTF_HWHEEL, _WHEEL
     wu._send([i])
 
 

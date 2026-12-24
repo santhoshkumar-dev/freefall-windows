@@ -45,6 +45,11 @@ def keep(command, beat=BEAT, missed=MISSED, pause=1.0):
                 state["news"] = False
                 if silent >= missed:
                     app.kill()
+        try:
+            from .cursors import undress
+            undress(always=True)        # it may have ended while the pointer had its look
+        except (OSError, ImportError, AttributeError):
+            pass
         if code == QUIT:
             return code
         was = state["doing"] if code != AGAIN else None

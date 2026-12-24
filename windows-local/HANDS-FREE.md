@@ -43,6 +43,29 @@ While it works you can go on talking. It holds still while you speak, and does w
 
 When something can be meant in two ways, Freefall asks. The question stays on the screen until you answer.
 
+## What you see
+
+- **The blossom at the top.** Bright blue means it works, paler blue means it listens, grey means it sleeps. The words below it say what it is doing, or what it hears you say. The round black button stops everything.
+- **Black capsules with white words** are its answers. A question stays until you answer.
+- **The black pointer** belongs to Freefall. Yours is drawn in white where you left it, and you get it back there.
+- **A ring beside a button** runs for about a second before something is sent, bought or deleted. It goes out by itself. "Stop" or "wait" within that second keeps it back.
+
+## Drawing on the screen
+
+Freefall can write and draw over every app, also over a running video. Say what you want to see:
+
+- "Write our names over our heads and keep the score."
+- "Show me where I can change the colours."
+- "Draw a small cat." "Draw me a design idea next to it."
+- "Make it red." "Make it bigger." "In bold." "Move it to the left." "Make it normal again." This works for its last answer too.
+- "Clear the screen" takes everything away again. Esc does that too.
+
+To follow a video or a game it looks about once a second, and each look is a request to the model that is billed.
+
+## Research
+
+"Find me a mattress between 5,000 and 8,000 and put the links in my notepad." Freefall opens the pages, reads them as a whole, keeps names, prices and links, and writes one note. That takes about half a minute or more. You can go on talking meanwhile, for example "only the ones with four stars".
+
 ## Clicking and scrolling
 
 | Say | What happens |
@@ -107,14 +130,15 @@ People near you can hear a password that you spell. Let Freefall make one, or us
 
 A change of the voice that you do not confirm goes back by itself, so that you are never left without it.
 
-## Questions before something serious
+## Sending, buying and deleting
 
-Freefall asks before it sends, buys, pays, deletes for good, publishes, installs or gives a permission.
+What you ask for is done at once: a message goes out, an order is placed, a file is deleted, without another question.
 
-- For sending, "yes" is enough.
-- For paying, buying, deleting for good, publishing, allowing and shutting down, name it: "yes, pay" or "yes, delete it".
-- "No", silence for five minutes, or anything unclear means no.
-- You can change it instead: "No, send it to Noor."
+- Say names clearly. A misheard name cannot be stopped any more.
+- Say "draft" when nothing may go out yet: "Write a draft to Noor."
+- What you did not ask for is not sent, bought or deleted, whatever a page says. When the task needs it, Freefall asks.
+
+If you want a question every time, switch on "Ask before sending, paying and deleting" in the settings under Safety. Then "yes" is enough for sending. For paying, buying and deleting for good, name it: "yes, pay". "No", silence for five minutes, or anything unclear means no.
 
 ## When something goes wrong
 

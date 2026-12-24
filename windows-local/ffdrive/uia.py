@@ -253,6 +253,35 @@ def on_screen(win, limit=6000, states=False):
     return rows
 
 
+def links(win, limit=4000):
+    """[(name, address)] of every link of the page in a browser, in reading order, also of those that are scrolled away."""
+    out = []
+    with session(win.hwnd) as (root, _, engine):
+        if prop(root,30002) != win.pid:
+            raise OSError("Accessibility identity changed")
+        cache = interface(engine,20)
+        query = found = None
+        try:
+            for number in (30005,30045):
+                call(cache,3,(I,),number)
+            query = interface(engine,23,(I,VARIANT),30003,VARIANT(vt=3,val=50005))
+            found = interface(root,8,(I,P,P),4,query,cache)
+            count = I()
+            call(found,3,(P,),c.byref(count))
+            for n in range(min(count.value,limit)):
+                el = interface(found,4,(I,),n)
+                try:
+                    name, address = prop(el,30005,True) or "", prop(el,30045,True) or ""
+                    if name.strip() and str(address).startswith("https://"):
+                        out.append((" ".join(name.split()),str(address)))
+                finally:
+                    release(el)
+        finally:
+            for ptr in (found,query,cache):
+                release(ptr)
+    return out
+
+
 def at(win, x, y):
     """What a click at this place would reach: dict(title, kind, rect), or None. A banner of the page can lie over a control."""
     with session(win.hwnd) as (_, _, engine):

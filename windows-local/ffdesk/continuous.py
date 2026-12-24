@@ -34,6 +34,16 @@ def stay_awake(on):
     ctypes.windll.kernel32.SetThreadExecutionState(0x80000003 if on else 0x80000000)
 
 
+LOOKS={"Listening":"listening","Asleep":"asleep","Getting ready…":"asleep","Connecting…":"asleep","Reconnecting…":"asleep"}       # how the blossom looks meanwhile
+
+
+def loudness(pcm):
+    """0 to 1, for the blossom. A few of the samples are enough."""
+    from array import array
+    some=array("h",bytes(pcm[:len(pcm)//2*2]))[::16]
+    return min(1.0,max(0.0,(sum(map(abs,some))/len(some)-90)/2400))**.6 if some else 0.0
+
+
 class Continuous(QObject):
     def __init__(self,desk):
         super().__init__(desk)
@@ -132,7 +142,7 @@ class Continuous(QObject):
         if text=="Listening":
             text=next((ear.title for ear in d.ears if getattr(ear,"on",False) and hasattr(ear,"title")),text)
         d.tray.setToolTip(f"Freefall · {name} · "+text)
-        d.pill.text.setText(name+"   ·   "+text)
+        d.pill.say("Listening" if text=="Listening" and self.muted is False else text,LOOKS.get(text,"listening"))
         if not d.pill.isVisible():
             from .theme import protect
             d.pill.place()
@@ -142,6 +152,14 @@ class Continuous(QObject):
             except RuntimeError:
                 pass                    # Windows cannot hide it from screenshots: listen without it
         d.controls()
+
+    def rest(self):
+        """The pill shows again what goes on: nothing came of the voice."""
+        d=self.d
+        if d.task or d.plan.busy or d.pending_q:
+            d.plan.show()
+        else:
+            self.status(self.state if self.state in LOOKS else "Listening")
 
     def connect_live(self):
         if not self.active:
@@ -281,7 +299,7 @@ class Continuous(QObject):
         if not d.task:
             d.pill.hide()
         else:
-            d.pill.text.setText("Drive active   ·   Esc twice to stop")
+            d.pill.say("Working","working")
         d.controls()
         if self.wanted:
             self.missing(error)
@@ -359,6 +377,7 @@ class Continuous(QObject):
                 self.tell("Your microphone seems to be muted. There is no sound at all from it." if self.muted else "I hear you again.")
             if pcm:
                 self.last_pcm=time.monotonic()
+                self.d.pill.loud(loudness(pcm))
                 self.sound+=pcm
                 del self.sound[:-KEEP]
             elif time.monotonic()-self.last_pcm>4:
@@ -407,6 +426,8 @@ class Continuous(QObject):
             self.starts.append((self.talking_since,0 if self.voice.busy else self.talking_since-self.voice.ended))
             if self.asleep:
                 return
+            d.pill.say(d.pill.words,"hearing")
+            d.handsfree.panel.linger()
             d.plan.heed(True)
             if self.voice.busy:
                 self.over_reply=True
@@ -414,11 +435,14 @@ class Continuous(QObject):
                     self.voice.hush()       # a headset: this can only be the user
             if d.plan.enabled():
                 d.plan.model.warm()
+                if d.plan.eyes and not d.confirmation:
+                    d.prepare_host()
         elif kind=="quiet":
             self.talking_since,self.quiet_since=0.0,time.monotonic()
             self.watch.start()          # a worker that hangs never says what it heard
         elif kind=="nothing":
             d.plan.heed(False)
+            self.rest()
             self.watch.stop()
             self.quiet_since=0.0
             began,gap=self.starts.popleft() if self.starts else (0.0,0.0)
@@ -443,7 +467,8 @@ class Continuous(QObject):
                 self.use_processor()    # the graphics card does not keep up on this PC
         elif kind=="faint" and not self.asleep:
             d.plan.heed(False)
-            d.handsfree.panel.present("Ignored a quiet voice. If that was you, speak up or start with “Freefall”.",True)
+            self.rest()
+            d.pill.flash("Too quiet. Say “Freefall” first")
             now=time.monotonic()
             if now-self.faint<12:
                 self.tell("I hear you only faintly. Please start with “Freefall”.")
@@ -459,10 +484,12 @@ class Continuous(QObject):
         elif kind=="retry":
             self.reconnect()
         elif kind=="partial" and text:
+            if not self.asleep:
+                d.plan.heed(True,words=True)
             if self.voice.busy and not self.asleep and interrupts(text,self.voice.echo()):
                 self.voice.hush()           # somebody talks into it: no need to wait until they have finished
             if not self.voice.said and not self.asleep and not (d.private and d.private.on):
-                d.handsfree.panel.present(self.fit(text))
+                d.pill.say(self.fit(text),"hearing")
         elif kind=="final" and text:
             self.failures=self.late=0
             self.unheard.clear()
@@ -518,7 +545,8 @@ class Continuous(QObject):
             d.private.take(text)        # a password or a code: neither shown nor kept nor sent
             return
         self.voice.hush()               # the user talks: be quiet
-        d.handsfree.panel.present(self.fit(text),True)
+        d.handsfree.panel.linger()
+        d.pill.say(self.fit(text),"working")
         if self.first:
             if d.mine(text) or d.setup.hear(text) or self.first:
                 return

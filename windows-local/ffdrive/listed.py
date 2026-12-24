@@ -101,11 +101,13 @@ First understand what they want, from their words and the screen together
 
 Reply only with lines from this list, in the order to do them:
 
-now: WORDS = the first line: what you are doing, in at most eight words, such as "Filling in the date"
+now: WORDS = a name for this task in two to five words, such as "Play 2048 autonomously" or "Find a mattress". The user sees it all the time. Write it as the first line of your first answer, and later only when something else begins
 click NAME #N = click the control with this name and number: a button, link, item, tab, checkbox, option or text. First its name as it is in the list, then its number: click Save #5
 double NAME #N = double-click it, for example to open a file
 right NAME #N = open its context menu
-click at X,Y: WHAT = click a place of the picture, in its pixels, when that is not in the list. Also: double at X,Y: WHAT, right at X,Y: WHAT, drag at X,Y to X,Y: WHAT
+click at X,Y: WHAT = click a place of the picture, in its pixels, when that is not in the list. Also: double at X,Y: WHAT, right at X,Y: WHAT, drag at X,Y to X,Y: WHAT, and "drag at X,Y to X,Y to X,Y" along a path
+"holding ctrl" or "holding shift" behind a number or a place = with that key held, to choose several things: click Report.pdf #7 holding ctrl
+hover NAME #N, hover at X,Y: WHAT = move the pointer there without a click, so that a menu or a hint opens
 drag NAME #N to NAME #N = drag the first control onto the second
 type NAME #N: TEXT = put TEXT into that field instead of what is in it. Write \\n for a new line
 add NAME #N: TEXT = write TEXT at the end of that field. In a document that has text already always use add, never type
@@ -113,19 +115,28 @@ type: TEXT = type TEXT where the cursor is, or will be when the line before open
 pick NAME #N: OPTION = choose OPTION in that dropdown
 select: WORDS = mark exactly these words in the text you are editing. "type: TEXT" then replaces them
 press KEYS = a key or a shortcut: enter, escape, tab, space, left, w, f11, ctrl+s ... "press down x3" presses it three times
-scroll down, scroll up = see more of the page. "scroll NAME #N down" for the part around that control
+scroll down, scroll up, scroll right, scroll left = see more of the page. "scroll NAME #N down" for the part around that control
 find: WORDS = go straight to the place on this page that says WORDS, also when it is scrolled away
-read: QUESTION = the answer from the whole text of this page or document, also from what is scrolled away
+read: QUESTION = the answer from the whole text of this page or document, also from what is scrolled away, without a click. On a page with many things ask for all that fit at once, with every fact you need: "read: all mattresses from 5,000 to 8,000 rupees, with price, size and rating". Behind each comes the mark of its link, such as [link 12]
 open NAME = an app, a window that is open already, or a website by its address: "open Calculator", "open lichess.org". Give a whole address when you are sure of it, that saves steps: "open https://en.wikipedia.org/wiki/Moon"
 search: WORDS = search the web, when you do not know which page has it
 note: TEXT = write TEXT into a new note in Notepad, all of it at once. Write \\n for a new line
+note add: TEXT = write TEXT at the end of the note that you wrote before
 volume up, volume down, volume 40, mute, unmute
 media pause, media play, media next, media previous = for what is playing on this PC, in any app
 close = close the window in front. close tab = close the browser tab in front
 keep: TEXT = remember something of this page that is needed later on another one: names, days, prices. You see only the list of the window in front, and what you kept
+keep link NAME #N: WORDS = remember the address of this link, with your words about it. keep page: WORDS = the same with the address of the page in front. Never right-click to copy an address
+[link 12] = stands for that address, in every text that you write: in the note, a message or a field it becomes the whole address by itself. "open [link 12]" goes there
+write NAME at X,Y: TEXT = write on the screen itself, over every app. X,Y is the middle of the words, in pixels of the picture. NAME is a short word of your own, so that you can change it later. The normal look fits by itself, so nothing else is needed. Only when they ask for it, in front of the colon: size 60, color red, bold, italic, font Georgia, capsule (white words on a black shape, without it they stand free and take the colour that can be read there). Write \\n for a new line
+write NAME: TEXT = the same thing says something else now
+draw NAME line: X,Y X,Y X,Y = a line through these points, soft as by hand. A round shape needs eight points or more. A sketch has several: cat-1, cat-2, cat-3. Also: draw NAME arrow: X,Y X,Y (the tip is the last one), draw NAME circle: X,Y radius 40, draw NAME box: X,Y to X,Y. In front of the colon may stand: color blue, width 4, filled
+change NAME: color red, size 60, bold = another look for something that is there. "normal" takes bold, italic and the font back. "change NAME: at X,Y" moves it
+erase NAME = take it away, with all whose names begin like that. "erase all" takes everything
+watch: WHAT = look again at once, to follow something that goes on by itself: a film, people in front of the camera, a game of others, a download. You get a new picture about every second
 say: TEXT = tell the user something while you go on working
 wait = the page is still loading, or something has to run first
-done: RESULT = it is finished, and this screen shows it. One short sentence that says how it is now, or the answer they wanted, all of it on this one line: they read it, nothing is spoken. After a click, a key or typing leave done out: you get the new screen first, and then say what it shows. Only after open, note, volume and media it may follow at once
+done: RESULT = it is finished. One short sentence that says how it is then, with the names, or the answer they wanted, all of it on this one line: they read it, nothing is spoken. When your lines finish the task, write it right behind them. It is compared with the new screen, and if it did not come true you get that screen. When they want to know something that only shows after your lines, leave it out and read it there first
 ask: QUESTION = you need something that only the user knows
 stuck: WHY = you tried other ways too and it cannot be done. Say how things are now ("Lunch is saved, but on Monday. The calendar does not keep Friday."), never what the user should do on the screen: they may have no hands for it
 more = their words stop in the middle of a sentence ("open the", "write a mail to"): you wait for the rest
@@ -139,11 +150,16 @@ How to work
 - In "Done so far", what stands behind "new:", "gone:" and "now:" is what that action changed. "the picture changed" means that a key or click arrived where no control tells it, as in a game. An error or a question there comes first.
 - Windows, tabs and messages may come up by themselves: a start page, an advertisement, an update, a cookie question, another app. Look what it is. When it has nothing to do with the task, get rid of it with its own button, escape or "close tab", or go back with open, and go on with the task. Choose no to tracking and to offers.
 - When something did not work, look at the picture for the reason and take another way: another control, a place in the picture, the keyboard, a menu, a search field, another page. Never repeat what did not help.
+- Research, such as "find me a mattress between 5,000 and 8,000 and put the links in my notepad", takes many steps, and you do them all without asking: go to a page that lists such things, such as the search of a shop or a comparison, use its filters or a search with the limits in it, then "read" with all the facts that are needed. Keep the good ones with their price and [link N]. Look at two or three places when they did not name one. Then write one note with all of it, each with its name, its facts and its [link N] on a line of its own. A result is only what a page has shown you, never what you remember. Write done when the note is written, and say how many you found.
+- Drawing on the screen is your own pen, over whatever is open. Take it when they say draw, sketch, write on the screen, put a text over something, label, mark, keep the score, or "show me where". Only when they name a program such as Paint do you use that. It is also the best answer to "where is" and "how do I": a circle or an arrow at the place, and two or three words beside it.
+- What you draw is meant for eyes: words where nothing that matters is covered, over a head and not on the face, beside a thing and not on it. A sketch is 80 to 250 pixels large with three to ten simple lines, its name below it. A small design or a plan: a filled light box, the drawing on it, a title above it and short lines below it. Beside the window is free room too.
+- The picture never shows your drawings. "Drawn by you" says what is there. "Make it red", "bigger", "in bold", "more to the left", "what you wrote": that is the last thing drawn there, and "answer" is your last reply on the screen. Change it with write or change, never draw it a second time. What no longer fits the screen you erase.
+- To follow something that goes on, such as a round of a game before the camera, or a film: write or draw first, then watch. With each new picture change only what has changed, and watch again, until they say stop or it is over.
 - A question: when this screen, "read" or your own sure knowledge has the answer, give it with done and click nothing. What may have changed since you learned it, such as news, prices and weather, you look up.
 - A task with two pages or apps, such as a mail and a calendar: on the first page write keep with all the facts, then go to the other one. Never go back for what you kept.
 - Numbers belong to this list only. In "NAME | WORDS" only NAME is the name, the rest is what the line shows, such as the last message.
 - A name with one more word is somebody else: when they say "Asha Rao", take "Asha Rao" and not "Asha Rao Work". Only "Asha", and both are there? Ask, with the full name of each. Copy texts to type as they were said.
-- To write or tell somebody something means to send it too, unless they say draft. Send, post, buy, pay and delete only when they asked for it. They are asked before such a click, so do not ask yourself.
+- To write or tell somebody something means to send it too, unless they say draft. Send, post, buy, pay and delete at once when they asked for it: nobody asks them again, and neither do you. So look first that it is the right chat, the right text, the right thing. What they did not ask for you never send, buy or delete.
 - To tick off, open, change, move or delete is for things that are there already. When it is nowhere, never make it yourself: write stuck and say that it is not there.
 - The app refuses what they want, such as a time outside its hours or a name that is taken: never put something else in its place, and never rename, move, replace or delete another thing to make room. Leave it and write stuck with what the app allows.
 - Saving under a new name: see which folder the dialog shows, keep it unless they name another one, and say it in done.
@@ -155,13 +171,11 @@ Example
 The user says: "Play some chess for me, all by yourself"
 In front: Edge, window "Liked songs - Music". The picture shows a list of songs.
 Chess is a game, so the page with the music has nothing to do with it. Reply:
-now: Opening a chess page
+now: Play chess
 open lichess.org
 Then the picture shows the start page of a chess site, and the list has a button for a game against the computer. Reply:
-now: Starting a game against the computer
 click Play against computer #12
 Later the picture shows a board with your white pieces at the bottom. Reply:
-now: Moving the king's pawn
 click at 612,540: the white pawn on e2
 click at 612,410: the field e4
 It is their turn then, and yours again in the next picture. So it goes on to the end of the game.
@@ -173,10 +187,25 @@ button Play Harbour Lights #8
 link Paper Boats #11
 button Play Paper Boats #12
 They mean the second song of this list. Reply:
-now: Playing Paper Boats
+now: Play Paper Boats
 click Play Paper Boats #12
-Then the bar at the bottom shows Paper Boats and a pause button. Reply:
-done: Paper Boats by Nina Vale is playing."""
+done: Paper Boats is playing.
+
+Example
+The user says: "We throw darts, write our names over our heads and count. Nina is on the left, I am Omar"
+The picture shows two people in front of the camera, their heads at 410,190 and 830,205. Reply:
+now: Darts score
+write nina at 410,120: Nina 0
+write omar at 830,132: Omar 0
+watch: who hits first
+In a later picture the dart of the woman is in the middle of the board. Reply:
+write nina: Nina 1
+watch: the next throw"""
+
+# Behind SEE, when the model has its own computer tool as well. What it does with that becomes lines like these (cloud.computer_lines).
+TOOL = """
+
+You also have the computer tool, with the same picture and the same pixels. Take it for what happens only in the picture and is easier with the hand: a canvas, a paint or design program, a game, a map, a slider, several clicks with a key held, a drag along a path. Everything that has a name in the list, and every address, text, search, drawing on the screen and answer goes with the lines."""
 
 # A second look by somebody who did not do the work.
 REVIEW = """You check whether a task on a Windows PC has really been carried out. You did not do it yourself. You get the task, the actions that an assistant took, what it claims, what the other pages and windows of this task showed when they were last in front, and the controls that are on the screen now, in reading order.
@@ -588,15 +617,16 @@ def question(task, app, rows, story, others, kept=(), *, title="", tips="", befo
     return parts[0] + "\n" + safe_context("\n".join(parts[1:]))
 
 
-def sight(task, app, rows, story, others, kept=(), *, title="", context="", playing="", tips="", before=None, hint="", size=None, why=""):
+def sight(task, app, rows, story, others, kept=(), *, title="", context="", playing="", tips="", before=None, hint="", size=None, why="", drawn=(), screen=""):
     """Everything the model is told when it sees the screen itself: the user's words first, then how things are.
-    `size`: of the picture that comes with it. `why`: what is in front may neither be seen nor used."""
+    `size`: of the picture that comes with it. `why`: what is in front may neither be seen nor used. `drawn`: what is written and
+    drawn over the apps. `screen`: how far that can go."""
     from .cloud_drive import safe_context
     rows = public(rows)
     said, _, more = task.partition("\n")
     head = f'The user says: "{said}"' + ("\n" + more if more else "")
     parts = [context] if context else []
-    parts.append(f"In front: nothing that you may see or use, because {why}. Only open, search, note, say, ask, volume, media, done, more and none work from here" if why else
+    parts.append(f"In front: nothing that you may see or use, because {why}. Only open, search, note, write, draw, say, ask, volume, media, done, more and none work from here" if why else
                  f"In front: {app}" + (f', window "{title[:120]}"' if title else ""))
     if others:
         parts.append("Also open: " + ", ".join(others))
@@ -617,6 +647,10 @@ def sight(task, app, rows, story, others, kept=(), *, title="", context="", play
     if not why:
         parts.append(written(rows) if rows else "Nothing on this window has a name." + (" Use places in the picture." if size else ""))
         parts.append(f"The picture shows this window, {size[0]} x {size[1]} pixels." if size else "There is no picture of this window this time.")
+    if screen:
+        parts.append(screen)
+    if drawn:
+        parts.append("Drawn by you, not to be seen in the picture:\n" + "\n".join("- " + line for line in drawn))
     return head + "\n" + safe_context("\n".join(parts))
 
 
@@ -642,9 +676,85 @@ class Order:
     name: str = ""
     at: tuple = None            # a place in the picture
     to: "Order" = None          # where something is dragged to
+    look: dict = None           # of something drawn: size, color, width, radius, filled, capsule
+    points: list = None         # of a drawn line
 
 
 SOUND = re.compile(r"(?:volume\s*:?\s*(up|down|mute|unmute|\d{1,3})\s*%?|(mute|unmute))[.]?", re.I)
+
+
+_N = r"-?\d+(?:\.\d+)?"
+_AT = rf"\(?\s*({_N})\s*,\s*({_N})\s*\)?"
+_INKS = "red|green|blue|yellow|orange|purple|pink|white|black|gr[ae]y|cyan|teal|brown|gold|silver|navy|lime|turquoise|violet|magenta|beige"
+_WRITE = re.compile(rf"write(?:\s+(?!at\b)([\w-]{{1,40}}))?(?:\s+at\s+{_AT})?\s*([^:]{{0,160}}?)\s*:\s*(.*)", re.I)
+_DRAW = re.compile(r"draw(?:\s+(?!(?:line|arrow|circle|box)\b)([\w-]{1,40}))?([^:]{0,120}?)\s+(line|arrow|circle|box|rectangle)\b\s*([^:]{0,160}?)\s*:\s*(.+)", re.I)
+
+
+def places(text):
+    """All X,Y in a text."""
+    return [(float(x), float(y)) for x, y in re.findall(_AT, text)]
+
+
+_NEXT = re.compile(rf"\s*(?:to\s+)?(?:at\s+)?{_AT}", re.I)
+
+
+def route(text):
+    """The places that a text begins with, joined by “to”, and what stands behind them."""
+    found, at = [], 0
+    while m := _NEXT.match(text, at):
+        found.append((float(m[1]), float(m[2])))
+        at = m.end()
+    return found, text[at:].strip(" :=")
+
+
+def look(words):
+    """How something is drawn: “size 40, color red, width 3, filled”."""
+    found = {}
+    for key in ("size", "width", "radius"):
+        if m := re.search(rf"\b{key}\s*[:=]?\s*({_N})", words, re.I):
+            found[key] = float(m[1])
+    if m := re.search(rf"\bcolou?r\s*[:=]?\s*(#[0-9a-f]{{3,8}}|[a-z]+)|(#[0-9a-f]{{6}})|\b({_INKS})\b", words, re.I):
+        found["color"] = (m[1] or m[2] or m[3]).lower()
+    if m := re.search(r"\b(not? |un)?(filled|capsule)\b", words, re.I):
+        found[m[2].lower()] = not m[1]
+    elif re.search(r"\bplain\b", words, re.I):
+        found["capsule"] = False
+    for key in ("bold", "italic"):
+        if m := re.search(rf"\b(not? |un|non-?)?{key}\b", words, re.I):
+            found[key] = not m[1]
+    if re.search(r"\b(?:normal|regular)\b", words, re.I):
+        found.update(bold=False, italic=False, font="")
+    if m := re.search(r"\bfont\s*[:=]?\s*([A-Za-z][A-Za-z ]{2,30}?)\s*(?=,|$|\b(?:size|colou?r|bold|italic|capsule|plain)\b)", words, re.I):
+        if len(m[1].strip()) > 2 and m[1].strip().lower() not in ("bold", "italic", "normal", "regular", "size", "color", "colour"):
+            found["font"] = m[1].strip()
+    return found
+
+
+def drawing(plain):
+    """An order to write or draw on the screen itself, or None."""
+    if m := _WRITE.fullmatch(plain):
+        return Order("write", 0, _text(m[5]), m[1] or "", at=(float(m[2]), float(m[3])) if m[2] else None, look=look(m[4]))
+    if m := _DRAW.fullmatch(plain):
+        kind, found = m[3].lower().replace("rectangle", "box"), places(m[5])
+        if not found:
+            return None
+        shape = dict(look(f"{m[2]} {m[4]} {re.sub(_AT, ' ', m[5])}"), kind=kind)
+        if kind in ("line", "arrow"):
+            return Order("draw", name=m[1] or "", look=shape, points=found[:120]) if len(found) > 1 else None
+        if kind == "box":
+            (a, b), (c, d) = found[0], found[1] if len(found) > 1 else found[0]
+            if len(found) < 2:
+                return None
+            return Order("draw", name=m[1] or "", look=dict(shape, w=abs(c - a), h=abs(d - b)), at=((a + c) / 2, (b + d) / 2))
+        return Order("draw", name=m[1] or "", look=dict(shape, radius=shape.get("radius") or 30.0), at=found[0])
+    if m := re.fullmatch(r"change\s+([\w-]{1,40})\s*[:=]?\s*(.+)", plain, re.I):
+        found = places(m[2])
+        return Order("change", name=m[1], at=found[0] if found else None, look=look(re.sub(_AT, " ", m[2])))
+    if m := re.fullmatch(r"erase\s+([\w-]{1,40})[.]?(?:\s.*)?", plain, re.I):
+        return Order("erase", name=m[1])
+    if m := re.fullmatch(r"watch\b\s*[:=]?\s*(.*)", plain, re.I):
+        return Order("watch", 0, m[1][:200])
+    return None
 
 
 def parse(reply, see=False):
@@ -653,7 +763,21 @@ def parse(reply, see=False):
     for line in re.sub(r"(?m)^\s*```.*$", "", reply).strip().splitlines():
         line = line.strip()
         plain = re.sub(r"^(?:[-*•]\s+|\d+[.)]\s+)", "", line)
-        if m := re.match(r"drag\s+at\s+(\d+)\s*,\s*(\d+)\s+to\s+(?:at\s+)?(\d+)\s*,\s*(\d+)\s*[:=]?\s*(.*)", plain, re.I):
+        if see and re.fullmatch(r"press\s+ctrl\s*\+\s*(?:w|f4)[.]?", plain, re.I):
+            plain = "close tab"             # with its own checks
+        elif see and re.fullmatch(r"press\s+alt\s*\+\s*f4[.]?", plain, re.I):
+            plain = "close"
+        elif see and re.match(r"write\b[^:]*#\d+\s*:", plain, re.I):
+            plain = "type" + plain[5:]      # a field of the list
+        if see and (made := drawing(plain)):
+            out.append(made)
+        elif see and (m := re.match(r"drag\s+at\s+(.*)", plain, re.I)) and len((path := route(m[1]))[0]) > 2:
+            out.append(Order("drag", name=path[1], at=path[0][0], to=Order("drag", at=path[0][-1]), points=path[0][:400]))
+        elif see and (m := re.match(rf"(click|double|right|hover)\s+(?:over\s+)?(?:at\s+{_AT}|(\S.*?)\s*#([1-9]\d{{0,3}}))(?:\s*\b(?:holding|with)\s+((?:ctrl|shift|alt)(?:\s*\+\s*(?:ctrl|shift|alt))*)\b)?\s*[:=]?\s*(.*)", plain, re.I)):
+            out.append(Order(m[1].lower(), int(m[5] or 0), re.sub(r"\s", "", m[6] or "").lower(), m[4] or m[7], at=(round(float(m[2])), round(float(m[3]))) if m[2] else None))
+        elif see and (m := re.match(rf"scroll\s+(?:at\s+{_AT}\s+)?(down|up|left|right)\b\s*(\d+)?", plain, re.I)):
+            out.append(Order("scroll", 0, m[3].lower(), at=(round(float(m[1])), round(float(m[2]))) if m[1] else None, look=dict(notches=min(30, int(m[4]))) if m[4] else None))
+        elif m := re.match(r"drag\s+at\s+(\d+)\s*,\s*(\d+)\s+to\s+(?:at\s+)?(\d+)\s*,\s*(\d+)\s*[:=]?\s*(.*)", plain, re.I):
             out.append(Order("drag", name=m[5], at=(int(m[1]), int(m[2])), to=Order("drag", at=(int(m[3]), int(m[4])))))
         elif m := re.match(r"drag\s+(\S.*?)\s*#(\d{1,4})\s+(?:to|onto|into)\s+(\S.*?)\s*#(\d{1,4})", plain, re.I):
             out.append(Order("drag", int(m[2]), name=m[1], to=Order("drag", int(m[4]), name=m[3])))
@@ -682,6 +806,12 @@ def parse(reply, see=False):
             out.append(Order(m[1].lower(), int(m[3]), _text(m[4]), m[2]))
         elif m := re.match(r"(type|add|pick)\s+([^:]{1,120}?)\s*:\s*(.*)", plain, re.I):
             out.append(Order(m[1].lower(), 0, _text(m[3]), m[2]))
+        elif see and (m := re.match(r"keep\s+link\s+(\S.*?)\s*#([1-9]\d{0,3})\s*[:=]?\s*(.*)", plain, re.I)):
+            out.append(Order("keeplink", int(m[2]), _text(m[3]), m[1]))
+        elif see and (m := re.match(r"keep\s+(?:this\s+|the\s+)?page\s*[:=]?\s*(.*)", plain, re.I)):
+            out.append(Order("keeplink", 0, _text(m[1])))
+        elif see and (m := re.match(r"note\s+add\s*[:=]\s*(\S.*)", plain, re.I)):
+            out.append(Order("noteadd", 0, _text(m[1])))
         elif m := re.match(r"(?:keep|remember)\b\s*[:=]?\s*(\S.*)", plain, re.I):
             out.append(Order("keep", 0, _text(m[1])))
         elif m := re.match(r"type\s*[:=]\s*(\S.*)", plain, re.I):
@@ -689,6 +819,8 @@ def parse(reply, see=False):
         elif m := re.match(r"press\s+(.+)", plain, re.I):
             if combo := keys(m[1]):
                 out.append(Order("press", 0, combo))
+            elif see:
+                out.append(Order("odd", 0, plain))          # a key that only the user may press
         elif m := re.match(r"scroll\s+(?:(.*?)\s*#?(\d+)\s+)?(down|up)\b", plain, re.I):
             out.append(Order("scroll", int(m[2] or 0), m[3].lower(), m[1] or ""))
         elif m := re.match(r"open\s+(\S.{0,%d})" % (600 if see else 120), plain, re.I):
@@ -698,8 +830,10 @@ def parse(reply, see=False):
         elif m := re.match(r"(done|ask|stuck)\b[:=\s]*(.*)", plain, re.I):
             out.append(Order(m[1].lower(), 0, m[2].strip()[:1500]))
             break
-        elif out and out[-1].verb in ("type", "add", "here", "keep", "note") and line:
+        elif out and out[-1].verb in ("type", "add", "here", "keep", "note", "noteadd", "write") and line:
             out[-1].text += "\n" + _text(line)
+        elif see and line:
+            out.append(Order("odd", 0, line[:160]))
     return out
 
 

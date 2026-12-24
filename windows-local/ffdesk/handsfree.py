@@ -31,7 +31,7 @@ class Session(QObject):
         self.d=desk
         self.hint=hint
         self.mic=None
-        self.panel=Caption()
+        self.panel=Caption(desk)
         self.timer=QTimer(self,interval=50,timeout=self.tick)
         self.result.connect(self.receive)
         self.epoch=0

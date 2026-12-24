@@ -43,6 +43,8 @@ DEFAULTS = {
     "voice_autorun": False, "redact_typing": False, "log_runs": False, "auto_background": True,
     "max_edge_fast": 1024, "max_edge_smart": 1024, "max_turns": 14, "seconds": 240, "router": True,
     "voice_replies": False,     # answers are read, not heard
+    "ask_first": False,         # a question before everything that sends, pays or deletes. Off: what the user asked for is done at once
+    "computer_tool": True,      # the model may also answer with its own computer tool. What it does with that goes through the same checks
     "eyes": True,               # the AI sees the screen and decides what is meant. False: the planner that knows words only, and its fixed rules
 }
 
@@ -81,56 +83,6 @@ def round_corners(widget: QWidget) -> None:
         ctypes.windll.dwmapi.DwmSetWindowAttribute(int(widget.winId()), 33, ctypes.byref(pref), 4)
     except Exception:
         pass
-
-
-class Pill(QWidget):
-    """Compact status pill shown at the top centre while a task runs."""
-
-    def __init__(self, desk):
-        super().__init__(None, Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
-        self.setAttribute(Qt.WA_TranslucentBackground)
-        self.desk = desk
-        self.setAttribute(Qt.WA_ShowWithoutActivating)
-        self.setWindowFlag(Qt.WindowDoesNotAcceptFocus,True)
-        box = QFrame(self)
-        box.setObjectName("panel")
-
-        lay = QHBoxLayout(box)
-        lay.setContentsMargins(14, 6, 6, 6)
-        self.dot = QLabel("●")
-
-        self.text = QLabel("Drive active    ·    Esc twice to stop")
-        self.text.setTextFormat(Qt.PlainText)
-        self.text.setMinimumWidth(260)
-        self.stop_button = stop = QPushButton("Stop  Ctrl+Alt+X")
-        stop.setObjectName("emergency")
-        stop.clicked.connect(desk.emergency_stop)
-        lay.addWidget(self.dot)
-        lay.addWidget(self.text, 1)
-        lay.addWidget(stop)
-        outer = QHBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
-        outer.addWidget(box)
-        self.resize(448, 46)
-
-    def place(self):
-        from PySide6.QtGui import QCursor
-        if screen := QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen():     # none when the display is gone
-            g = screen.availableGeometry()
-            self.move(g.center().x() - self.width() // 2, g.top() + 10)
-
-    def dodge(self):
-        """Out of the way for a moment: something that lies under it is to be clicked. Then it comes back."""
-        def back():
-            if (self.desk.listener.active or self.desk.task) and not self.isVisible() and not self.desk.closing:
-                try:
-                    exclude_from_capture(self)
-                    self.show()
-                except RuntimeError:
-                    pass                    # Windows cannot hide it from pictures: work without it
-        if self.isVisible():
-            self.hide()
-            QTimer.singleShot(2500, back)
 
 
 # --------------------------------------------------------------------------- dialogs
@@ -319,7 +271,8 @@ class Runtime(QWidget):
         self.t_start = 0.0
         self.closing = False
 
-        self.pill = Pill(self)
+        from .status import Status
+        self.pill = Status(self)
         self.s.update(auto_background=False, strict=True, voice_autorun=False)
         self.pending_q = None
         self._build()
@@ -1009,6 +962,11 @@ class Runtime(QWidget):
             except OSError:
                 self.spare = None
 
+    def prepare_host(self):
+        """The user begins to speak: the waiting task process looks at the screen already."""
+        if self.spare and self.spare.poll() is None and not self.task:
+            self.spare.orders.put(dict(prepare=os.getpid()))
+
     def take_host(self, args, env):
         """The waiting task process with this task, or a new one."""
         p, self.spare = self.spare, None
@@ -1029,12 +987,16 @@ class Runtime(QWidget):
                 "--text", task, "--max-edge", str(edge), "--ui-pid", str(os.getpid()),
                 "--takeover", self.s["takeover"], "--max-turns", str(self.s["max_turns"]),
                 "--seconds", str(self.s["seconds"])]
-        args += ["--generation",str(self.generation),"--flight", "--pace", str(self.s.get("speed", 1))]
+        args += ["--generation",str(self.generation), "--pace", str(self.s.get("speed", 1))]
+        if self.s.get("pointer_speed") == "slow":
+            args.append("--flight")         # the click waits until the drawn pointer has arrived
         if cloud:
             provider, cloud_model, base, apps = cloud
             args += ["--cloud-provider", provider, "--cloud-model", cloud_model, "--cloud-endpoint", base,
                      "--cloud-apps", *sorted(apps)]
         args += extra
+        if self.s.get("ask_first"):
+            args.append("--ask-first")
         if step:
             args.append("--step")       # what to write follows over the pipe, not on the command line
         if mode == "drive" and self.s.get("benchmark_planner"):
@@ -1074,10 +1036,11 @@ class Runtime(QWidget):
         self.task_status.setText("● Working…")
 
         if mode == "drive":
-            self.pill.text.setText("Mic on   ·   Working" if self.listener.active else ("Sharing with "+provider+"    ·    " if cloud else "Drive active    ·    ")+"Esc twice to stop")
-            self.pill.place()
-            exclude_from_capture(self.pill)
-            self.pill.show()
+            self.pill.say("Working", "working")
+            if not self.pill.isVisible():
+                self.pill.place()
+                exclude_from_capture(self.pill)
+                self.pill.show()
             self.hide()
 
         generation=self.generation
@@ -1218,6 +1181,7 @@ class Runtime(QWidget):
     def emergency_stop(self):
         """Stop everything now: the task, held keys and buttons, and end the Drive session."""
         self.generation+=1
+        self.overlay.wipe()
         self.end_modes()
         self.plan.halt()
         self.listener.voice.hush()          # the microphone stays on: the voice may be all that the user has

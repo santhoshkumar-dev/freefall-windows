@@ -392,7 +392,7 @@ class Setup:
             voice.tune()
         else:
             voice.stop()
-        self.d.handsfree.panel.tune(s.get("caption_size", 15), s.get("caption_place", "pointer"))
+        self.d.handsfree.panel.tune(s.get("caption_size", 15), s.get("caption_place", "top"))
 
     def put(self, key, value):
         from .pages import update

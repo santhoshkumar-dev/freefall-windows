@@ -8,15 +8,42 @@ What was measured so far, always with invented pages and computer voices:
 
 | Check | Result |
 |---|---|
-| 16 invented situations, one try each: a game is asked for while music is open, a song that is in the list or is not, "the third one", a correction, a tab that came up by itself, half a sentence, a television | 16 understood |
+| 33 invented situations: a game is asked for while music is open, a song that is in the list or is not, "the third one", a correction, a tab that came up by itself, a message, a draft, half a sentence, a television | 33 understood, three times in a row |
 | Six places in a picture that have no name | 6 hit exactly |
-| Time for one answer of GPT-6.1 Terra with a picture, on an open connection | 1.1 to 1.3 s, for a move in a game 1.5 to 2.6 s |
+| Time for one answer of GPT-6.1 Terra with a picture, on an open connection | 1.2 s in the middle, 1.4 s or less in 90 %. Even a bare “ok” takes 0.9 s |
+| Looking at a window until the question is sent | 0.2 to 0.3 s. It was 0.5 s |
+
+The computer-use tool of GPT-6.1 Terra (Responses API, type "computer") against Freefall's own commands, on the same invented pictures:
+
+| Check | Own commands | Computer tool alone | Both in one request, as it is built in |
+|---|---|---|---|
+| 12 places without a name: small icons, a slider, a chessboard, a map | 12 | 11, and the slider by a click instead of a drag | 12 |
+| 33 situations with a list of controls | 33 | not tried | 33 |
+| 8 tasks for the hand: several files with ctrl, a hover menu, painting, scrolling sideways | 8 | not tried | 8 |
+| Time for one answer | 1.2 to 1.3 s | 1.4 s | 1.2 s |
+
+| Check | Result |
+|---|---|
+| Research, "find me a mattress from 5,000 to 8,000 and keep those links in my notepad", with the real model on two invented shops and an invented Notepad | Done in 25 s with 9 questions. All 8 that fit were in the note, with the right prices and links |
+| Drawing: names over heads, a sketch, "show me where", red, bigger, bold, normal again, a score | 12 of 12 sensible, one try each |
+
+Other models with 28 of these situations (the local ones with fewer), on a Radeon RX 6700 XT with 12 GB:
+
+| Model | Right | Time for one answer |
+|---|---|---|
+| GPT-6.1 Terra | 28 of 28 | 1.2 s |
+| GPT-6 Luna | 26 of 28 | 1.1 to 1.2 s |
+| UI-Mate 9B on this PC | 6 of 9 | 10 s with the whole picture, 1.5 to 1.8 s with a very small one. Its 7.4 GB do not fit beside the speech recognition |
+| Holo 3.1 4B on this PC | 4 of 8 | 1.1 s with a very small picture, 5 s with the whole one |
+
+| Check | Result |
+|---|---|
 | Speech recognition with Qwen3-ASR 1.7B (8 bit) on the graphics card: everyday sentences | 186 of 195 right. Moonshine Streaming Medium: 167 |
 | The same: hard sentences with unusual names and noise | 246 of 304 right. Moonshine: 142 to 144, Whisper: 140 to 160 |
 | The same: titles of songs | 48 of 55 right |
 | Time from the last sound to the text | 0.6 s, with the processor alone about 1 s |
 
-Not tested: complete tasks on the real screen with this version, and a real voice with an accent.
+Not measured yet: complete tasks on the real screen with this version, and a real voice with an accent. Both were only tried by hand.
 
 ## The version before that
 

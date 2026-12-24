@@ -366,6 +366,19 @@ def drag(start, end, should_stop=None) -> bool:
         _button(0x0004)
 
 
+def trace(points, should_stop=None) -> bool:
+    """Press at the first place, follow the path, let go at the last one: a line in a paint program. The button is released whatever happens."""
+    if not glide(*points[0], should_stop=should_stop):
+        return False
+    _button(0x0002)
+    try:
+        time.sleep(.06)
+        return all(glide(*point, speed_px_s=1500, min_s=.02, max_s=.5, should_stop=should_stop) for point in points[1:])
+    finally:
+        time.sleep(.05)
+        _button(0x0004)
+
+
 def dialog_folder(front: Window) -> str:
     """The folder that an open or save dialog of Windows shows, "" without one. It stands behind "Address: "."""
     found: list[str] = []

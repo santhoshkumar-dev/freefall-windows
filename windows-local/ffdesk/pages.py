@@ -11,7 +11,7 @@ import urllib.request
 import wave
 import winreg
 from datetime import datetime
-from PySide6.QtCore import Qt, QTimer, QRectF, Signal
+from PySide6.QtCore import Qt, QPointF, QTimer, QRectF, Signal
 from PySide6.QtGui import QPainter, QPen, QColor, QFontMetrics
 from PySide6.QtWidgets import (QApplication, QWidget, QComboBox, QStackedWidget, QFrame,
     QLineEdit, QCheckBox, QSpinBox, QListWidget, QButtonGroup, QPlainTextEdit,
@@ -328,8 +328,8 @@ class Sky(QWidget):
             hills.lineTo(w,160)
             hills.lineTo(0,160)
             p.fillPath(hills,QColor(color).darker(160 if self.t.dark else 100))
-        p.translate(w*.5-28,45)
-        drop(p,self.t,"idle",56)
+        from .glass import blossom
+        blossom(p,QPointF(w*.5,73),72,"working",1.0,still=True)
         p.end()
 
 
@@ -643,14 +643,13 @@ class Settings(Sheet):
             pace.setValue(d.s.get("speed",1))
             pace.valueChanged.connect(lambda v:update(d,"speed",v))
             row(l,label("Careful","muted"),(pace,1),label("Fast","muted"))
-            toggle(d,l,"buddy","Show the buddy",default=True)
-            toggle(d,l,"follow","Follow my cursor when idle",default=True)
+            toggle(d,l,"buddy","Show Freefall's own pointer","It is black. Yours stays where you left it.",default=True)
             speed = OBSegments(d.theme, "Pointer speed", ["Slow","Normal","Fast"],
                                ["slow","normal","fast"].index(d.s.get("pointer_speed","normal")))
             speed.selected.connect(lambda n:update(d,"pointer_speed",["slow","normal","fast"][n]))
             row(l,label("Pointer speed"),None,speed)
             heading(l,"Drawing on screen")
-            toggle(d,l,"drawing","Let Freefall draw on my screen","Esc clears drawings. Click one to dismiss it.",True)
+            toggle(d,l,"drawing","Let Freefall draw on my screen","Words, lines and shapes over your apps. “Clear the screen” or Esc removes them.",True)
             heading(l,"Startup")
             if not d.preview:
                 try:
@@ -691,12 +690,16 @@ class Settings(Sheet):
             toggle(d,l,"autoload","Start the brain automatically",default=True)
             l.addWidget(label(d.gpu.text(),"muted",True))
         elif i==3:
-            heading(l,"Safety","Passwords, sign-ins and UAC are blocked. Payments and unverified sensitive actions still require review.")
+            heading(l,"Safety","Passwords, sign-ins and UAC are blocked. What you did not ask for is never sent, bought or deleted.")
             if d.s.get("cloud_mode")=="Cloud" and d.s.get("cloud_provider") in ("gemini","foundry","openai"):
                 toggle(d,l,"gemini_auto_drive","Automatic Drive",
                        "Start cloud tasks without session approval when direct sending is on in Privacy. Say “stop” or press Ctrl+Alt+X to interrupt.")
             toggle(d,l,"eyes","Let the AI see the screen and decide",
                    "Your own words go to the AI together with a picture of the window in front, and it decides what you mean. Off: the earlier planner, which knows only words and has fixed rules.",True)
+            toggle(d,l,"computer_tool","Use the model's computer tool as well",
+                   "For what only shows in the picture, such as a canvas, a slider or a map. Every action goes through the same checks. Works with Foundry and OpenAI.",True)
+            toggle(d,l,"ask_first","Ask before sending, paying and deleting",
+                   "Off: what you asked for is done at once, and a misheard name cannot be stopped any more. On: Freefall shows what it is about to do and waits for your yes.")
             toggle(d,l,"auto_verified","Auto for verified actions","Send verified plain-text Gmail drafts to yourself and save requested downloads without another prompt. Drive consent still applies.")
             seconds = QSpinBox()
             seconds.setRange(3,55)

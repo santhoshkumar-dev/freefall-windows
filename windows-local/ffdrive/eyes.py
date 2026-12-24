@@ -13,17 +13,22 @@ from __future__ import annotations
 
 import io
 import re
+import threading
 import time
 from types import SimpleNamespace
 
-from .agent import AGAIN, COMMIT, EFFORT, NOTE, SEEKS, Agent
-from .cloud_drive import secret
+from .agent import AGAIN, COMMIT, NOTE, SEEKS, SEND, TOOLBAR, Agent, proof_of
+from .cloud_drive import masked, secret
 from .intent import strong
-from .listed import BROWSERS, HINT, PRESS, TAB, TIPS, named, parse, public, sight, written
+from .listed import BROWSERS, BUTTON, FIELDS, HINT, PRESS, TAB, TIPS, again, brief, meant, named, parse, private, public, shortlist, sight, together, written
 
-TURNS = 400                 # questions for one task
+TURNS = 600                 # questions for one task
 LONG = 1800                 # seconds until it asks whether to go on
-PATIENCE = 4.0              # seconds it holds still for a voice from which no words come
+PATIENCE = 2.0              # seconds it holds still for a sound from which no words come. The first words show after a second and a half
+SPEECH = 12.0               # and for somebody whose words are coming
+THINK = ("none", "low", "medium")       # how long the model may think: after trouble longer
+ALARM = re.compile(r"\b(?:error|fail(?:ed|ure)?|wrong|invalid|required|can.?t|cannot|could ?n.?t|unable|try again|not (?:found|sent|saved|allowed|available)|no (?:results?|connection|internet)|denied|sign in|log in|expired|unavailable)\b", re.I)
+PLAYS = re.compile(r"\b(?:play(?:s|ing)?|paused|stopped|resumed|on now)\b", re.I)
 SMALL = 160, 100            # the size of the grey pictures that are only compared here, and never sent
 PLAIN = re.compile(r"(?:up|down|left|right|space|[a-z0-9])(?: x\d+)?")        # keys as in a game: what they do shows at once
 CLOSES = re.compile(r"\b(?:close|quit|exit|shut|get rid of)\b", re.I)
@@ -33,7 +38,9 @@ MOVED = "something on it moved"         # what agent.py says when no control tel
 CODES = [(re.compile(words), code) for words, code in ((r"lies over", "covered"), (r"moved just then", "moved"), (r"nothing in the list has that name", "unlisted"), (r"not there any more", "gone"),
                                                        (r"another window had come up", "window"), (r"outside the picture", "outside"), (r"looks different there", "differs"), (r"\brefused\b", "refused"),
                                                        (r"nothing on the screen changed|nothing changed", "nothing"), (r"the picture (?:changed|moves)", "picture"), (r"not done", "undone"), (r"did not work", "failed"))]
-AWAY = {"now", "open", "search", "note", "say", "ask", "done", "stuck", "volume", "media", "keep", "more", "none", "wait"}
+INKS = {"write", "draw", "change", "erase"}          # what is done with the pen, on the glass over the apps
+SENDING = .9                # seconds that the ring runs before something is sent. Nobody is asked: it goes out by itself
+AWAY = {*INKS, "watch", "now", "open", "search", "note", "noteadd", "say", "ask", "done", "stuck", "volume", "media", "keep", "more", "none", "wait"}
 WEIGHS = {"ctrl+s", "ctrl+v", "ctrl+x", "delete", "ctrl+enter", "alt+s"}        # keys that change something of the user's
 NOTHING = SimpleNamespace(hwnd=0, pid=0, exe="", title="", app="nothing", rect=(0, 0, 0, 0))
 # Words that addresses are built with. They tell nobody anything.
@@ -42,6 +49,18 @@ FORM = set("search results result query index html htm php aspx wiki page pages 
 
 
 FILE = re.compile(r"\.(?:exe|pdf|docx?|xlsx?|pptx?|txt|md|csv|jpe?g|png|gif|zip|rar|mp3|mp4|wav|html?)$", re.I)      # the name of a file, and not of a website
+
+
+# What the user says when they want such a button pressed. A button that does something else than they asked for is not pressed.
+ASKED = dict(send=r"send|tell|messages?|text|write|repl(?:y|ies)|answer|e?-?mail|forward|say|ask|let \w+ know|inform|invite|share|submit|chat|wish|greet|thank|remind|ping|hand in|turn in|post|comment|apply|register|sign up|fill|book|order|vote|report",
+             post=r"post|publish|share|comment|tweet|upload|repl(?:y|ies)|write|send|put (?:it |this |that )?(?:up|online)|go live",
+             pay=r"pay|buy|order|purchase|check ?out|book|donate|transfer|send .*(?:money|\d)|renew|top up|recharge|subscribe|reserve|rent",
+             delete=r"delet\w*|remov\w*|clear|eras\w*|trash|bin|empty|clean|get rid|throw|discard|cancel|unsend|uninstall|drop|undo|wipe|without saving|don.?t save",
+             change=r"replac\w*|overwrit\w*|sign|log|leave|block|report|unsubscribe|unfollow|accept|agree|allow|install|set up|update|download|enable|turn|connect|restart|shut|format|reset|export|cancel|yes|close|exit|quit|save|keep|move")
+DRAFT = re.compile(r"\b(?:drafts?|(?:don.?t|do not|without) send(?:ing)?)\b", re.I)
+ACT = ((r"delete|remove|erase|discard|empty|trash|bin|clear|uninstall|löschen|supprimer|eliminar|borrar|don.?t save", "delete"),
+       (r"pay|buy|purchase|order|donate|transfer|subscribe|book|reserve|bid|renew|upgrade|trial|check ?out|bezahlen|kaufen|bestellen|payer|acheter|pagar|comprar", "pay"),
+       (r"post|publish|tweet|go live|share|upload|veröffentlichen|publier|publicar", "post"), (r"send|submit|reply|comment|forward|invite|senden|absenden|abschicken|envoyer|enviar|apply|confirm", "send"))
 
 
 class Heard(Exception):
@@ -73,18 +92,25 @@ def empty(shot):
 
 
 class Eyes(Agent):
-    def __init__(self, emit, stopped, *, ear, scope=lambda text: set(), memo=None, **more):
+    QUALITY = 50                    # of the picture: half the size, and it is there a tenth of a second or two sooner
+
+    def __init__(self, emit, stopped, *, ear, scope=lambda text: set(), memo=None, asks_first=False, **more):
         super().__init__(emit, stopped, memo=memo, **more)
         self.ear, self.real, self.scope = ear, self.stopped, scope
         self.context = str((memo or {}).get("context") or "")
         self.apps = Every(self.apps)
-        self.t = SimpleNamespace(win=NOTHING, rows=[], listing=[], view=None, orders=[], moved=False, still=False, agreed="", sure=True)
+        self.t = SimpleNamespace(win=NOTHING, rows=[], listing=[], view=None, orders=[], moved=False, still=False, agreed="", sure=True, did=[], typed=[])
         self.turns = 0
+        self.loading = False            # the browser says that the page is still coming
+        self.answer = None              # (what was asked about, the answer, or the question whose answer is still to come): used when nothing has changed
+        self.earlier = None             # the same from before the user's last words, in case these are not meant for Freefall
+        self.about = None               # what the question now is about: the task, the window, its list and picture
         self.noted = None               # the note that was written
         self.bare = ""                  # why what is in front may not be used
         self.shot = self.shot0 = None   # the window in small: as it was seen last, and before the action that is being looked at
         self.under = None               # the part of it that the pointer is on
         self.restless = False           # it changes by itself: a film, an advertisement, a game that runs
+        self.quick = False
         self.pictured, self.loose = False, ""   # only the picture told that something changed; the last action was a "key" of a game or a "place" in the picture
         self.scenes = []                # (number, what a window of this task looked like)
         self.broke = self.typing = self.patient = False
@@ -93,6 +119,19 @@ class Eyes(Agent):
         self.ahead = self.counted = self.expect = 0         # the window in front at the last look, what was done by then, and the one that a key is for
         self.size, self.why = None, ""
         self.weighty = False            # something of the user's was changed: somebody else looks at the result too
+        self.links = {}                 # addresses by their number: they are written by this program, never by the model
+        for number, name, url in (memo or {}).get("links") or ():
+            self.links[int(number)] = name, url
+        self.ink = {one["name"]: one for one in (memo or {}).get("ink") or () if one.get("name")}       # what is drawn over the apps, in pixels of the screen
+        self.mine = tuple((memo or {}).get("home") or ())       # where the agent's own pointer is
+        self.board = 0, 0, 1.0          # how a place of the picture becomes one of the screen: left, top, scale
+        self.holding = []               # keys that are held down for the click that is on its way
+        self.wheel = None               # (place, notches) of the scrolling that is on its way
+        self.following = False          # something goes on by itself, and is watched
+        self.watched = 0
+        self.differed = []              # places that looked different once already
+        self.asks_first = asks_first    # the setting: a question before everything that sends, pays or deletes
+        self.unwished = ""              # something that the user did not ask for, and that was not done therefore
         self.good = 0                   # actions of this answer that did something
         self.first = {}                 # the tabs of each browser window, when it was seen first
         self.start_windows = self.windows()
@@ -107,9 +146,7 @@ class Eyes(Agent):
 
     def _work(self, end):
         seen = {}
-        for _ in range(TURNS):
-            if time.monotonic() > end:
-                break
+        while self.turns - self.watched < TURNS and time.monotonic() < end:
             try:
                 result = self.turn(seen)
             except Heard:
@@ -122,12 +159,14 @@ class Eyes(Agent):
         return dict(status="asked", summary="I have been at this for a long time. Shall I go on?")
 
     def listen(self):
-        """What was said meanwhile belongs to the task from now on."""
+        """What was said meanwhile belongs to the task from now on. Without words nothing has changed: then the answer from before still counts,
+        when the screen is the same."""
         self.stopped, self.loose, self.kept = self.real, "", None
         if self.typing:
-            self.typing = False
+            self.typing, self.answer = False, None
             self.story.append("The text was typed only in part, because the user began to speak")
         words = self.ear.taken()
+        self.emit("trace", stage="heard", code="words" if words else "noise")
         self.late = (self.task, len(self.story)) if words else None
         for text in words:
             self.named_apps = set(self.named_apps) | self.scope(text)
@@ -143,7 +182,8 @@ class Eyes(Agent):
     def turn(self, seen):
         """Look, ask, do. A result, or None when there is more to do."""
         began = time.monotonic()
-        win, rows = self.look(first=not self.turns)
+        view, ready = None, not self.turns and self.prepared()
+        win, rows, view = ready or (*self.look(), None)
         self.turns += 1
         self.belongs(win)
         self._check()
@@ -151,7 +191,7 @@ class Eyes(Agent):
             return None
         if win.hwnd:
             self.turned(win, rows)
-        view = self.picture(win, rows) if win.hwnd else None
+        view = view or (self.picture(win, rows) if win.hwnd else None)
         self.still(win)
         scene = self.scene()
         self.spot = win.exe, frozenset((r["kind"], re.sub(r"\d+", "", r["title"]), r["selected"], r.get("toggle")) for r in rows), scene
@@ -159,22 +199,26 @@ class Eyes(Agent):
         round_ = not self.restless and bool(win.hwnd) and self.places[self.spot] > 3        # here again, for the fourth time
         self.trouble += round_
         self.emit("trace", stage="look", ms=round((time.monotonic() - began) * 1000), turn=self.turns, count=len(rows), modality="picture" if view else "text")
+        self.about = win.hwnd, written(rows), scene
         orders = parse(self.put_question(win, rows, view, hint=HINT if self.level else ""), see=True)
         self.emit("trace", stage="answer", turn=self.turns, verb=" ".join(o.verb for o in orders))
+        odd, orders = [o.text for o in orders if o.verb == "odd"], [o for o in orders if o.verb != "odd"]
         if not [o for o in orders if o.verb != "now"]:
-            self.tell("Your answer had no usable line", False)
+            self.answer = None
+            self.tell(f'“{odd[0][:80]}” cannot be done. Use only the lines from the list, or write stuck' if odd else "Your answer had no usable line", False)
             return self.give_up("I could not find a way to do that.") if self.trouble >= 6 else None
         key = tuple((o.verb, o.n, o.name, o.text, o.at) for o in orders if o.verb != "now"), written(rows), scene
         if self.asked_again:
             self.asked_again = False
             seen.pop(key, None)
         seen[key] = seen.get(key, 0) + 1
-        if seen[key] > 1 and orders[-1].verb != "wait" and (not self.restless or seen[key] > 8):
+        if seen[key] > 1 and orders[-1].verb not in ("wait", "watch") and (not self.restless or seen[key] > 8):
             self.trouble += 2           # the same answer to the same screen
             if self.trouble >= 6 or seen[key] > (12 if self.restless else 3):
                 return self.give_up("The same steps led to the same screen again and again.")
         self.good = 0
         result = self.carry(orders, win, rows, view)
+        self.answer = None              # it is used up
         self.progress()
         if self.good and not round_:
             self.trouble = 0
@@ -184,10 +228,28 @@ class Eyes(Agent):
             return result
         return self.give_up("Nothing I tried there worked.") if self.trouble >= 6 else None
 
+    def prepared(self):
+        """What was seen when the user began to speak: (window, controls, picture), when all of that is still so."""
+        global READY
+        from . import winutil as wu
+        ready, READY = READY, None
+        if not ready or time.monotonic() - ready[0] > 20 or TOOLBAR.search(self.task):
+            return None
+        _, win, rows, view, size, shot, self.loading = ready
+        front = wu.foreground()
+        if self.loading or not view or not front or (front.hwnd, front.title, front.rect) != (win.hwnd, win.title, win.rect) or differs(shot, glance(win.rect)):
+            return None
+        self.shot, self.size, self.bare = shot, size, ""
+        self.emit("trace", stage="prepared", code="used")
+        return win, rows, view
+
+    def progress(self):
+        self.emit("progress", now=self.saying, story=brief(self.past()), facts=list(self.facts), silent=sorted(self.unsure), links=[(n, *one) for n, one in self.links.items()])
+
     def proved(self, result):
-        """“Done” was written on a fresh screen, so the model saw the result. Where something of the user's was changed, somebody
+        """“Done” was written on a fresh screen, or the screen proved it. Only when a form or a text was handed in without any sign, somebody
         who did not do it looks as well. None: there is more to do."""
-        if not self.weighty:
+        if not (self.weighty and self.unsure):          # everything had an effect that could be seen
             return result
         why = self.doubt(result["summary"])
         if why == "":
@@ -217,10 +279,25 @@ class Eyes(Agent):
         if any(r.get("locked") for r in rows):
             tips += " One field here is only for the user and not in the list. If nothing goes on without it, write stuck."
         text = sight(self.task, self.name(win), rows, self.story, self.others(win), self.facts, title=win.title, context=self.context, playing=self.playing(),
-                     tips=tips.strip(), before=self.left if win.hwnd else None, size=self.size if view else None, why=self.bare, **more)
-        reply = self.ask(text, use="see", jpeg=view[0] if view else None, effort=EFFORT[self.level])
+                     tips=tips.strip(), before=self.left if win.hwnd else None, size=self.size if view else None, why=self.bare, drawn=self.drawn(win, view), screen=self.room(win, view), **more)
+        about, reply = (self.task, self.about, self.level), ""
+        self.earlier, self.answer = self.answer or self.earlier, None
+        if self.earlier and self.earlier[0] == about:         # the same words and the same screen: that was asked already
+            old, self.earlier = self.earlier[1], None
+            reply = old if isinstance(old, str) else self.ear.later(old[0])
+            self.emit("trace", stage="again", code="used" if reply else "lost")
+        try:
+            reply = reply or self.ask(text, use="see", jpeg=view[0] if view else None, effort=THINK[self.level])
+        except Heard as words:
+            self.answer = (about, words.args) if words.args else None       # the answer is on its way. It counts when these words were not meant for Freefall
+            raise
+        self.answer = about, reply
         self._check()
         return reply
+
+    def did(self):
+        self.answer = self.earlier = None   # what was asked before is about another screen
+        super().did()
 
     @staticmethod
     def playing():
@@ -240,11 +317,11 @@ class Eyes(Agent):
             raise _Stopped()
         ear = self.ear
         if ear.talking and not ear.words:
-            end = time.monotonic() + self.patience
+            began = time.monotonic()
             while ear.talking and not ear.words:
                 if self.real():
                     raise _Stopped()
-                if time.monotonic() > end:          # a film, or music. It goes on, but with a new look: what was planned before is never done just because time went by
+                if time.monotonic() - began > (SPEECH if ear.speaking else self.patience):          # no words come of it. It goes on, but only after a new look
                     ear.talking, self.patience = False, max(1.0, self.patience / 2)
                     raise Heard()
                 ear.wait(.05)
@@ -269,7 +346,57 @@ class Eyes(Agent):
                 return good
             self._check()
 
+    def wished(self, name, row=None):
+        """Whether the user asked for what this button does. Then it is pressed at once, without another question."""
+        text = f"{name} {self.said(row)}" if row and self.loses(name, row) else name
+        kind = next((kind for words, kind in ACT if re.search(rf"\b(?:{words})\b", text, re.I)), "change")
+        words = re.sub(r"(?m)^You asked: .*$", "", self.task)
+        return bool(re.search(rf"\b(?:{ASKED[kind]})", words, re.I))
+
+    def decide(self, doing, how, name, row, twice, no):
+        """Sending, posting, paying, deleting: done at once when the user asked for it. With the setting “ask first” they are asked each time."""
+        if self.asks_first:
+            return super().decide(doing, how, name, row, twice, no)
+        goes = SEND.search(name) or how.endswith(" in")
+        if goes and (wrong := self.wrong_chat() or self.nothing_to_send()):
+            self.tell(f"{doing}: refused, {wrong}", False)
+            return AGAIN
+        if goes and DRAFT.search(self.task):
+            self.tell(f"{doing}: refused, the user wants a draft. Leave the text there and write done", False)
+            return AGAIN
+        if not (goes and how.endswith(" in") or self.wished(name, row)):
+            self.tell(f"{doing}: refused, the user did not ask for that. When the task cannot go on without it, write ask", False)
+            return AGAIN
+        self.countdown(name if goes else f"{name} {self.said(row)}" if row else name, row or next((r for r in self.t.rows if r["title"][:60] == name[:60]), None))
+        self.t.agreed = doing
+        self.story.append(f"{doing}: it was about to be done")
+        self.progress()
+        return None
+
+    def countdown(self, name, row=None):
+        """The ring beside the button: this is about to be sent. It goes out by itself. Whoever speaks meanwhile stops it."""
+        kind = next((kind for words, kind in ACT if re.search(rf"\b(?:{words})\b", name, re.I)), "send" if SEND.search(name) or row and row["kind"] in FIELDS else "")
+        words = dict(send="Sending now", post="Posting now", pay="Paying now", delete="Deleting now").get(kind)
+        if not words:
+            return
+        x, y, w, h = row["rect"] if row else (0, 0, 0, 0)
+        self.emit("ring", text=words, seconds=SENDING, **(dict(x=x + (min(w, 120) // 2 if row["kind"] not in FIELDS else w - 40), y=y + h // 2) if row else {}))
+        try:
+            end = time.monotonic() + SENDING
+            while time.monotonic() < end:
+                self._check()
+                time.sleep(.03)
+        except BaseException:
+            self.emit("ring", over=True)
+            raise
+
     def allowed(self, what):
+        if not self.asks_first:
+            if self.wished(what):
+                self.countdown(what)
+                return True
+            self.unwished = what
+            return False
         good = super().allowed(what)
         if not good:                    # “no, to Priya”: these words are more than a no
             end = time.monotonic() + .5
@@ -283,46 +410,61 @@ class Eyes(Agent):
     # ---- looking
     def window(self, tries=5):
         from . import winutil as wu
-        if tries == 5 and not self.count and (win := wu.foreground()) and win.pid != self.ui_pid and (
+        if tries == 5 and (win := wu.foreground()) and win.pid != self.ui_pid and (
                 win.exe in wu.AI_CHAT_EXES and win.exe not in self.named_apps or win.cls in ("Progman", "WorkerW", "Shell_TrayWnd")):
-            tries = 0                   # it stays like that: no use in waiting
+            tries = 1 if self.count else 0          # it stays like that: no use in waiting long
         return super().window(tries)
 
+    def read(self, win):
+        """The controls of a window. Of a browser also whether its page is still coming: then its button to refresh is one to stop."""
+        from . import uia, winutil as wu
+        whole = bool(self.level or TOOLBAR.search(self.task))
+        self.loading = False
+
+        def controls(window, browser):
+            for _ in range(2):          # a list or menu that is just closing may leave the first question without an answer
+                try:
+                    found = uia.on_screen(window, states=True)
+                    self.loading = self.loading or browser and any(e["kind"] == BUTTON and str(e.get("id") or "").startswith("view_") and re.match(r"Stop\b", e["title"]) for e in found[:60])
+                    return shortlist(found, window.rect, browser, whole)
+                except (OSError, ValueError):
+                    pass
+            return []
+        rows = together(controls(win, win.exe in BROWSERS), [r for small in wu.popups(win) for r in controls(small, False)])
+        return [dict(r, locked=True) for r in rows] if self.secured(win, rows) else rows
+
     def look(self, first=False):
-        """(window, its controls), once it holds still: the controls, and the picture unless it moves by itself."""
+        """(window, its controls). Reading them takes a tenth of a second. When the picture stood still meanwhile, they belong to it."""
         from .router import _Unexpected
         kept, self.kept = getattr(self, "kept", None), None
-        if kept and not first and not self.patient and time.monotonic() - kept[0] < .15:
+        if kept and not self.patient and time.monotonic() - kept[0] < .15:
             if self.shot is None:
                 self.shot = glance(kept[1].rect)
             return kept[1:]             # it was just seen holding still
         built, self.patient = not self.patient, False           # a page that was just opened gets more time
-        began, last, shot, since = time.monotonic(), None, None, 0.0
-        end = began + (1.0 if built else 4.0)
+        began, last, since = time.monotonic(), None, 0.0
+        end = began + (1.2 if built else 4.0)
         try:
             while True:
                 self._check()
                 win = self.window()
+                old = glance(win.rect)
                 rows = self.read(win)
-                now, new, clock = self.sign(win, rows), glance(win.rect), time.monotonic()
-                calm = shot is not None and not differs(shot, new)
+                new, now, clock = glance(win.rect), self.sign(win, rows), time.monotonic()
+                calm = self.following or not differs(old, new) or now == last and clock - since > .4       # a film moves all the time
                 if now != last:
                     last, since = now, clock
-                else:
-                    drawn = built or new is None or not empty(new)
-                    ready = sum(r["kind"] in PRESS for r in rows if r["kind"] != TAB) >= 3 or clock - since > (.3 if built else 1.5)
-                    if drawn and ready and (calm or new is None or clock - since > .5) or clock > end:
-                        break
-                shot = new
-                if clock > end + 1:
+                things = sum(r["kind"] in PRESS for r in rows if r["kind"] != TAB)
+                ready = things >= 3 or clock - since > .25 if built else (new is None or not empty(new)) and (things >= 3 and (not self.loading or things > 12) or clock - since > 1.5)
+                if calm and ready or clock > end:
                     break
-                time.sleep(.05)
+                time.sleep(.03)
         except _Unexpected as problem:
             if self.count and (getattr(problem, "sign_in", False) or "does not answer" in str(problem)):
                 raise                   # the way led to a sign-in page, or the app hangs: the user has to know
             self.bare, self.shot = "it is a sign-in page, and that is for the user alone" if getattr(problem, "sign_in", False) else self.reason(str(problem)), None
             return NOTHING, []
-        self.bare, self.shot = "", new
+        self.bare, self.shot, self.following = "", new, False
         return win, rows
 
     def reason(self, problem):
@@ -370,7 +512,8 @@ class Eyes(Agent):
         self.been.pop(name, None)
         self.been[name] = win.hwnd      # the last one is the one that is worked in
         if win.exe in BROWSERS and win.hwnd not in self.first:
-            self.first[win.hwnd] = self.tabs(win)
+            self.first[win.hwnd] = []   # they are read while the model thinks
+            threading.Thread(target=lambda: self.first.__setitem__(win.hwnd, self.tabs(win)), daemon=True).start()
         return True
 
     def windows(self):
@@ -398,19 +541,20 @@ class Eyes(Agent):
                           (rect[0] - left + rect[2] + 8) * SMALL[0] / wide, (rect[1] - top + rect[3] + 8) * SMALL[1] / high)
 
     def changed(self, before, timeout=1.2):
-        """True once the window shows something else than `before`, and has settled. What only the picture tells counts too."""
+        """True once the window shows something else than `before`, and stands still. What only the picture tells counts too."""
         from .router import _Unexpected
-        end, last, shot, since = time.monotonic() + timeout, None, None, 0.0
+        began, last, since = time.monotonic(), None, 0.0
+        end = began + timeout
         old = None if self.restless or self.t.agreed else self.shot0        # what cannot be taken back needs a better proof than a picture that moved
         self.pictured = False
         while True:
             self._check()
-            rows, now, new = [], None, None
+            rows, now, a, new = [], None, None, None
             try:
                 win = self.window()
+                a = glance(win.rect)
                 rows = self.read(win)
-                now = self.sign(win, rows)
-                new = glance(win.rect) if old is not None and win.hwnd == before[0] else None
+                now, new = self.sign(win, rows), glance(win.rect)
             except _Unexpected as problem:
                 if getattr(problem, "sign_in", False) or "does not answer" in str(problem):
                     raise
@@ -419,18 +563,25 @@ class Eyes(Agent):
             except OSError:
                 pass
             clock, told = time.monotonic(), now != before
-            seen = not told and differs(old, new, self.under)
-            if told and now == last or clock > end + (.8 if told or seen else 0) or seen and now == last and (not differs(shot, new) or clock - since > .5):
-                if rows and now == last:
+            seen = not told and old is not None and new is not None and win.hwnd == before[0] and differs(old, new, self.under)
+            if told or seen:
+                since = since or clock
+            elif self.loading:
+                end = min(began + 8, max(end, clock + .4))          # the page is on its way: that is no “nothing happened”
+            calm = now is not None and (not differs(a, new) or now == last)
+            coming = self.loading and since and clock - since < 1.5
+            # The names of a page may come a moment after its picture. A game has none.
+            if told and calm and not coming or seen and calm and (self.quick or clock - since > .25) or clock > end + (.8 if told or seen else 0):
+                if rows and calm:
                     self.kept, self.shot = (clock, win, rows), new
                 self.pictured = seen
                 return told or seen
-            since = since or (clock if seen else 0.0)
-            last, shot = now, new
-            time.sleep(.04)
+            last = now
+            time.sleep(.02)
 
     def effect(self, before, timeout=1.2, takes=True):
         loose, self.loose = self.loose, ""
+        self.quick = loose == "key"
         what = super().effect(before, .3 if loose and self.restless else .7 if loose == "key" else timeout, takes)
         if self.bare:
             what = "it is gone, and nothing else is in front"
@@ -441,7 +592,9 @@ class Eyes(Agent):
         from . import winutil as wu
         front = wu.foreground()
         self.expect = front.hwnd if front else 0
+        self.quick = False
         self.good += bool(what)
+        self.t.did.append(what)
         return what
 
     # ---- one answer
@@ -449,11 +602,11 @@ class Eyes(Agent):
         """Do the lines of one answer. A result, or None: look again and ask for more."""
         from . import winutil as wu
         from .router import _Unexpected
-        self.t = SimpleNamespace(win=win, rows=rows, listing=public(rows), view=view, orders=orders, moved=False, still=False, agreed="", sure=True)
+        self.t = SimpleNamespace(win=win, rows=rows, listing=public(rows), view=view, orders=orders, moved=False, still=False, agreed="", sure=True, did=[], typed=[])
         self.expect = win.hwnd
         self.back_to, self.late = self.late, None
         if self.back_to and not any(order.verb == "none" for order in orders):
-            self.emit("heeded", ok=True)
+            self.emit("heeded", ok=True, code="used")
         for order in orders:
             self._check()
             if self.bare and order.verb not in AWAY:
@@ -471,10 +624,13 @@ class Eyes(Agent):
             if order.verb not in ("now", "keep", "say", "done"):
                 line = self.story[-1] if len(self.story) > told else ""
                 self.emit("trace", stage="step", verb=order.verb, ms=round((time.monotonic() - began) * 1000), code=next((code for words, code in CODES if words.search(line)), "ok"))
+            if self.unwished:
+                self.tell(f"{self.unwished[:120]}: not done, the user did not ask for that. When the task cannot go on without it, write ask", False)
+                self.unwished, outcome = "", AGAIN
             if order.verb == "click":
                 self.cursor = order.name
             if self.count > count:
-                self.t.sure = sure and order.verb in ("open", "search", "note", "close") and outcome != AGAIN
+                self.t.sure = sure and order.verb in ("open", "search", "note", "noteadd", "close") and outcome != AGAIN
                 self.weighty = self.weighty or self.weighs(order)
             if outcome:
                 return None if outcome == AGAIN else outcome
@@ -491,7 +647,7 @@ class Eyes(Agent):
     def then(self, order, sure):
         """After something that Windows itself confirms, “done” may follow in the same answer. Anything else needs the new screen."""
         rest = self.t.orders[next(n for n, one in enumerate(self.t.orders) if one is order) + 1:]
-        return None if sure and rest and all(one.verb in ("done", "keep", "say", "volume", "media", "note") for one in rest) else AGAIN
+        return None if sure and rest and all(one.verb in ("done", "keep", "keeplink", "say", "volume", "media", "note", "noteadd") for one in rest) else AGAIN
 
     def strayed(self, doing):
         """Another window came up by itself: a key or a text would go there."""
@@ -503,18 +659,314 @@ class Eyes(Agent):
         return True
 
     def on_done(self, order):
-        result = super().on_done(order)
-        if result == AGAIN or not self.t.moved or self.t.sure:
+        # “I told Asha that you can't come”: what was sent says nothing about what is left to do
+        result = super().on_done(SimpleNamespace(verb="done", text="") if self.t.agreed else order)
+        if self.t.agreed and isinstance(result, dict):
+            result["summary"] = order.text or "Done."
+        if isinstance(result, dict) and not self.t.moved and any(one.verb in INKS for one in self.t.orders):
+            result["drawn"] = True      # it is to be seen on the screen, so nobody has to say it as well
+        if result == AGAIN or not self.t.moved or self.t.sure or self.shown(order.text):
             return result
         self.story.append("That is carried out. This is the screen after it. Did it work? Then write done, and say how it is now")
         return AGAIN
+
+    def shown(self, claim):
+        """Whether the screen proves what was written ahead: everything in this answer had an effect, none of that speaks of a problem, and
+        the claim names what came of it. For music and films the players of Windows know it."""
+        did = self.t.did
+        if not did or not all(did):
+            return False
+        for text in self.t.typed:       # “I can't come” in a message is no problem of the app
+            did = [what.replace(text[:70], "").replace(text[:40], "") for what in did]
+        if any(ALARM.search(what) for what in did):
+            return False
+        if self.t.agreed:               # it was sent: the text has left its field, and the app shows something new
+            return True
+        if re.search(r"\b(?:paused|stopped)\b", claim, re.I):
+            return "is playing" not in self.playing()
+        if PLAYS.search(claim):
+            said, end = set(re.findall(r"[^\W_]{3,}", claim.casefold())) - {"playing", "plays", "play", "now", "the", "video", "song"}, time.monotonic() + 1.5
+            while said and time.monotonic() < end:
+                self._check()
+                now = self.playing()
+                if any(word in re.findall(r"[^\W_]{3,}", one.casefold()) for one in now.split("; ") if one.endswith("is playing") for word in said):
+                    return True
+                time.sleep(.1)
+            return False
+        states = [name for what in did for name in re.findall(r"(?:now: |, )([^,;\"]{3,40}?) (?:selected|on|off)\b", what)]
+        return any(name.casefold() in claim.casefold() for name in states) or proof_of(claim, [], "\n".join(self.t.did))
+
+    # ---- the pen: writing and drawing over the apps
+    def ground(self, win):
+        """The rectangle of the monitor that is worked on."""
+        from . import winutil as wu
+        front = win if win.hwnd else wu.foreground()
+        l, t, r, b = wu.monitor_rect_for(front.hwnd if front else wu.user32.GetDesktopWindow())
+        return (l, t, r, b) if r - l > 100 and b - t > 100 else (0, 0, wu.user32.GetSystemMetrics(0), wu.user32.GetSystemMetrics(1))
+
+    def room(self, win, view):
+        """How far the places for the pen go. Sets `board`."""
+        l, t, r, b = self.ground(win)
+        if not view:
+            k = 1280 / max(1, r - l, b - t)
+            self.board = l, t, k
+            return f"For write and draw the screen is {round((r - l) * k)} x {round((b - t) * k)} pixels."
+        k = view[1]
+        x, y = win.rect[:2]
+        self.board = x, y, k
+        edges = [round(v * k) for v in (l - x, t - y, r - x, b - y)]
+        if abs(edges[0]) < 16 and abs(edges[1]) < 16 and edges[2] - self.size[0] < 16 and edges[3] - self.size[1] < 16:
+            return ""
+        return f"For write and draw the whole screen goes from {edges[0]},{edges[1]} to {edges[2]},{edges[3]} in these pixels, also beside the window."
+
+    def out(self, at):
+        """A place of the picture on the screen."""
+        x, y, k = self.board
+        return round(x + at[0] / k), round(y + at[1] / k)
+
+    def drawn(self, win, view):
+        """What is drawn, in words, with places as in the picture."""
+        self.room(win, view)
+        x, y, k = self.board
+
+        def back(px, py): return f"{round((px - x) * k)},{round((py - y) * k)}"
+        groups, out = {}, []
+        for one in self.ink.values():
+            groups.setdefault(re.sub(r"-\d+$", "", one["name"]) if one["kind"] != "text" else one["name"], []).append(one)
+        for name, some in list(groups.items())[-24:]:
+            one = some[0]
+            if one["kind"] == "text":
+                words = one["text"].replace("\n", "\\n")
+                out.append(f'{name}: "{words[:120]}" at {back(one["x"], one["y"])}, size {round(one["size"] * k)}, {one["color"]}' + "".join(f", {key}" for key in ("bold", "italic") if one.get(key)) + (f', font {one["font"]}' if one.get("font") else "") + (", on a black capsule" if one.get("capsule") else ""))
+                continue
+            points = [q for s in some for q in (s.get("points") or [(s["x"] - (s.get("w") or 2 * s.get("radius", 0)) / 2, s["y"] - (s.get("h") or 2 * s.get("radius", 0)) / 2),
+                                                                     (s["x"] + (s.get("w") or 2 * s.get("radius", 0)) / 2, s["y"] + (s.get("h") or 2 * s.get("radius", 0)) / 2)])]
+            xs, ys = [q[0] for q in points], [q[1] for q in points]
+            out.append(f'{name}: {one["kind"] if len(some) == 1 else f"{len(some)} lines"} within {back(min(xs), min(ys))} to {back(max(xs), max(ys))}, {one["color"]}')
+        return out
+
+    def contrast(self, x, y, wide, high):
+        """Black or white: what can be read on this part of the screen."""
+        from PIL import ImageStat
+        from .ground import grab
+        try:
+            light = ImageStat.Stat(grab((round(x - wide / 2), round(y - high / 2), round(x + wide / 2), round(y + high / 2))).convert("L")).mean[0]
+        except (OSError, ValueError):
+            return "white"
+        return "black" if light > 118 else "white"
+
+    def draws(self, name, spec):
+        """Hand it to the pen, and remember it."""
+        spec["name"] = name
+        self.ink[name] = spec
+        self.good += 1
+        place = (spec.get("points") or [(spec.get("x"), spec.get("y"))])[-1]
+        self.mine = tuple(place)
+        self.emit("ink", **spec)
+
+    def named_ink(self, order, kind):
+        """The name of something drawn. Without one it gets a new one."""
+        if order.name:
+            return next((name for name in self.ink if name.casefold() == order.name.casefold()), order.name)
+        return next(f"{kind}-{n}" for n in range(1, 999) if f"{kind}-{n}" not in self.ink)
+
+    def on_write(self, order):
+        name, look = self.named_ink(order, "words"), dict(order.look or {})
+        old = self.ink.get(name) if self.ink.get(name, {}).get("kind") == "text" else None
+        l, t, r, b = self.ground(self.t.win)
+        k, high = self.board[2], b - t
+        spec = dict(old or dict(kind="text", size=round(high * .029), capsule=False))
+        spec["text"] = order.text.strip()[:600]
+        if order.at:
+            spec["x"], spec["y"] = self.out(order.at)
+        elif "x" not in spec:
+            spec["x"], spec["y"] = (l + r) // 2, t + round(high * .24)
+        if "size" in look:
+            spec["size"] = round(max(high * .012, min(high * .2, look["size"] / k)))
+        spec["capsule"] = look.get("capsule", spec.get("capsule", False))
+        spec.update({key: look[key] for key in ("bold", "italic", "font") if key in look})
+        if "color" in look:
+            spec["color"] = look["color"]
+        elif not old or order.at and spec.get("chosen"):
+            lines = spec["text"].split("\n")
+            spec["color"] = "white" if spec["capsule"] else self.contrast(spec["x"], spec["y"], max(map(len, lines)) * spec["size"] * .5 + 8, len(lines) * spec["size"] * 1.3)
+            spec["chosen"] = True
+        self.draws(name, spec)
+
+    def on_draw(self, order):
+        name, look = self.named_ink(order, order.look["kind"]), dict(order.look)
+        k = self.board[2]
+        spec = dict(kind=look["kind"], width=max(1, round((look.get("width") or 3) / k)), filled=look.get("filled", False))
+        if order.points:
+            spec["points"] = [self.out(q) for q in order.points]
+            xs, ys = [q[0] for q in spec["points"]], [q[1] for q in spec["points"]]
+            place = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2, max(12, max(xs) - min(xs)), max(12, max(ys) - min(ys))
+        else:
+            spec["x"], spec["y"] = self.out(order.at)
+            for key in ("radius", "w", "h"):
+                if key in look:
+                    spec[key] = round(look[key] / k)
+            place = spec["x"], spec["y"], spec.get("w") or 2 * spec.get("radius", 20), spec.get("h") or 2 * spec.get("radius", 20)
+        spec["color"] = look.get("color") or self.contrast(*place)
+        self.draws(name, spec)
+
+    def on_change(self, order):
+        """Another look, or another place, for one thing or for all lines of a sketch."""
+        wanted = order.name.casefold()
+        some = [one for name, one in self.ink.items() if name.casefold() == wanted or name.casefold().startswith(wanted + "-")] or (list(self.ink.values())[-1:] if wanted in ("it", "that", "last") else [])
+        if not some:
+            self.tell(f"change {order.name}: nothing with that name is drawn. There is: {', '.join(self.ink) or 'nothing'}", False)
+            return AGAIN
+        k, look = self.board[2], order.look or {}
+        points = [q for one in some for q in (one.get("points") or [(one["x"], one["y"])])]
+        middle = (min(q[0] for q in points) + max(q[0] for q in points)) / 2, (min(q[1] for q in points) + max(q[1] for q in points)) / 2
+        to = self.out(order.at) if order.at else None
+        dx, dy = (to[0] - middle[0], to[1] - middle[1]) if to else (0, 0)
+        for one in some:
+            spec = dict(one, **{key: look[key] for key in ("color", "filled", "capsule", "bold", "italic", "font") if key in look})
+            spec.update({key: round(look[key] / k) for key in ("size", "width", "radius") if key in look})
+            if "color" in look:
+                spec.pop("chosen", None)
+            if "points" in spec:
+                spec["points"] = [(round(x + dx), round(y + dy)) for x, y in spec["points"]]
+            else:
+                spec["x"], spec["y"] = round(spec["x"] + dx), round(spec["y"] + dy)
+            self.draws(spec["name"], spec)
+
+    def on_erase(self, order):
+        wanted = order.name.casefold()
+        gone = [name for name in self.ink if wanted in ("all", "everything", name.casefold()) or name.casefold().startswith(wanted + "-")]
+        for name in gone:
+            del self.ink[name]
+        self.good += bool(gone)
+        self.emit("ink", do="erase", name="all" if wanted == "everything" else order.name)
+
+    def on_watch(self, order):
+        """Something goes on by itself. Look again as soon as the picture is another one."""
+        self.watched += 1
+        self.places[self.spot] -= 1
+        self.trouble = 0
+        began, still = time.monotonic(), not self.restless
+        while time.monotonic() - began < (12 if still else .12):
+            self._check()
+            if still and self.t.win.hwnd and differs(self.shot, glance(self.t.win.rect)):
+                break
+            time.sleep(.04)
+        self.following = True
+        line = f"watching: {order.text or 'what goes on'}"
+        if self.story and self.story[-1].startswith("watching:"):
+            self.story.pop()
+        self.story.append(line)
+        return AGAIN
+
+    # ---- research: pages, their links, notes
+    def number(self, name, url):
+        """The number of an address. The same address keeps its number."""
+        from .research import address
+        url = address(url)
+        n = next((n for n, (_, old) in self.links.items() if old == url), 0) or max(self.links, default=0) + 1
+        self.links.setdefault(n, (name[:160], url))
+        return n
+
+    def with_links(self, text):
+        """[link 12] in a text becomes the address."""
+        return re.sub(r"\[link (\d+)\]", lambda m: self.links[int(m[1])][1] if int(m[1]) in self.links else "", text)
+
+    def page_links(self, win):
+        from . import uia
+        try:
+            return uia.links(win) if win.exe in BROWSERS else []
+        except (OSError, ValueError):
+            return []
+
+    def page_text(self, win):
+        """All of the text of a page or document, without what looks like a password or a card number."""
+        from . import uia
+        from .cloud import PROTECTED_TEXT
+        from .cloud_drive import without_codes
+        try:
+            text = uia.text(win, limit=60000)
+        except (OSError, ValueError):
+            return ""
+        lines = ["[hidden]" if PROTECTED_TEXT.search(line) and re.search(r"\d", line) else line for line in re.sub(r"[ \t\u00a0]+", " ", text).splitlines() if line.strip()]
+        for r in self.t.rows:           # what stands in fields that belong to the user alone
+            if r["kind"] in FIELDS and r.get("value") and (r.get("locked") or private(r)):
+                lines = [line.replace(str(r["value"]).strip() or "\0", "[hidden]") for line in lines]
+        return "\n".join(without_codes(lines))
+
+    def on_read(self, order):
+        """The whole page is read by somebody who sees nothing else, with the marks of its links. Many things come back at once."""
+        from .research import marked
+        title, self.saying = self.saying, "Reading the page"
+        self.progress()
+        self.saying = title
+        text = self.page_text(self.t.win)
+        if len(text.strip()) < 12:
+            self.tell("read: this window hands out no text. Use the picture", False)
+            return AGAIN
+        links = [(self.number(name, url), name) for name, url in self.page_links(self.t.win)]
+        self.asks += 1
+        first = self.task.partition("\n")[0]
+        said = self.ask(f'The user asked: "{first[:600]}"\nQuestion about this page: {order.text}\nThe page: {self.t.win.title[:120]}\n--- page ---\n{marked(text, links)}\n--- end of the page ---', use="page", jpeg=None, effort="low")
+        lines = [" ".join(line.split()) for line in said.splitlines() if line.strip()]
+        used = {int(n) for line in lines for n in re.findall(r"\[link (\d+)\]", line)} | {int(n) for fact in self.facts for n in re.findall(r"\[link (\d+)\]", fact)}
+        self.links = {n: one for n, one in self.links.items() if n in used}       # the others are only ballast
+        self.good += 1
+        self.story.append(f"read {order.text[:120]}: " + " | ".join(lines)[:3600])
+        return self.go_on(order)
+
+    def on_keep(self, order):
+        """More than agent.py keeps: a comparison needs many things."""
+        text = " ".join(order.text.split())[:400]
+        if text not in self.facts:
+            self.facts = [*self.facts, text if "[link " in text else masked(text)][-60:]
+
+    def on_keeplink(self, order):
+        """The address of a link, or of the page in front."""
+        from .media import address
+        if order.n or order.name:
+            row = meant(order, self.t.listing)
+            url = str((row or {}).get("value") or "")
+            name = (row or {}).get("title") or order.name
+            if not url.startswith("https://"):
+                url = next((u for one, u in self.page_links(self.t.win) if row and one == row["title"]), "")
+        else:
+            url, name = address(self.t.win) or "", self.t.win.title
+            url = url if "://" in url or not url else "https://" + url
+        if not url.startswith("https://"):
+            self.tell(f"keep link {name[:60]}: this has no address. Open it, then use keep page", False)
+            return AGAIN
+        self.good += 1
+        self.on_keep(SimpleNamespace(text=f"[link {self.number(name, url)}] {name[:120]}" + (f": {order.text}" if order.text else "")))
+
+    def go_on(self, order):
+        """After reading or scrolling nothing has to be asked anew when the next line only reads, keeps or scrolls on."""
+        rest = self.t.orders[next(n for n, one in enumerate(self.t.orders) if one is order) + 1:]
+        return None if rest and rest[0].verb in ("read", "scroll", "keeplink") else AGAIN
+
+    def on_scroll(self, order):
+        win, view = self.t.win, self.t.view
+        point = (round(win.rect[0] + order.at[0] / view[1]), round(win.rect[1] + order.at[1] / view[1])) if order.at and view else None
+        if point and not (win.rect[0] <= point[0] < win.rect[2] and win.rect[1] <= point[1] < win.rect[3]):
+            point = None
+        self.wheel = point, (order.look or {}).get("notches", 5)
+        return self.go_on(order) if super().on_scroll(order) == AGAIN else None
+
+    def on_noteadd(self, order):
+        """At the end of the note that was written before."""
+        result = self.do_add(self.with_links(order.text), **(self.noted or {}))
+        self.did()
+        self.noted, good = result.get("note") or self.noted, result["status"] == "done"
+        self.good += good
+        self.tell("note add: " + ("it is in the note, and was read back there" if good else result["summary"]), good)
+        return self.then(order, good)
 
     def on_none(self, order):
         """These words were not for Freefall. What it was doing goes on."""
         if self.back_to:
             self.task, at = self.back_to
             self.story[at:] = [line for line in self.story[at:] if not line.startswith("The user said:")]
-            self.emit("heeded", ok=False)
+            self.emit("heeded", ok=False, code="unmeant")
             return AGAIN
         if self.count:
             self.tell("none: you are in the middle of the task. Go on with it, or write done", False)
@@ -531,6 +983,16 @@ class Eyes(Agent):
             self.ear.wait(.1)
         self.story.append("The user did not go on speaking")
         return AGAIN
+
+    def on_type(self, order):
+        order.text = self.with_links(order.text)
+        said = super().on_type(order)
+        if not said:
+            self.t.did.append(f'new: text "{order.text[:200]}"')
+            self.t.typed.append(order.text)
+        return said
+
+    on_add = on_type
 
     def on_look(self, order):
         self.tell("You have the picture already" if self.t.view else "There is no picture of this window. Use the list", False)
@@ -570,7 +1032,7 @@ class Eyes(Agent):
         return self.then(order, True)
 
     def on_note(self, order):
-        result = self.do_note(order.text)
+        result = self.do_note(self.with_links(order.text))
         self.did()
         self.noted, good = result.get("note") or self.noted, result["status"] == "done"
         self.good += good
@@ -602,6 +1064,8 @@ class Eyes(Agent):
         from .router import Plan, Router
         if self.t.moved:
             self.turned(*self.look())           # how this page looks when it is left
+        if (kept := re.fullmatch(r"\[?link (\d+)\]?", name.strip(), re.I)) and int(kept[1]) in self.links:
+            return self.visit(self.links[int(kept[1])][1])          # the page itself gave this address
         url, self.why = self.address(name), "that did not work"
         if not url:
             if (hwnd := self.opened(name)) and wu.focus(hwnd, timeout=1.5):
@@ -743,10 +1207,13 @@ class Eyes(Agent):
         here = before and before.exe == exe and before.hwnd == self.t.win.hwnd and self.at_home(address(before), host)
         if not (here and self.within(before, url)) and not wu.shell_open(exe, " ".join([*(campaign.edge_args if campaign else ()), url])):
             return "", False
-        old, began, moved = (before.hwnd, before.title) if before else (0, ""), time.monotonic(), False
+        old, began, moved, called = (before.hwnd, before.title) if before else (0, ""), time.monotonic(), False, False
         while (gone := time.monotonic() - began) < 10:
             self._check()
             win = wu.foreground()
+            if gone > .7 and not called and not (win and win.exe == exe) and (behind := wu.last_used([w for w in wu.windows_of(exe) if w.title])):
+                called = True           # Windows does not always let it come forward by itself
+                wu.focus(behind.hwnd, timeout=1.0)
             if win and win.exe == exe:
                 moved = moved or (win.hwnd, win.title) != old
                 if (moved or gone > 2) and win.title and not re.match(r"(?:new tab|untitled|about:blank)\b", win.title, re.I):
@@ -793,7 +1260,9 @@ class Eyes(Agent):
             if not (0 <= order.at[0] < self.size[0] and 0 <= order.at[1] < self.size[1]):
                 self.tell(f"{order.verb} at {order.at[0]},{order.at[1]}: that is outside the picture, it is {self.size[0]} x {self.size[1]}", False)
                 return None, None
-            if not self.restless and not self.same_there(order.at):
+            again_ = any(abs(x - order.at[0]) < 30 and abs(y - order.at[1]) < 30 for x, y in self.differed)       # it moves there all the time, such as a banner
+            if not self.restless and not again_ and not self.same_there(order.at):
+                self.differed.append(order.at)
                 self.tell(f"{order.verb} at {order.at[0]},{order.at[1]}: not done, it looks different there now", False)
                 return None, None
         return super().target(order)
@@ -815,7 +1284,11 @@ class Eyes(Agent):
 
     def on_click(self, order):
         self.t.agreed, self.clicked = "", {}
-        result = super().on_click(order)
+        self.holding = [k for k in ("ctrl", "shift", "alt") if k in order.text.split("+")]
+        try:
+            result = super().on_click(order)
+        finally:
+            self.holding = []
         if self.story and self.story[-1].endswith(": that did not work") and self.clicked.get("ok") is False:       # the reason shows the way around it
             over = self.clicked.get("over")
             self.story[-1] += (f", another window lies over that place: {over}. Move that one away, close it if it came up by itself, or take another way" if over else
@@ -824,31 +1297,175 @@ class Eyes(Agent):
 
     on_double = on_right = on_click
 
+    def on_hover(self, order):
+        """Only the pointer goes there: a menu opens, or a hint."""
+        row, point = self.target(order)
+        if not row and not point:
+            return AGAIN
+        x, y, w, h = row["rect"] if row else (*point, 0, 0)
+        name, win, before = row["title"] if row else order.name or "that place", self.t.win, self.sign(self.t.win, self.t.rows)
+        self.before_it(win, row["rect"] if row else None)
+        if not self.held(lambda: self.hand((x + w // 2, y + h // 2), "hover")):
+            self.tell(f'hover "{name[:60]}": that did not work', False)
+            return AGAIN
+        self.did()
+        what = self.effect(before, .9, takes=False)
+        self.tell(f'hover "{name[:60]}": {what or "nothing opened"}', bool(what))
+        return AGAIN
+
+    def on_drag(self, order):
+        """Along a path: a line in a paint program."""
+        if not order.points:
+            return super().on_drag(order)
+        from . import winutil as wu
+        if self.sought:
+            return self.only_look("drag")
+        win = self.t.win
+        path = [(round(win.rect[0] + x / self.t.view[1]), round(win.rect[1] + y / self.t.view[1])) for x, y in order.points] if self.t.view else []
+        self._guard_fg(win.hwnd)
+        if not path or not all(wu.part_of(wu.window_at(*q), win) for q in (path[0], path[len(path) // 2], path[-1])):
+            self.tell("drag: refused, that path leaves the window", False)
+            return AGAIN
+        before = self.sign(win, self.t.rows)
+        self.before_it(win)
+        self.step("drag")
+        self.hand(path[0], "drag")
+        self.mine = path[-1]
+        good = wu.trace(path, should_stop=self.stopped)
+        self.did()
+        good = self.changed(before) and good
+        self.good += good
+        self.tell(f'drag along {len(path)} points{f" ({order.name[:40]})" if order.name else ""}' + ("" if good else ": nothing on the screen changed"), good)
+        return None if good else AGAIN
+
     def on_press(self, order):
         return AGAIN if self.strayed(f"press {order.text}") else super().on_press(order)
 
     def on_here(self, order):
-        return AGAIN if self.strayed("type") else super().on_here(order)
+        if self.strayed("type"):
+            return AGAIN
+        order.text = self.with_links(order.text)
+        said = super().on_here(order)
+        if not said:
+            self.t.did.append(f'new: text "{order.text[:200]}"')
+            self.t.typed.append(order.text)
+        return said
 
     def on_select(self, order):
         return AGAIN if self.strayed("select") else super().on_select(order)
 
     def press_on(self, win, row, how="click"):
         self.before_it(win, row["rect"])
-        return self.held(lambda: Agent.press_on(self, win, row, how))
+
+        def act():
+            now, front = row, win
+            for _ in range(3):
+                x, y, w, h = now["rect"]
+                l, t, r, b = max(x, front.rect[0]), max(y, front.rect[1]), min(x + w, front.rect[2]), min(y + h, front.rect[3])
+                if r - l < 2 or b - t < 2:
+                    return False
+
+                def still():
+                    seen = again(now, self.read(front))
+                    return bool(seen and max(abs(p - q) for p, q in zip(seen["rect"], now["rect"])) <= 3)
+                self.clicked = self.tap(front, ((l + r) // 2, (t + b) // 2), how, still)
+                self._check()
+                if self.clicked["ok"]:
+                    return True
+                if not self.clicked.get("stale"):
+                    return False
+                front, rows = self.look()       # nothing was clicked. It moved: find it again
+                now = again(now, rows)
+                if not now:
+                    return False
+            return False
+        return self.held(act)
 
     def press_at(self, win, point, how="click"):
         self.before_it(win)
         self.loose = "place"
-        return self.held(lambda: Agent.press_at(self, win, point, how))
+
+        def act():
+            self.clicked = self.tap(win, point, how)
+            self._check()
+            return self.clicked["ok"]
+        return self.held(act)
+
+    def tap(self, win, point, how="click", still=None):
+        """One click, and right before it the checks that count: the window in front, what lies under the pointer, and that the screen is still
+        the one that the model has seen. `still`: asks the app itself where its control is, when the screen has moved since."""
+        from . import winutil as wu
+        x, y = point
+
+        def no(why, **more): return dict(more, ok=False, why=why)
+        fg = wu.foreground()
+        if wu.input_desktop().lower() != "default" or not fg or wu.protected_reason(fg) or wu.AUTH_TITLE.search(fg.title):
+            return no("this window is closed to me")
+        if fg.hwnd != win.hwnd:
+            return no("the window in front changed", stale=True)
+        under = wu.window_at(x, y)
+        if under and self.ui_pid and under.pid == self.ui_pid:
+            self.emit("aside")          # Freefall's own status bar lies there: it steps aside
+            end = time.monotonic() + .8
+            while under and under.pid == self.ui_pid and time.monotonic() < end:
+                time.sleep(.01)
+                under = wu.window_at(x, y)
+        if not wu.part_of(under, fg) or self.ui_pid and under.pid == self.ui_pid:
+            return no("another window lies there", over=under.app if under else "")
+        if not self.hand(point, how):
+            return no("stopped")
+        if (self.restless or differs(self.shot, glance(win.rect), self.under)) and still and not still():
+            return no("it moved", stale=True)
+        if self.stopped() or wu.user32.GetForegroundWindow() != win.hwnd or not wu.part_of(wu.window_at(x, y), fg):
+            return no("stopped" if self.stopped() else "the window in front changed", stale=not self.stopped())
+        keys = [dict(ctrl=0x11, shift=0x10, alt=0x12)[k] for k in self.holding]
+        try:
+            for vk in keys:
+                wu._send([wu._key(vk, False)])
+            if how == "right":
+                wu.right_click()
+            else:
+                wu.left_click()
+                if how == "double":
+                    time.sleep(.06)
+                    wu.left_click()
+        finally:
+            for vk in reversed(keys):
+                wu._send([wu._key(vk, True)])
+        self.emit("action", line=f"{how} at {x} {y}", status="ok")
+        return dict(ok=True)
+
+    def hand(self, point, how):
+        """The pointer of Windows goes there. Until the task is over it looks like the agent's own, and it sets out from where that one was."""
+        from . import winutil as wu
+        x, y = point
+        was = wu.cursor()
+        self.emit("target", x=x, y=y, verb=how, from_x=was[0], from_y=was[1])
+        if self.mine and max(abs(was[0] - self.mine[0]), abs(was[1] - self.mine[1])) > 8:
+            wu._send([wu._move_input(*self.mine)])
+            end = time.monotonic() + .03
+            while max(abs(p - q) for p, q in zip(wu.cursor(), self.mine)) > 3 and time.monotonic() < end:
+                time.sleep(.002)
+        self.mine = x, y
+        return wu.glide(x, y, speed_px_s=11000, min_s=.05, max_s=.12, should_stop=self.stopped)
 
     def pull(self, win, start, end):
+        from . import winutil as wu
         self.before_it(win)
+        was = wu.cursor()
+        self.emit("target", x=end[0], y=end[1], verb="drag", from_x=was[0], from_y=was[1])
+        self.mine = tuple(end)
         return super().pull(win, start, end)
 
     def roll(self, win, row, way):
+        from . import winutil as wu
+        from .window_actions import wheel
         self.before_it(win)
-        super().roll(win, row, way)
+        x, y, w, h = row["rect"] if row else (win.rect[0], win.rect[1], win.rect[2] - win.rect[0], win.rect[3] - win.rect[1])
+        point, notches = self.wheel or (None, 5)
+        if self.hand(point or (x + w // 2, y + h // 2), "scroll"):
+            self.step("scroll " + way)
+            wheel(notches if way in ("down", "right") else -notches, sideways=way in ("left", "right"))
 
     def hit(self, combo):
         from . import winutil as wu
@@ -860,6 +1477,46 @@ class Eyes(Agent):
         self.typing = True
         super().put(win, text, newline)
         self.typing = False
+
+
+READY = None        # what was seen when the user began to speak
+
+
+class Quiet:
+    """Nobody to listen to."""
+    talking = speaking = False
+    words, heard = (), 0
+
+
+def prepare(own):
+    """The user begins to speak: look already, on this PC only. When the screen is still the same once their words are there, the question goes
+    at once. Nothing is clicked, no window is moved, and it is forgotten when nothing comes of it."""
+    global READY
+    from . import names, winutil as wu
+    READY = None
+    win = wu.foreground()
+    if not win or not names.usable(win, own) or wu.user32.IsHungAppWindow(win.hwnd):
+        return
+    try:
+        one = Eyes(lambda *_, **more: None, lambda: False, ear=Quiet(), ask=None, confirm=None, apps=(), task="", ui_pid=own)
+        win, rows = one.look()
+        if win.hwnd:
+            READY = time.monotonic(), win, rows, one.picture(win, rows), one.size, one.shot, one.loading
+    except Exception:
+        READY = None                    # the task looks for itself
+
+
+def warm():
+    """Load and try everything once, so that the first look of a task is as fast as the next ones. Only the bar at the bottom of the screen
+    is looked at, and what is on it is forgotten at once."""
+    from . import uia, winutil as wu
+    try:
+        bar = wu.info(wu.user32.FindWindowW("Shell_TrayWnd", None))
+        differs(glance(bar.rect), glance(bar.rect))
+        uia.on_screen(bar, states=True)
+        Eyes.playing()
+    except (OSError, ValueError, AttributeError):
+        pass
 
 
 class Every(set):

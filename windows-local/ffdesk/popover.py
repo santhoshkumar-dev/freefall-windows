@@ -185,7 +185,6 @@ class Desk(Runtime):
         t = self.theme
         QApplication.instance().setStyleSheet(stylesheet(t))
         self.mark.setPixmap(icon(t).pixmap(19, 19))
-        self.pill.dot.setStyleSheet("color:"+t.p.canopy.name())
         self.panel.setStyleSheet("")
         self.controls()
 
@@ -641,12 +640,19 @@ class Desk(Runtime):
         if ev == "free":
             self.plan.aside(e)
             return
+        if ev == "ink":
+            self.overlay.ink(e)
+            return
+        if ev == "ring":
+            self.overlay.ring(e)
+            return
         if ev == "aside":
             self.pill.dodge()
             return
         if ev == "told":
             self.handsfree.panel.present(str(e.get("text") or ""), True)
-            self.plan.brief(str(e.get("text") or ""))
+            if self.listener.active:
+                self.listener.voice.say(str(e.get("text") or ""), 420)
             return
         if ev == "heeded":
             self.plan.heeded(e.get("ok") is True)
@@ -669,8 +675,8 @@ class Desk(Runtime):
         elif ev == "result":
             st = e.get("status", "failed")
             self.outcome = e
-            if e.get("none") or e.get("more"):
-                return                  # nothing was done, so there is nothing to show
+            if e.get("none") or e.get("more") or e.get("drawn"):
+                return                  # nothing was done, or it is to be seen on the screen itself
             answer = str(e.get("summary") or self.answer)
             self.answer = ""
             self.remember(st + " " + answer)
@@ -706,7 +712,6 @@ class Desk(Runtime):
                     self.overlay.draw(dict(shape="answer", text=answer))
                 self.overlay.state("done" if st == "done" else "error")
         elif ev=="phase":
-            self.pill.text.setText(("Mic on · " if self.listener.active else "")+str(e.get("phase"))+"   ·   Esc twice to stop")
             return
         elif ev=="cloud_usage":
             self.steps.append(("done", f"{e.get('model','Cloud')} · {e.get('role','inference')}",
@@ -722,8 +727,6 @@ class Desk(Runtime):
                 line += " · "+str(e["why"])
             self.steps.append(("done" if status=="ok" else "waiting" if status=="stale" else "failed",
                                line, f"{e['ms']/1000:.1f} s" if e.get("ms") else ""))
-            owner = self.s.get("cloud_provider","Cloud") if self.s.get("cloud_mode")=="Cloud" else "Drive"
-            self.pill.text.setText(("Mic on · " if self.listener.active else "")+owner+"   ·   "+self.fontMetrics().elidedText(line, Qt.ElideRight, 210))
         else:
             return
         self.render()

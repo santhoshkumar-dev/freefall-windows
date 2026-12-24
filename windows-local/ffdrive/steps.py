@@ -285,6 +285,31 @@ class Hands(Router):
 
 # ---- sound, without touching mouse or keyboard
 
+def loud():
+    """Whether this PC is making a sound right now: a song or a film. Its voices are not the user's. Takes about a millisecond."""
+    import ctypes as c
+    import uuid
+    from .uia import I, P, call, interface, ole, release
+    def name(text): return uuid.UUID(text).bytes_le
+    started = ole.CoInitializeEx(None, 0)
+    devices, device, meter = P(), None, None
+    try:
+        if ole.CoCreateInstance(name("bcde0395-e52f-467c-8e3d-c4579291692e"), None, 1, name("a95664d2-9614-4f35-a746-de8db63617e6"), c.byref(devices)):
+            return False
+        device = interface(devices, 4, (I, I), 0, 1)
+        meter = interface(device, 3, (P, c.c_ulong, P), name("c02216f6-8c67-4b5b-9d00-d008e73e0064"), 23, None)
+        peak = c.c_float()
+        call(meter, 3, (P,), c.byref(peak))
+        return peak.value > .004
+    except OSError:
+        return False                # no loudspeaker
+    finally:
+        for ptr in (meter, device, devices):
+            release(ptr)
+        if started in (0, 1):
+            ole.CoUninitialize()
+
+
 def volume(change):
     """"up", "down", "mute", "unmute" or a number. Returns what the user should hear about it."""
     import ctypes as c

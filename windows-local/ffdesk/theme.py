@@ -60,8 +60,8 @@ WORDS = dict(idle="", listening="Listening", thinking="Thinking", working="Worki
 
 
 def flight_duration(distance, speed="normal"):
-    """Seconds the pointer is shown on its way. Long enough to follow, too short to wait for."""
-    return min(max(distance / 3000, .16), .36) / dict(slow=.35, normal=1, fast=1.8)[speed]
+    """Seconds the pointer is shown on its way. The click does not wait for it, unless it is slow."""
+    return min(max(distance / 7000, .08), .16) / dict(slow=.2, normal=1, fast=1.8)[speed]
 
 
 def arc_lift(distance):
