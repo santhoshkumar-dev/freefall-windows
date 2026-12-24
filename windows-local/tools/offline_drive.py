@@ -46,7 +46,7 @@ stub("freefall.capture.displays",cursor_position=lambda:(0,0),list_displays=lamb
 stub("freefall.act.windows",WindowsBackend=type("Never",(),{}))
 stub("ffdrive.winutil",user32=NS(GetForegroundWindow=lambda:win.hwnd),foreground=lambda:win,top_windows=lambda:[win],
      input_desktop=lambda:"Default",AUTH_TITLE=re.compile("password"),AI_CHAT_EXES=set(),protected_reason=lambda w:None,
-     monitor_rect_for=lambda h:win.rect,window_at=lambda x,y:win,release_modifiers=lambda:None,focus=forbidden)
+     monitor_rect_for=lambda h:win.rect,window_at=lambda x,y:win,release_modifiers=lambda:None,ignore_empty_keys=lambda:None,focus=forbidden)
 stub("ffdrive.a11y")
 stub("ffdrive.uia",FIELDS=set())
 stub("mss")

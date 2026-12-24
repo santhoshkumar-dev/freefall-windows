@@ -258,6 +258,7 @@ class Desk(Runtime):
             self.mode_btns["view"].setChecked(True)
         m = self.mode()
         if m != self.last_mode:
+            self.plan.halt()
             self.listener.end()
             self.share.setChecked(False)
             self.drive_ok = False
@@ -308,7 +309,7 @@ class Desk(Runtime):
         if cloud and not self.inference_ready():
             self.drive_banner.setText("Cloud sharing paused")
         elif self.direct_gemini():
-            owner = "Foundry" if self.s.get("cloud_provider")=="foundry" else "Gemini"
+            owner = {"foundry":"Foundry","openai":"OpenAI"}.get(self.s.get("cloud_provider"),"Gemini")
             self.drive_banner.setText(("Auto Drive" if self.automatic_drive() else "Drive") +
                 f"   ·   {owner} receives task windows and labels   ·   Esc twice to stop" if drive else
                 f"{owner} receives your question and one window image." if self.share.isChecked() else
@@ -316,8 +317,8 @@ class Desk(Runtime):
         self.tray.setIcon(icon(self.theme, "working" if self.drive_ok else "idle"))
 
     def can_run(self):
-        if self.mode() != "view" and getattr(self,"emergency_unavailable",False):
-            self.note("Ctrl+Alt+X is unavailable. Restore the emergency shortcut before using input.", "err")
+        if self.mode() != "view" and not self.stoppable():
+            self.note("Another program uses Ctrl+Alt+X, so you could not stop me. Turn the microphone on: then “stop” works.", "err")
             return False
         if self.confirmation or self.preview:
             return False
@@ -336,17 +337,18 @@ class Desk(Runtime):
 
     def controls(self):
         live = bool(self.handsfree.mic)
-        busy = bool(self.task)
-        listening = self.listener.active
+        planned = self.plan.enabled()          # a plan takes in more at any time
+        busy = bool(self.task) or self.plan.busy
+        listening = self.listener.active or self.listener.wanted
         locked = busy or self.recording or bool(self.pending_q)
-        self.run_btn.setEnabled(self.inference_ready() and not busy and not self.recording and not live)
+        self.run_btn.setEnabled(self.inference_ready() and (planned or not busy) and not self.recording and not live)
         self.benchmark.setEnabled(not locked)
         self.share.setEnabled(not locked)
-        self.stop_btn.setVisible(busy or bool(self.pending_q) or self.cloud_mic is not None or self.cloud_sound is not None or listening)
-        self.stop_btn.setEnabled(busy or bool(self.pending_q) or self.cloud_mic is not None or self.cloud_sound is not None or listening)
+        self.stop_btn.setVisible(busy or bool(self.pending_q) or self.cloud_mic is not None or self.cloud_sound is not None)
+        self.stop_btn.setEnabled(busy or bool(self.pending_q) or self.cloud_mic is not None or self.cloud_sound is not None)
         self.emerg.setVisible(self.drive_ok and not self.automatic_drive())
         gemini_voice = self.gemini_voice_ready()
-        self.mic.setEnabled(listening or live or (gemini_voice and not busy) or
+        self.mic.setEnabled(listening or live or (gemini_voice and (planned or not busy)) or
                             (self.s.get("cloud_mode") != "Cloud" and self.ready and not busy and not self.recording))
         self.mic.setProperty("recording",self.recording or listening)
         self.mic.style().polish(self.mic)
@@ -393,7 +395,7 @@ class Desk(Runtime):
             shortcut="Ctrl+Alt+"+("Space" if key==32 else chr(key))
             self.hint.setText(("Mic on" if listening else "Start live")+
                               ("" if getattr(self,"talk_unavailable",False) else "   ·   "+shortcut))
-            self.mic.setToolTip("End live listening" if listening else "Start continuous listening · "+("Each phrase goes to Azure until stopped" if self.live_engine()=="whisper" else "Audio streams to Google until stopped"))
+            self.mic.setToolTip("End live listening" if listening else "Start continuous listening · "+{"local":"Your voice stays on this PC","azure":"Each phrase goes to Azure until stopped","gemini":"Audio streams to Google until stopped"}[self.live_engine()])
             self.mic.setAccessibleName(self.mic.toolTip())
         elif gemini_voice:
             self.hint.setText("Click mic to finish" if self.recording else ("Foundry Whisper" if self.s.get("cloud_provider")=="foundry" else "Gemini Live") + "   ·   Ctrl+Alt+" + ("Space" if key == 32 else chr(key)))
@@ -418,7 +420,8 @@ class Desk(Runtime):
             self.model_hint.setText((self.loaded_model or self.s["model"])+"  ·  Local")
         self.update_drive_banner()
         if listening:
-            self.drive_banner.setText(("Phrases go to Azure" if self.live_engine()=="whisper" else "Live audio to Gemini")+"   ·   Say “stop” to cancel or “stop listening” to mute")
+            self.drive_banner.setText({"local":"Your voice stays on this PC","azure":"Phrases go to Azure","gemini":"Live audio to Gemini"}[self.live_engine()]+
+                                      "   ·   Say “stop” to cancel or “go to sleep” to be left alone")
         self.anchor()
         self.overlay.state("listening" if self.recording else "waiting" if self.pending_q or self.confirmation
                            else "working" if busy else "idle")
@@ -431,15 +434,37 @@ class Desk(Runtime):
         self.answer = ""
         self.render()
 
-    def note(self, text, kind="info"):
+    say_after = 500         # ms in which a better sentence about the same thing may be said
+
+    def note(self, text, kind="info", aloud=True):
         self.log(text)
         if kind in ("err", "warn") and not self.pending_q:
             self.result = ("What happened", text)
             self.render()
+            if aloud and self.listener.wanted and not self.listener.asleep:
+                told = len(self.listener.voice.said), self.listener.voice.last
+                QTimer.singleShot(self.say_after, lambda: self.listener.tell(text)
+                                  if told == (len(self.listener.voice.said), self.listener.voice.last) else None)
+
+    def plan_over(self):
+        """The last step is done: back to the panel, unless they talk to Freefall hands-free."""
+        self.active_task = self.active_task or self.plan.title
+        if not self.listener.active:
+            self.pill.hide()
+        else:
+            self.listener.status("Listening")
+        self.controls()
+        self.render()
+        if not self.listener.active and not self.closing and not self.handsfree.mic and not self.preview:
+            self.show()
 
     def render(self):
         l = self.activity
         clear(l)
+        plan = self.plan
+        planned = plan.enabled() and bool(plan.steps or plan.thinking) and (len(plan.steps) > 1 or plan.thinking or bool(plan.hold or plan.more))
+        if plan.enabled() and plan.title and (plan.steps or plan.thinking):
+            self.active_task = plan.title
         self.activity_area.setVisible(bool(self.result or self.answer or self.active_task))
         self.anchor()
         self.elapsed = None
@@ -456,7 +481,7 @@ class Desk(Runtime):
             l.addWidget(card)
         if self.active_task:
             self.elapsed = label("", "mono")
-            running = self.task or self.pending_q or (self.preview and not self.result)
+            running = self.task or self.pending_q or plan.busy or (self.preview and not self.result)
             l.addWidget(label("Now" if running else "Steps","section"))
             card = Timeline(self.theme)
             inner = layout(card,inset=10,gap=0)
@@ -469,8 +494,10 @@ class Desk(Runtime):
             # the foreground from the app being controlled.
             stop.setVisible(bool(running))
             inner.addSpacing(8)
-            steps = list(self.steps)
-            if self.task and not self.result:
+            steps = plan.rows() if planned else list(self.steps)
+            if planned and self.confirmation:
+                steps.append(("waiting", "Waiting for you", ""))
+            elif self.task and not self.result and not planned:
                 steps.append(("waiting" if self.confirmation else "active",
                               "Waiting for you" if self.confirmation else "Working…", ""))
             for state, line, duration in steps:
@@ -494,9 +521,10 @@ class Desk(Runtime):
                                   ("Show me the search field", 7200), ("Open Notepad", 14400)]]
 
     def dismiss(self):
-        if not self.task and not self.pending_q:
-            self.active_task = ""
+        if not self.task and not self.pending_q and not self.plan.busy:
+            self.active_task = self.plan.title = ""
             self.steps = []
+            self.plan.steps = []
         self.answer = ""
         self.result = None
         self.render()
@@ -511,15 +539,24 @@ class Desk(Runtime):
             self.allow.setEnabled(time.monotonic() >= self.armed)
             if remaining <= 0:
                 self.cancel_confirm()
+            elif self.listener.active and remaining < 240 and not self.asked_again:
+                self.asked_again = True
+                self.ask_aloud()
 
     def ask_confirm(self, e):
         self.cancel_confirm()
         self.confirmation = e
         self.armed = time.monotonic()+.8
-        self.deadline = time.monotonic()+max(3, min(55, self.s.get("countdown", 15)))
+        # Spoken answers take their time, and silence is never a yes.
+        self.deadline = time.monotonic()+(300 if self.listener.active else max(3, min(55, self.s.get("countdown", 15))))
+        self.asked_again = False
+        from ffdrive.intent import act
+        self.act = act(str(e.get("summary") or ""))
         self.explain.setPlainText("\n".join([str(e.get(k) or "") for k in ("app","summary","reason")]))
         if self.handsfree.mic:
             self.handsfree.panel.present("Say “Freefall approve this action” or “Cancel”")
+        elif self.listener.active:
+            self.ask_aloud()
         self.confirm_box.show()
         self.tick()
         self.controls()
@@ -527,6 +564,18 @@ class Desk(Runtime):
             self.show()
             self.raise_()
             self.explain.setFocus()
+
+    def ask_aloud(self):
+        """What is to be confirmed, in full. The answer is no part of the question: it would be taken for an echo."""
+        e = self.confirmation
+        what = str(e.get("summary") or "I need your permission").strip().rstrip(".?!")
+        told = self.listener.voice.last
+        from ffdrive.intent import word
+        name = word(self.act, what) if self.act not in ("", "ask") else ""
+        self.say(f"{what}. Shall I?" + (f" Then please name it: {name}." if name else ""), 400)
+        if self.listener.asleep and self.listener.voice.last != told:
+            self.listener.voice.say(f"{what}. Shall I? Please begin your answer with my name.", 400)
+        self.handsfree.panel.present(f"{what}. Say “yes{', ' + name if name else ''}” or “no”.", True)
 
     def decide(self, ok):
         if not self.confirmation:
@@ -544,7 +593,9 @@ class Desk(Runtime):
 
     def stop_task(self,checked=False,*,voice=False):
         if not voice:
-            self.listener.end()
+            self.end_modes()
+            self.plan.halt()
+            self.listener.voice.hush()
         self.stop_gemini_audio()
         if not voice:
             self.handsfree.cancel()
@@ -553,8 +604,9 @@ class Desk(Runtime):
         self.entry.setPlaceholderText("Ask Freefall to do something")
         self.overlay.clear()
         if self.task:
-            self.result=("Stopped","Task cancelled.")
             super().stop_task()
+            self.result=("Stopped","Task cancelled.")
+            self.render()
         else:
             self.result = ("Stopped", "Task cancelled.")
             self.controls()
@@ -578,12 +630,22 @@ class Desk(Runtime):
         if ev == "confirm":
             self.ask_confirm(e)
             return
+        if ev == "ask":
+            self.plan.advise(e)
+            return
+        if ev == "progress":
+            self.plan.progress(e)
+            return
         if ev == "panel_in_way":
             self.hide()
             return
         if ev in ("stderr","log"):
             msg = e.get("msg","")
             self.log(msg)
+            if msg.startswith("Esc twice"):
+                self.escaped = True
+            elif msg.startswith("you took over"):
+                self.taken = True
             if "interrupt" in msg.lower() or "paused" in msg.lower():
                 self.overlay.state("paused")
             return
@@ -591,6 +653,7 @@ class Desk(Runtime):
             self.answer += e.get("text","")
         elif ev == "result":
             st = e.get("status", "failed")
+            self.outcome = e
             answer = str(e.get("summary") or self.answer)
             self.answer = ""
             self.remember(st + " " + answer)
@@ -659,6 +722,12 @@ class Desk(Runtime):
         self.task = None
         self.handsfree.task_done()
         self.task_kind = ""
+        if "host" in self.plan.parts:
+            outcome, self.outcome = self.outcome, None
+            self.plan.finished(outcome)
+            self.controls()
+            self.render()
+            return
         if not self.listener.active:
             self.pill.hide()
         self.controls()
@@ -679,7 +748,7 @@ class Desk(Runtime):
         prompt=Sheet(self,"Sensitive data",380,210)
         prompt.lay.addWidget(label("Allow this one request to use sensitive information? Credentials are always blocked.",wrap=True))
         row(prompt.lay,btn("Cancel",prompt.reject),None,btn("Allow once",prompt.accept,"run"))
-        QTimer.singleShot(self.s.get("countdown",15)*1000,prompt.reject)
+        QTimer.singleShot(self.patience(self.s.get("countdown",15))*1000,prompt.reject)
         return prompt
 
     def run(self, text=None):
@@ -687,6 +756,22 @@ class Desk(Runtime):
             return
         import re
         request = (text if isinstance(text,str) else self.entry.text()).strip()
+        if request and self.private and self.private.on:
+            self.entry.clear()
+            self.private.take(request)
+            return
+        if request and not self.confirmation and self.mine(request):
+            self.entry.clear()
+            return
+        if self.plan.enabled():
+            if request and self.inference_ready() and not self.recording and self.can_run():
+                if len(request) > 4000:
+                    self.note("Please keep the request under 4,000 characters.", "warn")
+                    return
+                self.entry.clear()
+                self.plan.hear(request)
+                self.controls()
+            return
         if self.mode()!="view" and self.ready and not self.task:
             if re.search(r"(?i)\b(password|passcode|one[- ]time code|otp|recovery code|api key|private key|cvv)\b",request):
                 self.note("Freefall cannot enter credentials. Complete this step yourself.","err")
@@ -707,8 +792,9 @@ class Desk(Runtime):
 
     def open_settings(self, page=0):
         if self.task or self.recording or self.pending_q:
+            if self.listener.active:
+                self.say("I am still working. Say stop first.")
             return
-        self.listener.end()
         from .pages import Settings
         dialog = Settings(self)
         dialog.nav.setCurrentRow(int(page))
@@ -716,6 +802,5 @@ class Desk(Runtime):
         self.mode_changed()
 
     def open_history(self, selected=None):
-        self.listener.end()
         from .pages import History
         History(self, selected).exec()

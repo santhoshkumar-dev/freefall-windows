@@ -173,3 +173,4 @@ class Planner:
         cmd=line(data["choices"][0],(frame.width,frame.height))
         self.previous=(image,cmd.split()[0])
         return cmd
+

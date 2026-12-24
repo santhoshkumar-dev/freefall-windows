@@ -8,7 +8,9 @@ from __future__ import annotations
 import json
 import re
 import time
+from http.client import HTTPException
 from pathlib import Path
+from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import ProxyHandler, Request, build_opener
 
@@ -27,30 +29,40 @@ def env_path():
     return Path(value) if isinstance(value, str) and value else None
 
 
+def _gone(why):
+    """What the user hears. `why` is for whoever sets it up again: it names what is missing, never a value."""
+    from .cloud import NO_ACCESS, CloudError
+    return CloudError(NO_ACCESS, "no_key", detail=why)
+
+
 def config(path=None):
-    """The five settings, or a CloudError that names what is missing but never a value."""
-    from .cloud import CloudError
+    """The five settings, or a CloudError."""
     path = Path(path) if path else env_path()
     if not path:
-        raise CloudError("Choose the .env file that holds the Foundry settings.", "no_key")
+        raise _gone("Choose the .env file that holds the Foundry settings.")
     try:
         text = path.read_text("utf-8-sig")
     except (OSError, UnicodeError):
-        raise CloudError("The Foundry .env file could not be read.", "no_key") from None
+        raise _gone("The Foundry .env file could not be read.") from None
     found = dict(re.findall(r"(?m)^[ \t]*(?:export[ \t]+)?(\w+)[ \t]*=[ \t]*(.*?)[ \t]*$", text))
     values = {key: found.get(name, "").strip("\"'") for key, name in NAMES.items()}
     missing = [NAMES[key] for key, value in values.items() if not value]
     if missing:
-        raise CloudError("The Foundry .env file is missing " + ", ".join(missing) + ".", "no_key")
+        raise _gone("The Foundry .env file is missing " + ", ".join(missing) + ".")
     if not re.fullmatch(r"[0-9a-fA-F-]{36}", values["tenant"]):
-        raise CloudError("AZURE_TENANT_ID is not a tenant ID.", "no_key")
+        raise _gone("AZURE_TENANT_ID is not a tenant ID.")
     values["base"] = values["endpoint"].rstrip("/") + "/openai/v1"
     return values
 
 
+def forget():
+    """The token was refused: the next question signs in again."""
+    _token["value"] = None
+
+
 def token(path=None):
     """A short-lived access token, kept in this process's memory only."""
-    from .cloud import CloudError, NoRedirect
+    from .cloud import CloudConnectionError, CloudError, NoRedirect
     path = Path(path) if path else env_path()
     if _token["value"] and _token["file"] == path and time.monotonic() < _token["until"]:
         return _token["value"]
@@ -63,8 +75,16 @@ def token(path=None):
         with build_opener(ProxyHandler({}), NoRedirect()).open(request, timeout=15) as reply:
             result = json.loads(reply.read(65536))
         value, life = result["access_token"], int(result.get("expires_in", 600))
-    except (OSError, ValueError, KeyError, TypeError):
-        raise CloudError("Microsoft sign-in failed. Check the Foundry .env file.", "no_key") from None
+    except HTTPError as problem:
+        if problem.code == 429 or problem.code >= 500:
+            raise CloudError("The Microsoft sign-in is too busy at the moment.", "overloaded", problem.code) from None
+        if problem.code < 400:
+            raise CloudError("The Microsoft sign-in was sent somewhere else.", "bad_json") from None
+        raise _gone("Microsoft sign-in failed. Check the Foundry .env file.") from None
+    except (ValueError, KeyError, TypeError):       # a hotel's Wi-Fi answers with a page of its own
+        raise CloudError("The Microsoft sign-in did not answer as expected.", "bad_json") from None
+    except (OSError, HTTPException):
+        raise CloudConnectionError("There is no internet at the moment.", "network") from None
     _token.update(value=value, until=time.monotonic() + max(60, life - 300), file=path)
     return value
 
@@ -87,7 +107,7 @@ def transcribe(pcm, *, opener=None):
     import uuid
     import wave
     from . import bench
-    from .cloud import CloudError, NoRedirect, endpoint
+    from .cloud import CloudConnectionError, CloudError, NoRedirect, endpoint, refusal
     if bench.load():
         raise CloudError("Live audio is off during a benchmark.", "budget")
     if loudest(pcm) < 150:
@@ -110,6 +130,12 @@ def transcribe(pcm, *, opener=None):
             text = json.loads(reply.read(65536))["text"].strip()
     except (OSError, ValueError, KeyError, AttributeError) as error:
         status = getattr(error, "code", None)
+        if status == 401:
+            forget()
+        if status in (401, 403):
+            raise refusal(status) from None
+        if status is None and isinstance(error, OSError):
+            raise CloudConnectionError("There is no internet at the moment.", "network") from None
         raise CloudError("The Foundry speech model is busy. Try again in a minute." if status == 429
                          else "The Foundry speech model did not answer" + (f" ({status})." if status else ".")) from None
     if not text:

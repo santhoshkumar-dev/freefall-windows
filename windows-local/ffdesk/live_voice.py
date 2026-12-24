@@ -125,6 +125,7 @@ def _transcribe(pcm,hint,port):
 class Microphone:
     """Polling on the Qt thread keeps ownership of all native buffers in one place."""
     def __init__(self):
+        self.silent=0.0     # seconds of nothing but zeros up to now: a muted microphone, no room is that quiet
         self.api=c.windll.winmm
         self.handle=P()
         self.queue=[]
@@ -163,6 +164,8 @@ class Microphone:
             data.extend(c.string_at(h.data,min(h.used,h.size)))
             if not last:
                 self.enqueue(h)
+        if data:
+            self.silent=self.silent+len(data)/32000 if data.count(0)==len(data) else 0.0
         return data
 
     def close(self):

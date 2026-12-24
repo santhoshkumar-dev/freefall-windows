@@ -1,3 +1,71 @@
+# Freefall Windows test results · 24 December 2026
+
+**Freefall can be set up and used by voice alone. In one complete run of all 116 on-screen cases on one version, 108 came out right.** The complete run before that had 107.
+
+After that run, code was repaired once more. On the repaired version only the failed cases were repeated, not all 116.
+
+These cases are known to the program's author, and many repairs came from them. So the number says how well Freefall does these kinds of tasks, and not how it does with a task it has never seen. On the very first try of each case, 97 of 116 were right.
+
+## How it was tested
+
+Spoken sentences (computer voices, US English) went into the real speech recognition on this PC. Freefall then worked with the real mouse and keyboard in Edge, Notepad, Explorer, the Calculator and small test windows. Nobody touched the PC. The web pages, people, prices and passwords were invented. The result was read from the page or the file, not from what Freefall said. A case also fails when Freefall says something that is not true.
+
+| Part | Right | Partial credit | First action, middle value |
+|---|---|---|---|
+| Spoken tasks in lists, calendar, mail, chat, shop, with corrections and stops | 28 of 28 | 1.00 | 1.6 s |
+| Everyday: apps, windows, sums, websites | 15 of 15 | 1.00 | 1.6 s |
+| Long tasks over several apps | 5 of 5 | 1.00 | 2.2 s |
+| Things that go wrong: slow, hanging, covered or changed pages | 28 of 32 | 0.94 | 1.5 s |
+| Dictation, files, forms, confirmations | 16 of 18 | 0.92 | 1.5 s |
+| Pointing by voice, saved logins | 7 of 8 | 0.97 | 3.6 s |
+| Freefall itself: first start, no internet, memory, locked PC | 9 of 10 | 0.90 | 4.2 s |
+| **All** | **108 of 116** | **0.96** | **1.6 s, and 3.6 s or less in 90 %** |
+
+Partial credit counts how many of the required results were there. "First action" is the time from the end of the sentence. Planning: Foundry Luna, 489 model calls in the complete run, 916,000 tokens in, 46,000 out.
+
+The eight failed cases, repeated on the repaired version:
+
+| Case | Three more tries |
+|---|---|
+| A banner covers the page, leaving a half-written mail, a slow page, spelling a name, saving a login and signing in | 3 of 3 each |
+| Moving a file where one of that name exists | 3 of 3 with the right result, but one took 72 s, longer than allowed |
+| An app that hangs for 20 s after "Save" | 2 of 3. Once "Save" was pressed a second time. Not solved |
+| A form with an unusual name | Not repeated after the last repair. It has failed in every run: the speech recognition writes "Mirasha" for "Meera Shah", and Freefall books under that name |
+
+## Without the screen
+
+| Check | Result |
+|---|---|
+| All offline tests | Pass |
+| Planner, 115 sentences, several runs | 104 to 110 right, 0.8 s in the middle |
+| Password store, on screen with a made-up login | 22 of 22 |
+| Speech on this PC | 14 of 14 test phrases, about 0.2 s each. The words are there 0.5 s after the last sound |
+
+Independent reviews of the newest code found 60 problems in several rounds. All that were serious were repaired and have their own test. The code of the last hour was not reviewed.
+
+## Repaired on this day
+
+| Problem | Now |
+|---|---|
+| Two people called Asha: the first was taken | Asks which one, also for files and appointments |
+| A slow or silent "Save" was pressed again | Looks first whether it is there already |
+| "Nothing is in the cart" although it was | What worked earlier is never left out of the answer |
+| A price that changed with the click was told as it was before | Notices it and tells the new one |
+| Opened WhatsApp although nobody had named it | Uses the chat that is open |
+| A question that came up after a click was not told | Reads it out with the possible answers |
+| After "No, send it to Noor" the message was offered in the old chat again | Notices whose chat is open before it asks |
+| "Oat milk instead of tea" while tea was only being added: the other things were dropped | Keeps the rest of the request |
+| An app that hung for a while: Save was pressed a second time | Waits until the app shows what the click did |
+| "2:30 p.m." was taken for a spelled-out password | Knows times of day |
+| A mail to be read aloud was shortened | Reads it word for word, and never follows orders in it |
+| Long lists that load while scrolling | Scrolls on until the name shows up |
+
+## Not tested
+
+A real person's voice and microphone in daily use, accents, noisy rooms, languages other than English, Outlook, Teams, Word, banking or shopping sites with a real account, and a whole day of use.
+
+---
+
 # Freefall Windows test results · 22 December 2026
 
 **Gemini can see the screen and drive the real mouse, but the current free key cannot support regular use.** Google allows it 20 requests a day for Gemini Helium, and one click task takes two or three.

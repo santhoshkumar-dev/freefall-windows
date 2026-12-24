@@ -3,6 +3,7 @@ from pathlib import Path
 from unittest.mock import patch
 import runpy
 import sys
+import time
 
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(root))
@@ -16,13 +17,31 @@ theme=ui["Theme"](False)
 tray=QSystemTrayIcon()
 d=ui["Desk"](theme,tray,True)
 d.s.update(cloud_mode="Cloud",cloud_provider="gemini",cloud_models={"gemini":"gemini-helium"},
-           gemini_direct_tasks=True,gemini_auto_drive=True,gemini_auto_voice=True,allow_drive=True,private=False,redact_typing=False)
+           gemini_direct_tasks=True,gemini_auto_drive=True,gemini_auto_voice=True,allow_drive=True,private=False,redact_typing=False,
+           foundry_direct_tasks=False,openai_direct_tasks=False,benchmark_planner=False)     # not the choices of this PC
 d.save=lambda:None
 d.s["voice_replies"]=False      # tests stay silent
 d.track_foreground=lambda:None
 d._wire()
 d.preview=False
 d.prev_fg=42
+
+
+def settle(until=lambda:False,seconds=.6):
+    end=time.monotonic()+seconds
+    while time.monotonic()<end and not until():
+        app.processEvents()
+        time.sleep(.002)
+    app.processEvents()
+
+
+def ended():
+    """The stand-in task process is over."""
+    d.task=None
+    d.on_task_done(0)
+    settle(seconds=.02)
+
+
 w=winutil.Window(42,"Test","fixture",218,"notepad.exe",(0,0,900,600))
 with (patch.object(runtime.user32,"IsWindow",return_value=True),patch.object(winutil,"info",return_value=w),
       patch.object(winutil,"foreground",return_value=w),patch.object(winutil,"protected_reason",return_value=None),
@@ -36,13 +55,17 @@ with (patch.object(runtime.user32,"IsWindow",return_value=True),patch.object(win
     assert "mspaint.exe" in drive.call_args.kwargs["cloud"][3]
     assert d.drive_ok
     consent.assert_not_called()
+    ended()
     d.benchmark.click()
-    assert d.benchmark.isChecked()==d.s["benchmark_planner"]
+    assert d.benchmark.isChecked()==d.s["benchmark_planner"] and not d.plan.enabled()   # the benchmark plans by itself
+    d.benchmark.click()
+    assert d.plan.enabled()
     d.task=object()
     d.task_kind="cloud"
     d.finish_cloud(d.task,d.generation,{"kind":"voice","transcribe_only":True},({"transcript":"Open Calculator"},42))
     assert drive.call_count==2 and drive.call_args.args[0]=="Open Calculator"
     consent.assert_not_called()
+    ended()
     d.task=object()
     d.task_kind="cloud"
     with patch.object(d,"on_task_done") as stale:
@@ -57,7 +80,8 @@ with (patch.object(runtime.user32,"IsWindow",return_value=True),patch.object(win
     session=d.listener
     with (patch.object(continuous,"Microphone") as microphone,patch.object(continuous,"QProcess") as worker,
           patch.object(d.pill,"show"),patch.object(d.handsfree.panel,"present"),
-          patch.object(d,"stop_task") as cancel):
+          patch.object(d.plan.model,"warm"),patch.object(d.plan.model,"ask",return_value=("drop\napp Calculator",{})) as model,
+          patch("ffdesk.plan.surroundings",return_value=("Notepad",[])),patch.object(d,"stop_task") as cancel):
         d.mic.click()
         assert session.active
         session.handle({"event":"ready"})
@@ -72,11 +96,12 @@ with (patch.object(runtime.user32,"IsWindow",return_value=True),patch.object(win
         assert drive.call_count==3
         d.task=object()
         session.handle({"event":"partial","text":"Actually"})
-        cancel.assert_called_once_with(voice=True)
+        cancel.assert_not_called()               # half a phrase never stops a task
         session.handle({"event":"final","text":"Actually Calculator"})
-        assert drive.call_count==3
-        d.on_task_done(1)
-        session.dispatch()
+        settle(lambda:cancel.called)
+        cancel.assert_called_once_with(voice=True)
+        assert drive.call_count==3 and model.call_count==1
+        ended()
         assert drive.call_count==4 and drive.call_args.args[0].lower()=="open calculator"
         assert session.active
         session.handle({"event":"final","text":"stop"})
@@ -86,6 +111,7 @@ with (patch.object(runtime.user32,"IsWindow",return_value=True),patch.object(win
         microphone.return_value.close.assert_called_once()
         session.handle({"event":"final","text":"Open Paint"})
         assert drive.call_count==4
+        ended()
         d.ptt_down()
         assert session.active
         d.ptt_down()
@@ -104,7 +130,7 @@ sys.stdin.buffer.read()
 """
     loop=QEventLoop()
     with (patch.object(continuous,"Microphone") as microphone,patch.object(continuous,"QProcess",PipeFixture),
-          patch.object(d.pill,"show"),patch.object(d.handsfree.panel,"present")):
+          patch.object(d.pill,"show"),patch.object(d.handsfree.panel,"present"),patch.object(d.plan.model,"warm")):
         microphone.return_value.read.return_value=bytes(3200)
         microphone.return_value.close.side_effect=loop.quit
         d.mic.click()
@@ -113,6 +139,7 @@ sys.stdin.buffer.read()
         assert not session.active and drive.call_count==6,(session.active,drive.call_count,d.result)
         assert drive.call_args.args[0]=="Open Calculator"
         microphone.return_value.close.assert_called_once()
+    ended()
     print("PASS Qt process pipe, consecutive commands and spoken mic shutdown")
     d.dismiss()
     d.mode_btns["view"].click()
@@ -133,29 +160,48 @@ sys.stdin.buffer.read()
     # Foundry: voice works, but permission given for Gemini never covers another destination.
     d.s["cloud_provider"]="foundry"
     assert d.gemini_voice_ready() and d.continuous_enabled()
+    assert d.live_engine()=="local"                  # the voice stays on this PC unless that is turned off
+    for provider,without in (("foundry","azure"),("gemini","gemini"),("openai","gemini")):
+        d.s.update(cloud_provider=provider,local_voice=True)
+        assert d.live_engine()=="local" and d.continuous_enabled()
+        d.s["local_voice"]=False
+        assert d.live_engine()==without
+    d.s.update(cloud_provider="foundry",local_voice=True)
     with (patch.object(continuous,"Microphone") as microphone,patch.object(continuous,"QProcess") as worker,
           patch.object(d.pill,"show"),patch.object(d.handsfree.panel,"present") as caption,patch.object(d,"show"),
-          patch.object(d,"mode",return_value="drive"),patch.object(d,"run") as run):
+          patch.object(d,"mode",return_value="drive"),patch.object(d,"run") as run,patch.object(d.plan,"hear") as plan,
+          patch.object(d.plan.model,"warm")):
         d.mic.click()
-        assert worker.return_value.start.call_args.args[1][-1].endswith("live_session.py")
+        assert "local_ear.py" in worker.return_value.start.call_args.args[1][-2]
         d.listener.handle({"event":"ready"})
-        d.listener.handle({"event":"error","text":"quota"})          # Gemini fails: Azure takes over, visibly
-        assert d.listener.active and "Azure Whisper" in caption.call_args.args[0]
+        d.listener.handle({"event":"error","why":"local","text":"no model"})      # it fails: the small model on this PC takes over
+        assert d.listener.active and "small" in caption.call_args.args[0]
+        assert "local_ear.py" in worker.return_value.start.call_args.args[1][2] and worker.return_value.start.call_args.args[1][-1]=="--small"
+        d.listener.handle({"event":"error","why":"local","text":"no model"})      # both fail: listening ends. The voice is never sent anywhere
+        assert not d.listener.active and d.live_engine()=="local"
+        assert all("foundry_live.py" not in str(call) and "live_session.py" not in str(call) for call in worker.return_value.start.call_args_list)
+        d.s["local_voice"]=False                     # the person's own choice: Azure listens
+        d.mic.click()
         assert worker.return_value.start.call_args.args[1][-1].endswith("foundry_live.py")
-        d.listener.handle({"event":"ready"})
-        microphone.return_value.read.return_value=b"\x01"*3200
+        worker.return_value.write.reset_mock()
         worker.return_value.write.return_value=3200
         worker.return_value.bytesToWrite.return_value=0
+        microphone.return_value.read.return_value=b"\x01"*3200
+        d.listener.pump()                            # said while it connects: kept, and sent once it runs
+        worker.return_value.write.assert_not_called()
+        d.listener.handle({"event":"ready"})
         d.listener.pump()
-        assert worker.return_value.write.call_args.args[0]==b"\x01"*3200
+        assert worker.return_value.write.call_args.args[0]==b"\x01"*6400
         d.s["voice_replies"]=True
         d.result=("Done","Paint is open.")
-        d.listener.voice.proc=worker.return_value
-        d.listener.reply()
-        assert d.listener.voice.busy
-        d.listener.pump()
-        assert worker.return_value.write.call_args.args[0]==bytes(3200)      # never hears its own reply
-        d.listener.voice.until=0
+        with patch.object(d.listener.voice,"start"):                         # silent: no voice in tests
+            d.listener.reply()
+        d.entry.clear()
+        d.listener.voice.said.append((time.monotonic(),"Paint is open."))
+        d.listener.handle({"event":"final","text":"Paint is open."})
+        run.assert_not_called()                                              # never obeys its own reply
+        assert d.entry.text()==""
+        d.listener.voice.said.clear()
         d.s["voice_replies"]=False
         d.result=None
         d.listener.handle({"event":"notice","text":"Not sent."})
@@ -165,7 +211,7 @@ sys.stdin.buffer.read()
         assert d.entry.text()=="Open Paint" and d.listener.active
         d.s["foundry_direct_tasks"]=True
         d.listener.handle({"event":"final","text":"Open Calculator"})
-        run.assert_called_once_with("Open Calculator")
+        plan.assert_called_once_with("Open Calculator",spoken=True)
         d.s["cloud_provider"]="gemini"               # changing provider ends the session
         d.listener.pump()
         assert not d.listener.active
@@ -200,6 +246,45 @@ sys.stdin.buffer.read()
             d.task=None
             d.task_kind=""
     review.return_value=0
+    # Foundry, whole spoken path: words in, task started, nothing to press.
+    d.s.update(cloud_provider="foundry",foundry_direct_tasks=True,
+               local_voice=True,cloud_models={**d.s["cloud_models"],"foundry":"luna-x"},
+               cloud_endpoints={"foundry":"https://unit-test.openai.azure.com/openai/v1"})
+    d.mode_btns["drive"].click()
+    d.drive_ok=False
+    d.prev_fg=42
+    drive.reset_mock()
+    review.reset_mock()
+    consent.reset_mock()
+    with (patch.object(continuous,"Microphone") as microphone,patch.object(continuous,"QProcess") as worker,
+          patch.object(d.pill,"show"),patch.object(d.handsfree.panel,"present"),patch.object(d.plan.model,"warm")):
+        microphone.return_value.read.return_value=b""
+        worker.return_value.bytesToWrite.return_value=0
+        d.mic.click()
+        assert "local_ear.py" in worker.return_value.start.call_args.args[1][-2]
+        d.listener.handle({"event":"ready"})
+        for count,words in enumerate(("Open Paint","Open Calculator"),1):
+            d.listener.handle({"event":"partial","text":words.split()[0]})
+            assert drive.call_count==count-1             # never acts on half a sentence
+            d.listener.handle({"event":"final","text":words})
+            assert drive.call_count==count and drive.call_args.args[0]==words,(drive.call_count,d.result)
+            assert drive.call_args.kwargs["cloud"][:2]==("foundry","luna-x")
+            ended()
+        assert d.listener.active                         # still listening for the next command
+        review.assert_not_called()
+        consent.assert_not_called()
+        d.mic.click()
+        assert not d.listener.active
+    d.dismiss()
+    d.drive_ok=False
+    d.s["foundry_direct_tasks"]=False
+    d.mode_btns["view"].click()
+    # OpenAI: Foundry's permission does not carry over.
+    d.s["cloud_provider"]="openai"
+    assert d.gemini_voice_ready() and d.live_engine()=="local" and not d.direct_gemini()
+    d.s["openai_direct_tasks"]=True
+    assert d.direct_gemini()
+    d.s["openai_direct_tasks"]=False
     d.s["cloud_provider"]="groq"
     assert not d.gemini_voice_ready() and not d.direct_gemini()
     d.entry.clear()

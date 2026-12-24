@@ -1,5 +1,11 @@
 # Freefall Local for Windows
 
+Freefall listens to you, does what you ask on your PC, checks whether it worked
+and tells you. It can be set up and used with your voice alone.
+[HANDS-FREE.md](HANDS-FREE.md) has everything you can say,
+[PRIVACY.md](PRIVACY.md) says what leaves the PC, and
+[TEST-RESULTS.md](TEST-RESULTS.md) says what works and what does not yet.
+
 This source snapshot contains the Windows tray panel, local services launcher,
 desktop automation engine and hands-free speech client. The upstream Windows
 client and Python brain are runtime dependencies of this port.
@@ -17,5 +23,5 @@ captured audio, screenshots and live run logs are excluded.
 
 ## Benchmark
 
-See [tests/benchmark/README.md](tests/benchmark/README.md) for the 100 cases and how to run them, and
+See [tests/benchmark/README.md](tests/benchmark/README.md) for the cases and how to run them, and
 [ARCHITECTURE-AUDIT.md](ARCHITECTURE-AUDIT.md) for the design review.

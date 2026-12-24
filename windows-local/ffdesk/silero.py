@@ -8,6 +8,7 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 MODEL=ROOT/"models/ggml-silero-v6.2.0.bin"
 SHA="2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987"
+FOLDER=ROOT/"whisper/Release"
 
 
 def valid(path):
@@ -20,7 +21,7 @@ class Params(c.Structure):
 
 @lru_cache(maxsize=1)
 def runtime():
-    folder=ROOT/"whisper/Release"
+    folder=FOLDER
     backend=c.CDLL(str(folder/"ggml.dll"))
     backend.ggml_backend_load_all_from_path.argtypes=[c.c_char_p]
     backend.ggml_backend_load_all_from_path.restype=None

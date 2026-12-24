@@ -6,11 +6,13 @@ import json
 import re
 import socket
 import ssl
+import threading
 import time
 import uuid
 from pathlib import Path
 from ctypes import wintypes as w
 from dataclasses import dataclass
+from http.client import HTTPException, HTTPSConnection
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
@@ -19,10 +21,14 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 class CloudError(RuntimeError):
     """A message safe to show in the UI. `code` is a fixed category for logs."""
 
-    def __init__(self, message, code="refused", http=None, retry=None):
+    def __init__(self, message, code="refused", http=None, retry=None, detail=""):
         super().__init__(message)
+        self.detail = detail or message     # for the person who sets it up. Never a value from a file
         self.retry = retry      # seconds the provider asked us to wait
         self.code, self.http = code, http
+
+
+NO_ACCESS = "My access to the planner is gone. Somebody has to set it up again on this PC. Opening, scrolling and typing still work."
 
 
 class CloudConnectionError(CloudError):
@@ -63,7 +69,7 @@ PROVIDERS = {
 
 RECOMMENDED = {
     "gemini": "gemini-helium",
-    "openai": "gpt-6.2-sol",
+    "openai": "gpt-6.1-terra",
     "anthropic": "claude-haiku-5-5",
     "xai": "grok-4.7",
     "openrouter": "google/gemini-helium",
@@ -83,6 +89,9 @@ RECOMMENDED = {
 def coordinate_space(provider, model):
     """How this model writes screen positions. Measured on Groq on 2026-12-22: asked for a
     0-1000 scale, Qwen 3.8 still answered in pixels of the image it was sent."""
+    # GPT-6 Luna did the same on Foundry. The other GPT-6 models are assumed to match.
+    if provider == "openai" and str(model).startswith("gpt-6"):
+        return "pixels"
     return "pixels" if provider == "foundry" or provider == "groq" and str(model).startswith("qwen/") else "norm1000"
 
 
@@ -212,6 +221,95 @@ def quota_message(raw, retry_after=None):
     return f"Today's {daily}limit{size} for this model is used up. {again}", "daily_quota", seconds
 
 
+def refusal(status, detail=b"", after=None):
+    """What to tell the user about an HTTP status."""
+    messages = {400: "Request or model is incompatible.", 402: "Provider credits are required.", 404: "Model or endpoint is unavailable.",
+                503: "The model is overloaded at the provider. Try again shortly."}
+    if status == 429:
+        message, code, wait = quota_message(detail, after)
+        return CloudError(message, code, status, wait)
+    if status in (401, 403):
+        return CloudError(NO_ACCESS, "no_access", status, detail="Credentials were rejected." if status == 401 else "Access is forbidden.")
+    if 300 <= status < 400:
+        return CloudError("Provider redirect blocked.", "redirect", status)
+    return CloudError(messages.get(status, f"Provider HTTP error ({status})."),
+                      "overloaded" if status == 503 else "http_error", status)
+
+
+def unreachable(cause):
+    if isinstance(cause, ssl.SSLCertVerificationError):
+        return CloudError("The provider TLS certificate could not be verified.", "tls")
+    if isinstance(cause, socket.gaierror):
+        return CloudConnectionError("Could not resolve the provider's hostname.", "dns")
+    if isinstance(cause, TimeoutError):
+        return CloudConnectionError("The provider connection timed out.", "timeout")
+    return CloudConnectionError("Could not reach the provider over HTTPS.", "network")
+
+
+class Kept:
+    """`exchange` over one connection that stays open. A new secure connection costs up to a second,
+    so `open` can be called as soon as somebody starts to speak."""
+    REST = 50       # seconds after which the other side may have hung up already
+
+    def __init__(self, connect=None):
+        self.connect = connect or (lambda host: HTTPSConnection(host, timeout=GENERATION_TIMEOUT))
+        self.line, self.host, self.used, self.lock = None, None, 0.0, threading.Lock()
+
+    def open(self, base):
+        with self.lock:
+            try:
+                self._line(urlsplit(base).netloc)
+            except OSError:
+                self.close()        # the request itself will report it
+
+    def _line(self, host):
+        """(connection, True when it is new)"""
+        if self.line and self.host == host and time.monotonic() - self.used < self.REST:
+            return self.line, False
+        self.close()
+        line = self.connect(host)
+        line.connect()
+        self.line, self.host, self.used = line, host, time.monotonic()
+        return line, True
+
+    def close(self):
+        line, self.line = self.line, None
+        if line:
+            line.close()
+
+    def __call__(self, base, path, headers, body=None):
+        url = urlsplit(base)
+        head = {"Accept": "application/json", "Content-Type": "application/json", "User-Agent": "Freefall/1.0", **headers}
+        data = None if body is None else json.dumps(body).encode("utf-8")
+        with self.lock:
+            try:
+                while True:
+                    line, new = self._line(url.netloc)
+                    try:
+                        line.request("GET" if data is None else "POST", url.path + path, data, head)
+                        reply = line.getresponse()
+                        break
+                    except (ConnectionError, HTTPException):
+                        # Hung up while it was resting: the request was never read, so it may be sent once more.
+                        self.close()
+                        if new:
+                            raise
+                raw = reply.read(4 * 1024 * 1024 + 1)
+                self.used = time.monotonic()
+            except (OSError, HTTPException) as exc:
+                self.close()
+                raise unreachable(exc) from None
+            if reply.status != 200:
+                raise refusal(reply.status, raw[:65536], reply.headers.get("Retry-After")) from None
+            try:
+                decoded = json.loads(raw) if len(raw) <= 4 * 1024 * 1024 else None
+            except ValueError:
+                raise CloudError("Provider returned invalid JSON.", "bad_json") from None
+            if not isinstance(decoded, (dict, list)):
+                raise CloudError("Unexpected provider response.", "bad_response")
+            return decoded
+
+
 def exchange(base, path, headers, body=None):
     opener = build_opener(ProxyHandler({}), NoRedirect())
     request = Request(base + path, data=None if body is None else json.dumps(body).encode("utf-8"),
@@ -236,26 +334,9 @@ def exchange(base, path, headers, body=None):
             except OSError:
                 pass
         exc.close()
-        messages = {400: "Request or model is incompatible.", 401: "Credentials were rejected.",
-                    402: "Provider credits are required.", 403: "Access is forbidden.",
-                    404: "Model or endpoint is unavailable.",
-                    503: "The model is overloaded at the provider. Try again shortly."}
-        if status == 429:
-            message, code, wait = quota_message(detail, after)
-            raise CloudError(message, code, status, wait) from None
-        if 300 <= status < 400:
-            raise CloudError("Provider redirect blocked.", "redirect", status) from None
-        raise CloudError(messages.get(status, f"Provider HTTP error ({status})."),
-                         "overloaded" if status == 503 else "http_error", status) from None
+        raise refusal(status, detail, after) from None
     except (URLError, OSError) as exc:
-        cause = exc.reason if isinstance(exc, URLError) else exc
-        if isinstance(cause, ssl.SSLCertVerificationError):
-            raise CloudError("The provider TLS certificate could not be verified.", "tls") from None
-        if isinstance(cause, socket.gaierror):
-            raise CloudConnectionError("Could not resolve the provider's hostname.", "dns") from None
-        if isinstance(cause, TimeoutError):
-            raise CloudConnectionError("The provider connection timed out.", "timeout") from None
-        raise CloudConnectionError("Could not reach the provider over HTTPS.", "network") from None
+        raise unreachable(exc.reason if isinstance(exc, URLError) else exc) from None
     except (ValueError, UnicodeError):
         raise CloudError("Provider returned invalid JSON.", "bad_json") from None
 
@@ -384,7 +465,8 @@ class Client:
                 break
         return [found[model] for model in sorted(found)]
 
-    def generate(self, model, instruction, text, *, jpeg=None):
+    def generate(self, model, instruction, text, *, jpeg=None, effort=None):
+        """`effort` is how long a reasoning model may think ("none", "low"). None keeps this provider's usual."""
         if not valid_model(model) or (self.provider == "openrouter" and model.startswith("openrouter/")):
             raise CloudError("Select a valid model in Models.")
         protocol = self.spec.protocol
@@ -407,6 +489,10 @@ class Client:
             body = {"model": model, "instructions": instruction, "input": text, "max_output_tokens": 800}
             if protocol == "responses":
                 body["store"] = False
+                if self.provider == "openai" and model.startswith("gpt-6"):
+                    # Hidden reasoning counts toward this limit. At the default effort 800 can run out before any answer.
+                    body["max_output_tokens"] = 2000
+                    body["reasoning"] = {"effort": effort or "low"}
                 if jpeg is not None:
                     body["input"] = [{"role": "user", "content": [
                         {"type": "input_text", "text": text}, {"type": "input_image", "image_url": url}]}]
@@ -451,9 +537,9 @@ class Client:
                     body["reasoning_effort"] = "none"      # one short command; saves time and quota
                     body["temperature"] = 0      # coordinates must not be sampled at random
             if self.provider == "foundry":      # a reasoning model: this field name is required
-                body["max_completion_tokens"] = 2000
+                body["max_completion_tokens"] = {"medium": 5000, "high": 9000}.get(effort, 2000)       # thinking counts too
                 body.pop("max_tokens")
-                body["reasoning_effort"] = "low"
+                body["reasoning_effort"] = effort or "low"
             path = "/inference/v1/chat/completions" if self.provider == "fireworks" else "/chat/completions"
             result = self.request(path, body)
             choices = result.get("choices") or []
@@ -465,7 +551,7 @@ class Client:
         if not answer or len(answer) > 12000:
             blocked = finish in ("SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "RECITATION", "refusal", "content_filter")
             raise CloudError("The provider blocked this request." if blocked else
-                             "The provider returned no complete text response.",
+                             "The model gave no usable answer. Please try again.",
                              "provider_blocked" if blocked else "empty_answer")
         return answer, usage(result, protocol, self.provider)
 
@@ -526,12 +612,211 @@ def write_catalog(provider, base, models):
     tmp.replace(path)
 
 
+# Credentials and payment data, not every word that can appear near them: "the World Bank",
+# "the revolt of 1857" and "pin this tab" are ordinary requests.
 PROTECTED_TEXT = re.compile(
-    r"\b(?:password|passphrase|passcode|otp|2fa|mfa|pin|verification code|one[- ]time|recovery code|"
-    r"authentication|credential|secret|api[- ]?key|token|private key|(?:credit|debit|bank|payment|gift|prepaid|charge|atm|cash|visa|amex|sim|id|identity|insurance|security|store|travel) card|payment|bank|"
-    r"ssn|social security|sign[- ]?in|log[- ]?in)\b|\b(?!19\d{2}\b|20\d{2}\b)\d{4}\b|(?:\d[ -]?){6}|"
+    r"\b(?:password|passphrase|passcode|otp|2fa|mfa|verification code|one[- ]time (?:code|pin)|recovery codes?|"
+    r"authentication (?:code|key)|credentials?|api[- ]?key|private key|secret key|client secret|my secret|secret is|"
+    r"(?:access|api|auth\w*|bearer|login|my|refresh|security|session) token|token is|"
+    r"(?:my|your|our|atm|sim|enter|type|use)(?: the| my| a)? pin|pin (?:number|code|is|\d+)|"
+    r"(?:credit|debit|bank|payment|gift|prepaid|charge|atm|cash|visa|amex|sim|id|identity|insurance|security|store|travel) card|"
+    r"payment (?:details?|methods?|info\w*|page)|(?:make|send|enter|confirm|complete)(?: a| the| my)? payment|"
+    r"(?:my|our|your) bank|bank (?:accounts?|details?|balance|login|transfer|statements?|app)|(?:net|online|internet|mobile) ?banking|"
+    r"(?:open|visit|check|use|go to)(?: \w+){0,3} bank|"
+    r"ssn|social security|(?:sign|log)[- ]?in (?:with|as|using))\b|"
+    r"\b(?:code|pin|otp)\b[^\n]{0,16}\b\d{4,5}\b|\b\d{4,5} (?:to|as) (?:\w+ )?(?:unlock|continue|verify|confirm|log|sign)|"
+    r"(?:\d[ -]?){6}|"
     r"(?:sk-|AIza|ghp_|github_pat_)[A-Za-z0-9_+/=-]{12,}|(?=[A-Za-z0-9_+/=-]*[0-9])(?=[A-Za-z0-9_+/=-]*[A-Z])[A-Za-z0-9_+/=-]{28,}", re.I)
+_DATE = re.compile(r"\b(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4})\b")
+
+
+# ---- What a person says is judged by its meaning, not by single words: "reset my password" may go out, "my password is zebra" may not.
+_TRY = " If I got that wrong, please say it another way."
+WITHHELD = {
+    "empty": "I didn't get any words. Please say it again.",
+    "long": "That was too long for me. Please say it in shorter pieces.",
+    "password": "That sounded like a password. It stays on this PC, so I did nothing with it." + _TRY,
+    "code": "That sounded like a secret number. It stays on this PC, so I did nothing with it." + _TRY,
+    "spelled": "That sounded like something spelled out, maybe a password. It stays on this PC, so I did nothing with it." + _TRY,
+    "card": "That sounded like the number of a bank card or an ID. It stays on this PC, so I did nothing with it." + _TRY}
+_TEENS = dict(zip("ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(), map(str, range(10, 20))))
+_TENS = dict(zip("twenty thirty forty fifty sixty seventy eighty ninety".split(), "23456789"))
+_LEAD = re.compile(r"^(?:(?:hey|ok|okay|so|and|please|freefall|free fall)\b[\s,.!]*)+", re.I)
+_TAIL = re.compile(r"(?:[\s,.!?]*\b(?:please|thanks|thank you|okay))*[\s,.!?]*$", re.I)
+_SUM = re.compile(r"\b(?:calculate|solve|what(?:'s| is)|how much|equals?|times|divided)\b", re.I)
+# Numbers with these words before them are no secrets, however they are read out.
+_HARMLESS = re.compile(r"\b(?:count|call|dial|ring|phone|mobile|whatsapp|text|message|order|invoice|bill|parcel|track(?:ing)?|ticket|booking|flight|train|bus|room|extension|"
+                       r"zip|postal|pages?|rows?|lines?|columns?|chapters?|questions?|numbers|channel|reference|serial|model)\b(?:\W+[\w']+){0,3}\W*$", re.I)
+_WORD = (r"(?:pass[ -]?(?:words?|phrase|code)|passwd|pwd|passwort|kennwort|mot de passe|contrase(?:ñ|n)a|clave|api[ -]?key|(?:secret|private|recovery) key|"
+         r"client secret|secret (?:word|phrase)|security answer|(?:access|api|auth\w*|bearer|login|refresh|security|session) token)")
+_IS = r"(?:is|was|ist|war|lautet|hei(?:ß|ss)t|es|est|equals|(?:should|must|will) be|reads|says|starts with|begins with)"
+_END = r"(?=\W*$|\s*[,.;!?]|\s+(?:and|but|so|or|in|on|at|for|when|if|because|again|twice|correctly|now|anymore|any more|by|since|und|oder|et|y)\b)"
+# What can be said about a password without saying the password.
+_STATE = re.compile(r"\W*(?:(?:already|now|also|still|always|very|not|being|nicht|pas|no)\s+)*(?:(?:too|no longer|at least|the same|supposed|zu|trop|"
+                    r"(?:on|in|under|with|from|near) (?:the|my|a|an|his|her|this|that|your))\s+\w|(?:"
+                    r"wrong|right|correct|incorrect|expired|safe|secure|weak|strong|saved|stored|kept|written|known|working|long enough|strong enough|longer|shorter|stronger|"
+                    r"the problem|lost|empty|missing|needed|required|entered|typed|"
+                    r"rejected|accepted|refused|forgotten|hidden|visible|shown|reset|changed|old|new|short|long|good|unique|different|invalid|valid|gone|unknown|"
+                    r"falsch|richtig|abgelaufen|weg|vergessen|incorrecta?|incorrecto|faux|oubli(?:é|e)|expir(?:é|e)|caducada|mala|olvidada)" + _END + ")", re.I)
+# "password reset", "password on this page": the word belongs to something else.
+_THING = (r"managers?|fields?|box(?:es)?|reset|pages?|prompts?|policy|policies|generators?|hints?|recovery|protect\w*|screen|dialog|window|entry|changed?|length|strength|"
+          r"security|settings?|lists?|files?|links?|vault|app|tab|button|section|safe|hashing|rules?|options?|input|bar|line|import|export")
+_ABOUT = (rf"(?:{_THING}|"
+          r"vergessen|not|for|in|on|at|of|to|from|with|and|or|again|please|now|here|there|too|that|which|when|where|why|how|if|so|because|but|by|as|than|then|the|a|an|i|you|we|they|"
+          r"is|was|are|ist|es|est|isn't|wasn't|does|doesn't|did|didn't|do|don't|has|hasn't|had|have|won't|will|would|must|should|can|cannot|can't|could|may|might|needs?|"
+          r"keeps?|stopped|works?|worked|expired|expires|failed|twice|correctly|wrong|lost|safely|quickly|first|before|after|until|without|into|yet|sollte|nicht|muss|und)\b")
+_NOBODY = r"(?:a|an|the|this|that|it|here|there|what|which|where|who|why|how|when|my|your|not|such|wo|wie|was)"
+_SPOKEN = [re.compile(p, re.I) for p in (
+    # "enter the password hunter2", "my password zebra"
+    rf"(?:^|\b(?:my|the|with|type|enter|use|say|and|user\w*)\s+)(?:new |old |wi-?fi )?{_WORD}\s+(?!{_ABOUT})[^\W_]",
+    rf"\b{_WORD}\s+(?:with\s+)?(?=[\w-]*\d)[\w-]",
+    rf"\b(?:log[ -]?in|sign[ -]?in|user ?name|user|fill in)\b.{{1,40}}?\b{_WORD}\s+(?:with\s+)?(?!{_ABOUT})\w",
+    # "zebra is the password"
+    rf"(?<!\w)(?!{_NOBODY}\s)[\w'#$!@-]+\s+(?:is|was|ist)\s+(?:my|the|our|your|mein|das)\s+(?:new |old |wi-?fi )?{_WORD}(?!\s+{_ABOUT}|s)",
+    rf"\bis\s+(?!{_NOBODY}\s)\S+\s+(?:a |an )?(?:good|strong|safe|secure|weak|bad)\s+{_WORD}(?!\s+{_ABOUT}|s)",
+    rf"\b(?:use|take|set|have|want)\s+(?!(?:it|this|that|something|anything|my \w+|the same)\b)[^,.]{{1,60}}?\s+as\s+(?:my |the |a |our )?(?:new )?{_WORD}\b",
+    rf"\b(?:type|enter|put|write|paste|fill in)\s+(?!(?:it|this|that|something|the cursor|my cursor|the focus|(?:my |the )?{_WORD}|my name|my e-?mail)\b)[^,.]{{1,60}}?\s+"
+    rf"(?:in|into|for|as)\s+(?:my |the |a )?{_WORD}\b(?!s)",
+    rf"\b(?:set|change|make|update|reset)\s+(?:my |the |our )?(?:\w+ )?{_WORD}\s+(?:(?:for|on|at|of)\s+(?:\w+\s+){{1,3}})?to\s+"
+    rf"(?!(?:a|an|the|one|something|anything|be|make|get|new|stronger|another|my|keep|see)\b)\w",
+    r"\b(?:log|sign)[ -]?in\s+(?:with|as|using)\s+[\w.@-]+(?:\s*,|\s+and|\s+slash)\s+(?!(?:google|microsoft|apple|facebook|github|e-?mail|wait|continue|stop)\b)\S+$",
+    r"\b(?:log|sign)[ -]?in\s+(?:with|as|using)\s+[\w.@-]+\s+(?=\S*\d)\S+$",
+    r"\bmy secret (?:is|:)\s*\w")]
+# "my password for the bank is"
+_NAMED = re.compile(rf"(?P<asked>\b(?:what|which|where|how|whether|was|wie|quel\w*|cu(?:á|a)l)\s+)?(?:\b(?:my|the|our|your|mein|das|mon|mi|la)\s+)?(?:[\w-]+\s+)?\b{_WORD}"
+                    rf"(?:\s*[:=]\s*|(?P<gap>(?:\s+(?!(?:when|if|because|and|but|so|while|where|why|how|must|{_IS})\b)[\w'-]+){{0,7}}?)\s+{_IS}\b\s*:?|'s\b|\s+c'est\b)"
+                    r"(?:\s+(?:actually|just|simply|really|currently|going to be)\b)?", re.I)
+_CODE = r"(?:code|pin|otp|tan|passcode|c(?:ó|o)digo|geheimzahl)"
+_PLAIN_CODE = (r"(?:zip|post(?:al)?|area|country|dial\w*|error|exit|status|promo\w*|discount|coupon|voucher|product|"
+               r"item|order|booking|qr|bar|dress|vs|studio|source|colou?r|http|state|building)[ -]?")
+_NUMBER = r"(?<![\w.])\d+(?:[ ,.-]{1,2}\d+)*(?!\w)"
+_CODES = [re.compile(p, re.I) for p in (
+    rf"(?P<plain>\b{_PLAIN_CODE})?\b{_CODE}\b(?:\s+(?:number|now|again)\b)?(?:\s*[:=,]?\s*|'s\s+|\s+(?:to|{_IS})\s*:?\s+)(?P<n>{_NUMBER})",
+    rf"(?P<plain>\b{_PLAIN_CODE})?\b{_CODE}\b(?:\s+[\w']+){{1,8}}?\s+{_IS}\s+(?P<n>{_NUMBER})",
+    rf"(?P<n>{_NUMBER})\W+(?:(?:is|was|as|for|in|into|that's|that is|it's|ist|es)\s+)(?:the |my |your |a |der |mein )?(?P<plain>\b{_PLAIN_CODE})?(?:\w+ )?{_CODE}\b(?! (?:to|that|which|of)\b)",
+    rf"(?P<n>{_NUMBER})\s+(?:to|as)\s+(?:\w+ )?(?:unlock|continue|verify|confirm|log|sign)\b",
+    rf"\b(?:unlock|(?:log|sign)[ -]?in)\b(?:\s+[\w']+){{0,3}}?\s+with\s+(?P<n>{_NUMBER})")]
+_TOKENS = re.compile(r"\b(?:sk-|AIza|ghp_|github_pat_)[\w+/=-]{12,}|"
+                     r"(?<![\w+/=-])(?=[\w+/=-]*\d)(?=[\w+/=-]*[A-Z])(?=[\w+/=-]*[a-z])[A-Za-z0-9_+/=-]{28,}|"
+                     r"\b(?=[a-f]*\d)[0-9a-f]{32,}\b")
+_REQUEST = re.compile(r"(?:open|close|click|scroll|go|stop|cancel|never|switch|show|hide|minimi\w+|maximi\w+|type|write|search|look|find|play|pause|read|tell|send|call|start|"
+                      r"what|which|where|when|who|why|how|is|are|can|could|do|does|please|undo|press|select|wait|help|yes|no|not|forget)\b", re.I)
+
+
+def _luhn(number):
+    return sum(d if i % 2 == 0 else sum(divmod(d * 2, 10)) for i, d in enumerate(map(int, reversed(number)))) % 10 == 0
+
+
+def _numbers(text):
+    """Number words as digits: "double four eight, twenty-nine" becomes "44 8, 29"."""
+    from .spelling import DIGITS
+    digit = "|".join(d for d in DIGITS if d != "null")
+    one = lambda word: DIGITS.get(word.lower(), word)
+    text = re.sub(rf"\b({'|'.join(_TENS)})(?:[ -]({digit}))?\b", lambda m: _TENS[m[1].lower()] + (one(m[2]) if m[2] else "0"), text, flags=re.I)
+    text = re.sub(rf"\b({'|'.join(_TEENS)})\b", lambda m: _TEENS[m[1].lower()], text, flags=re.I)
+    text = re.sub(rf"\b({digit})\b", lambda m: one(m[1]), text, flags=re.I)
+    text = re.sub(r"\b(double|triple) (\d)\b", lambda m: m[2] * (2 if m[1].lower() == "double" else 3), text, flags=re.I)
+    return re.sub(r"(?<=\d)([ ,]+)oh?(?=[ ,]+\d)", r"\g<1>0", text, flags=re.I)
+
+
+CLOCK = re.compile(r"\b(?:(?:[01]?\d|2[0-3])(?::[0-5]\d(?:\s*[ap]\.\s?m\b\.?)?|[. ][0-5]\d\s*[ap]\.\s?m\b\.?)|(?:1[0-2]|0?\d)\s*[ap]\.\s?m\b\.?)", re.I)
+
+
+def _runs(text):
+    """What is read out one after the other: (its kinds, where it begins)."""
+    from .spelling import DIGITS, SYMBOLS, WORDS
+    run, start = "", 0
+    for m in [*re.finditer(r"[\w']+|[@#$€%&*+=\\/|~^<>]", text), None]:
+        word = m[0].lower() if m else ""
+        # n: "kilo", d: one digit, m: a longer number, s: a sign, l: one letter, t: a time of day
+        kind = ("t" if word == "clocktime" else "n" if word in WORDS else "d" if word in DIGITS or word.isdigit() and len(word) == 1 else "m" if word.isdigit() else
+                "s" if word in SYMBOLS and word != "space" or word and not word[0].isalnum() else "l" if len(word) == 1 and word.isalpha() else "")
+        if word in ("capital", "small", "uppercase", "lowercase", "letter", "digit", "double", "triple", "oh") and run:
+            continue
+        if kind == "s" and "n" not in run and _SUM.search(text):
+            kind = ""
+        if kind:
+            start = start if run else m.start()
+            run += kind
+        elif run:
+            yield run, start
+            run = ""
+
+
+def _spelled(text):
+    """Four or more characters read out one after the other."""
+    from .spelling import SYMBOLS
+    text = re.sub(r"\bx[\s-]*rays?\b", "xray", text, flags=re.I)
+    text = re.sub(r"\b([a-z])\s+(?:(?:as|is) (?:in|an?)|for|like)\s+\1[a-z]+\b", r"\1", text, flags=re.I)
+    text = re.sub(r"\ba (?=\d|\w\w)", "", text)      # "a 4 star hotel"
+    for name in sorted(SYMBOLS, key=len, reverse=True):
+        if " " in name:
+            text = re.sub(rf"\b{name}\b", "#", text, flags=re.I)
+    # "2:30 p.m." is four characters to the ear, and no password, unless others stand beside it
+    timed = re.sub(r"(?<=clocktime)\W+I (?=[a-z]{2})", " ", CLOCK.sub("clocktime", text))
+    if all("t" not in run or len(run.replace("t", "")) < 2 for run, _ in _runs(timed)):
+        text = timed
+    for run, start in _runs(text):
+        run = run.replace("t", "")
+        told, plain = len(run) - run.count("s"), re.search("d{4}", run)
+        if (run.count("n") > 1 and len(run) > 3) or (told > 3 and re.search("[nl]", run)) or (plain and not _HARMLESS.search(text[:start])):
+            return True
+    return False
+
+
+def _secret(text):
+    """What kind of secret this is, a key of WITHHELD, or ""."""
+    text = _TAIL.sub("", _LEAD.sub("", text.replace("’", "'").strip()))
+    mixed = any(all(re.search(p, t.strip("!?")) for p in (r"\d", "[A-Za-z]", "[#$!%&*?^]")) and not re.search(r"://|\.", t) for t in text.split())     # "S0mmer!24"
+    if mixed or _TOKENS.search(text) or any(p.search(text) for p in _SPOKEN):
+        return "password"
+    for m in _NAMED.finditer(text):
+        rest = text[m.end():]
+        if not (m["asked"] and not rest.strip()) and not _STATE.match(rest) and not re.match(r"\W*(?:what|where|why|how)\b", rest, re.I) \
+                and not re.match(rf"\s*(?:{_THING})\b", m["gap"] or "", re.I):
+            return "password"
+    said = re.sub(r"\b(?:[01]?\d|2[0-3]):[0-5]\d\b", " x ", _DATE.sub(" x ", _numbers(text)))
+    private = re.search(r"\b(?:social security|ssn|aadhaar|passport)\b(?:\W+\w+){0,4}?\W+\d(?:[ -]?\d){5,}|"
+                        r"\b(?:cvv|cvc|security code)\b(?:\W+\w+){0,2}?\W+\d{3,4}\b", said, re.I)
+    card = re.search(r"\b(?:card|visa|mastercard|american express|amex)\b", said, re.I)
+    for m in re.finditer(_NUMBER, said):
+        number = re.sub(r"\D", "", m[0])
+        fours = re.match(r"[2-6]\d{3}([ -])\d{4}\1\d{4}\1\d{4}\b", m[0])
+        if fours or 13 <= len(number) <= 19 and (card or number[0] in "23456" and _luhn(number) and not _HARMLESS.search(said[:m.start()])):
+            return "card"
+    if private:
+        return "card"
+    for pattern in _CODES:
+        for m in pattern.finditer(said):
+            plural = re.match(r" (?!(?:is|was|as|this|thanks|yes|has)\b)[a-z]{2,}s\b", said[m.end("n"):], re.I)
+            verb = re.match(r"pin (?:19|20)\d\d \w", said, re.I)
+            if 4 <= len(re.sub(r"\D", "", m["n"])) <= 8 and not m.groupdict().get("plain") and not plural and not verb:
+                return "code"
+    alone = re.fullmatch(rf"(?:(?:it's|it is|that's|and)\s+|(?P<typed>(?:type|enter|use|(?:the |my )?number is|it says)\s+))?(?P<n>{_NUMBER})", said, re.I)
+    if alone:
+        number = re.sub(r"\D", "", alone["n"])
+        if (len(number) == 6 if alone["typed"] else 4 <= len(number) <= 8) and not number.endswith("00") and not re.fullmatch(r"(?:1[5-9]|20)\d\d", number):
+            return "code"
+    return "spelled" if _spelled(text) else ""
+
+
+def withheld(text, before=""):
+    """"" when these words may leave this PC, else the sentence that says why they do not.
+
+    `before` is what was heard just before: a pause cuts "my password is … zebra" in two."""
+    text = text.strip()
+    if not text or len(text) > 4000:
+        return WITHHELD["long" if text else "empty"]
+    kind = _secret(text)
+    if not kind and before:
+        from .spelling import characters
+        before = before.strip(" .,!?")[-300:]
+        told, unknown = characters(_numbers(text))
+        asked_for = re.search(rf"\b(?:{_WORD}|{_CODE})\b(?:\s+[\w']+){{0,7}}?(?:\s+{_IS}|\s*:)$", before, re.I)
+        if told and not unknown or asked_for and not _REQUEST.match(text):
+            kind = _secret(before + (" " if asked_for else ", ") + text)
+    return WITHHELD.get(kind, "")
 
 
 def permits_text(text):
-    return 0 < len(text) <= 4000 and not PROTECTED_TEXT.search(text)
+    return not withheld(text)

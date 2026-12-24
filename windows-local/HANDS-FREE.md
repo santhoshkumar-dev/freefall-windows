@@ -1,0 +1,133 @@
+# Using Freefall with your voice only
+
+Freefall listens, does what you ask on your computer, looks whether it worked, and tells you. You need no mouse and no keyboard.
+Speak normally. You do not have to learn the sentences below, but the ones in the tables always work, also without internet.
+
+## The first start
+
+Somebody has to start Freefall once with `Start.bat`. Then it talks to you: it asks whether it may set everything up with you, whether it may
+send what is needed to the model that plans your tasks, and whether it should start by itself when you sign in to Windows.
+Answer aloud. If the key for the model is missing, a helper has to enter it once. Never read a key aloud.
+
+Later you can say "set up hands-free" to go through it again.
+
+## The most important words
+
+| Say | What happens |
+|---|---|
+| stop | Everything stops at once. |
+| wait / continue | Pause, and go on. |
+| undo that | Takes back the last change in the app in front. |
+| what are you doing | Freefall tells you what it is working on. |
+| what did you do | The last steps, and whether each one worked. |
+| say that again | Repeats the last answer. |
+| help / what can I say | Examples that fit the app in front. |
+| show all commands | The whole list. |
+| go to sleep | It stops acting on what it hears. |
+| Freefall, wake up | It listens again. |
+| restart Freefall | It starts itself again. That takes a few seconds. |
+
+## Everyday requests
+
+Say what you want in your own words, also several things at once:
+
+- "Open my mail."
+- "Search the web for train times to Chennai and tell me the first one."
+- "Add milk and bread to the shopping list."
+- "No, not milk, oat milk." You can correct it while it works.
+- "Then write that down in a note."
+
+When something can be meant in two ways, Freefall asks. Just answer.
+
+## Clicking and scrolling
+
+| Say | What happens |
+|---|---|
+| click Save | Clicks the thing with that name. When there are several, each gets a number. |
+| show numbers, then "seven" | Everything that can be clicked gets a number. |
+| show grid, then "five", "three", "click" | For things without a name. Each number makes the grid smaller. |
+| scroll down / start scrolling / faster / stop | One page, or on and on. |
+| drag the photo to Documents | Drags one thing onto another. |
+| hold shift … release shift | Keeps a key held for what you say next. |
+
+## Writing
+
+| Say | What happens |
+|---|---|
+| type hello Asha | Writes just that. |
+| write this into my note: … | Writes it into the field with that name. |
+| start dictation … stop dictation | Writes everything you say. |
+| new line, new paragraph, comma, full stop | While you dictate. |
+| scratch that | Removes the last phrase. |
+| replace tea with milk | Changes a word. |
+| correct Meyer | Selects it, then say or spell it again. |
+| spell that | Letter by letter: "mike, alpha, india". |
+
+While you dictate, begin a command with "Freefall": "Freefall, save it".
+
+## Passwords and signing in
+
+| Say | What happens |
+|---|---|
+| save a login | Freefall asks for the user name and the password. You spell the password. |
+| log me in | Fills in the saved login on the page it belongs to, and signs in. |
+| make a new password | Makes a strong one and saves it. |
+| read in the code | For the six digits that a site sends you. |
+
+What you say then is recognised on this PC. It is not shown, not written to a log and not sent to a model. The logins are stored encrypted for
+your Windows account. Freefall fills a password only on the site it was saved for. Do not say a password at any other time.
+
+People near you can hear a password that you spell. Let Freefall make one, or use a passkey where the site offers it.
+
+## What Freefall remembers
+
+| Say | What happens |
+|---|---|
+| remember that my doctor is Dr. Rao | It is kept on this PC. When you ask for something that has to do with it, it is sent along. |
+| what do you know about me | Reads it out. |
+| forget my doctor / forget everything | Deletes it. |
+| when I say crunch time, open the calculator | Your own command. |
+| add the word Kaveen | A name it should recognise. |
+
+## Changing how it behaves
+
+| Say | What happens |
+|---|---|
+| speak slower / faster / louder / softer / less / more | The voice. |
+| wait longer / wait less | How long it waits when you pause. |
+| larger captions / captions at the top | The text on the screen. |
+| Freefall settings | Reads out the pages. Say a name, "read it", "turn off …" or "close". |
+| start with Windows | Freefall starts when you sign in. |
+| check my sign-in | Tells you whether you can sign in to Windows without hands. |
+
+A change of the voice that you do not confirm goes back by itself, so that you are never left without it.
+
+## Questions before something serious
+
+Freefall asks before it sends, buys, pays, deletes for good, publishes, installs or gives a permission.
+
+- For sending, "yes" is enough.
+- For paying, buying, deleting for good, publishing, allowing and shutting down, name it: "yes, pay" or "yes, delete it".
+- "No", silence for five minutes, or anything unclear means no.
+- You can change it instead: "No, send it to Noor."
+
+## When something goes wrong
+
+| What you notice | What to do |
+|---|---|
+| It did not understand you | Say it again, a little slower. Begin with "Freefall" when others are talking too. |
+| It always gets a name wrong | "Add the word …", then spell it. |
+| It does the wrong thing | "Stop", then say what you want instead. |
+| It can not find a button | "Show numbers", or "show grid". |
+| "I can't reach the internet" | Opening, clicking by name, numbers, scrolling, typing, dictation and volume still work. Say "try again" later. |
+| "I can't hear you right now" | The microphone is off or unplugged. It goes on by itself when it is back. |
+| "Windows shows a screen that I can't touch" | See below. |
+| It crashed | It starts again by itself and tells you what was interrupted. It never repeats that on its own. |
+
+## What Freefall can not do
+
+- **The lock screen and the Windows sign-in.** Windows lets no program in there. Set up Windows Hello with your face, then no key is needed.
+- **The dark screen that asks "Do you want to allow this app to make changes?"** For the same reason. Freefall tells you that it is there and waits.
+- **Tests that ask whether you are a human.** It does not solve them.
+- **Windows of programs that run as administrator.** Clicks do not arrive there. Freefall says so.
+- **Codes with one box for each digit**, and saved logins in browsers other than Edge have not been tested.

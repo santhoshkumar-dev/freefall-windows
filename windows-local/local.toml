@@ -12,3 +12,4 @@ log_sessions = false
 [base_urls]
 openai-compatible = "http://127.0.0.1:8080/v1"
 whisper-local = "http://127.0.0.1:8178/v1"
+

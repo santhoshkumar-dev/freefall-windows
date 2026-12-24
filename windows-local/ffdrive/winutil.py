@@ -34,6 +34,7 @@ user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintyp
 user32.GetForegroundWindow.restype = wintypes.HWND
 user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
 user32.GetAncestor.restype = wintypes.HWND
+user32.GetWindow.restype = wintypes.HWND
 user32.SendMessageTimeoutW.argtypes = [
     wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM, wintypes.UINT, wintypes.UINT,
     ctypes.POINTER(ctypes.c_size_t)]
@@ -153,6 +154,9 @@ def info(hwnd) -> Window | None:
     return Window(int(hwnd), _text(hwnd), _class(hwnd), pid, exe_of(pid), window_rect(hwnd))
 
 
+HIDDEN: set[int] = set()     # windows a benchmark must not see or touch. Always empty in ordinary use
+
+
 def top_windows() -> list[Window]:
     """Visible, uncloaked, titled top-level windows in Z order (front first)."""
     found: list[Window] = []
@@ -160,7 +164,7 @@ def top_windows() -> list[Window]:
     def cb(hwnd, _):
         if not user32.IsWindowVisible(hwnd) or _cloaked(hwnd):
             return True
-        if user32.GetWindow(hwnd, 4):  # GW_OWNER: skip owned tool windows
+        if user32.GetWindow(hwnd, 4) or hwnd in HIDDEN:  # GW_OWNER: skip owned tool windows
             return True
         title = _text(hwnd)
         if not title:
@@ -176,7 +180,8 @@ def top_windows() -> list[Window]:
 
 def foreground() -> Window | None:
     h = user32.GetForegroundWindow()
-    return info(user32.GetAncestor(h, GA_ROOT) or h) if h else None
+    h = h and user32.GetAncestor(h, GA_ROOT) or h
+    return info(h) if h and h not in HIDDEN else None
 
 
 def windows_of(exe: str) -> list[Window]:
@@ -184,6 +189,14 @@ def windows_of(exe: str) -> list[Window]:
     if not exe.endswith(".exe"):
         exe += ".exe"
     return [w for w in top_windows() if w.exe == exe]
+
+
+def last_used(wins: list[Window]) -> Window | None:
+    """The window a person means by an app's name: the one in front, else the one used last.
+    `wins` is in Z order (front first). Minimised and sign-in windows are the last choice."""
+    front = user32.GetForegroundWindow()
+    return min(wins, key=lambda w: (w.hwnd != front, bool(AUTH_TITLE.search(w.title)), bool(user32.IsIconic(w.hwnd))),
+               default=None)
 
 
 # --- input (tagged so the Esc/takeover hook knows it is ours) -----------------
@@ -325,14 +338,71 @@ def left_click() -> bool:
     return _send(items[1:]) and ok
 
 
-def key_tap(vk: int, *, up_only: bool = False) -> None:
-    scan = user32.MapVirtualKeyW(vk, 0) & 0xFF
+def _button(flag: int) -> bool:
+    i = _INPUT()
+    i.type = INPUT_MOUSE
+    i.mi = _MI(0, 0, 0, flag, 0, OUR_TAG)
+    return _send([i])
+
+
+def right_click() -> bool:
+    ok = _button(0x0008)
+    time.sleep(0.04)
+    return _button(0x0010) and ok
+
+
+def drag(start, end, should_stop=None) -> bool:
+    """Press at one place, move to another, let go. The button is released whatever happens."""
+    if not glide(*start, should_stop=should_stop):
+        return False
+    _button(0x0002)
+    try:
+        time.sleep(.12)
+        near = start[0] + (8 if end[0] >= start[0] else -8), start[1] + (8 if end[1] >= start[1] else -8)
+        moved = glide(*near, should_stop=should_stop) and glide(*end, speed_px_s=1200, min_s=.35, max_s=1.2, should_stop=should_stop)
+        time.sleep(.15)             # a list needs a moment to show where it would drop
+        return moved
+    finally:
+        _button(0x0004)
+
+
+def dialog_folder(front: Window) -> str:
+    """The folder that an open or save dialog of Windows shows, "" without one. It stands behind "Address: "."""
+    found: list[str] = []
+
+    def cb(hwnd, _):
+        if _class(hwnd) == "ToolbarWindow32" and ": " in (text := _text(hwnd)):
+            found.append(text.split(": ", 1)[1])
+        return True
+    for box in [w for w in (front, *popups(front)) if w.cls == "#32770"]:
+        user32.EnumChildWindows(box.hwnd, WNDENUMPROC(cb), 0)
+    return found[0].rstrip("\\").rsplit("\\", 1)[-1] if found else ""
+
+
+def popups(front: Window) -> list[Window]:
+    """Menus, lists and small windows that `front` has opened, front first."""
+    found: list[Window] = []
+
+    def cb(hwnd, _):
+        if hwnd != front.hwnd and user32.IsWindowVisible(hwnd) and pid_of(hwnd) == front.pid and not _cloaked(hwnd) and hwnd not in HIDDEN:
+            w = Window(int(hwnd), _text(hwnd), _class(hwnd), front.pid, front.exe, window_rect(hwnd))
+            if w.rect[2] - w.rect[0] > 20 and w.rect[3] - w.rect[1] > 12 and "tooltip" not in w.cls.lower() and part_of(w, front):
+                found.append(w)
+        return True
+
+    user32.EnumWindows(WNDENUMPROC(cb), 0)
+    return found
+
+
+def _key(vk: int, up: bool) -> _INPUT:
     ext = KEYEVENTF_EXTENDEDKEY if vk in (0x25, 0x26, 0x27, 0x28, 0x2E, 0x24, 0x23, 0x21, 0x22, 0x5B, 0x5C) else 0
-    items = []
-    if not up_only:
-        d = _INPUT(); d.type = INPUT_KEYBOARD; d.ki = _KI(vk, scan, ext, 0, OUR_TAG); items.append(d)
-    u = _INPUT(); u.type = INPUT_KEYBOARD; u.ki = _KI(vk, scan, ext | KEYEVENTF_KEYUP, 0, OUR_TAG); items.append(u)
-    _send(items)
+    item = _INPUT(); item.type = INPUT_KEYBOARD
+    item.ki = _KI(vk, user32.MapVirtualKeyW(vk, 0) & 0xFF, ext | (KEYEVENTF_KEYUP if up else 0), 0, OUR_TAG)
+    return item
+
+
+def key_tap(vk: int, *, up_only: bool = False) -> None:
+    _send([_key(vk, up) for up in ((True,) if up_only else (False, True))])
 
 
 def release_modifiers() -> None:
@@ -366,8 +436,9 @@ def focus(hwnd: int, timeout: float = 2.0) -> bool:
         if _is_front(hwnd) and not user32.IsIconic(hwnd):
             return True
         attempt += 1
-        # A tagged Alt tap gives this process the right to set the foreground window.
-        key_tap(0x12)
+        # A tagged Alt tap gives this process the right to set the foreground window. The key without a meaning
+        # in between keeps Alt from opening the menu of the window that is left: it would take the next text typed there.
+        _send([_key(0x12, False), _key(0xE8, False), _key(0xE8, True), _key(0x12, True)])
         if attempt > 1:
             # Fallback: share input state with the current foreground thread for one call.
             fg = user32.GetForegroundWindow()
@@ -413,6 +484,19 @@ def window_at(x: int, y: int) -> Window | None:
     if not h:
         return None
     return info(user32.GetAncestor(h, GA_ROOT) or h)
+
+
+def part_of(under: Window | None, front: Window) -> bool:
+    """The window at a point is `front`, or a menu or list that `front` has opened."""
+    if not under or under.hwnd == front.hwnd:
+        return bool(under)
+    if under.pid != front.pid:
+        return False
+    owner = user32.GetWindow(under.hwnd, 4)
+    if owner:
+        return (user32.GetAncestor(owner, GA_ROOT) or owner) == front.hwnd
+    style = user32.GetWindowLongW(under.hwnd, -16) & 0xFFFFFFFF
+    return bool(style & 0x80000000) and style & 0x00C00000 != 0x00C00000 and not under.title     # a popup without a title bar
 
 
 def monitor_rect_for(hwnd: int) -> tuple[int, int, int, int]:
@@ -468,6 +552,52 @@ import re as _re
 AUTH_TITLE = _re.compile(
     r"\b(sign[\s-]?in|log[\s-]?in|password|passcode|verify (it'?s|that it'?s) you|two[- ]step|2-?step|"
     r"authenticat\w*|credential\w*|windows security|user account control|payment details|enter payment|card details|security dialog)\b", _re.I)
+
+
+# Codes that Windows gives no key. Some programs press one now and then to look busy or to get the focus.
+EMPTY_KEYS = {0x07, 0x0A, 0x0B, 0x0E, 0x0F, *range(0x3A, 0x41), 0x5E, *range(0x88, 0x90), *range(0x97, 0xA0), 0xB8, 0xB9, 0xE0, 0xE8, 0xFC}
+
+
+def ignore_empty_keys():
+    """Such a key from a program is not the person taking over. Every real key still is, and so is every key with a meaning, whoever sends it."""
+    from freefall.act import interrupt_win as hook
+    if hasattr(hook.key_event, "all"):
+        return
+    every = hook.key_event
+
+    def key_event(wparam, info):
+        return None if info.flags & 0x10 and info.vkCode in EMPTY_KEYS else every(wparam, info)
+    key_event.all = every
+    hook.key_event = key_event
+
+
+HANGS = 30       # seconds an app may be silent, as while it saves something big
+
+
+def answers(hwnd, ms=300) -> bool:
+    """Whether the app reacts at all. Windows itself calls it "not responding" only after five seconds."""
+    out = ctypes.c_size_t()
+    ctypes.set_last_error(0)
+    if user32.SendMessageTimeoutW(hwnd, 0, 0, 0, SMTO_ABORTIFHUNG, ms, ctypes.byref(out)):
+        return True
+    return ctypes.get_last_error() != 1460 and not user32.IsHungAppWindow(hwnd)
+
+
+def wait_for_app(hwnd, stopped, told) -> bool:
+    """False when it still does not answer after HANGS seconds. `told` is called once, when there is something to wait for."""
+    since = None
+    while not answers(hwnd):
+        if since is None:
+            since = time.monotonic()
+            told()
+        if stopped() or time.monotonic() > since + HANGS:
+            return False
+        time.sleep(.1)
+    # Windows shows a picture of a silent app in a window of its own, class “Ghost”, and takes a moment to give the real one back.
+    end = time.monotonic() + 4
+    while since is not None and time.monotonic() < end and not stopped() and _class(user32.GetForegroundWindow()) == "Ghost":
+        time.sleep(.1)
+    return True
 
 
 def protected_reason(w: Window | None) -> str | None:

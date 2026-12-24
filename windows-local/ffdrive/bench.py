@@ -111,6 +111,7 @@ class Config:
         self.reserve_calls = raw.get("reserve_calls", 0)
         self.pids = set(raw["pids"])
         self.titles = tuple(raw["titles"])
+        self.hidden = set(raw.get("hidden", ()))        # the person's own windows, when the test uses several apps
         self.keyboard = raw.get("keyboard") is True
         # Where this run's log goes, and the isolated browser profile for shortcut launches.
         self.logs = Path(raw["logs"]) if raw.get("logs") else None
@@ -136,7 +137,9 @@ class Config:
         return dict(case=self.case, seed=self.seed, repeat=self.repeat, session=self.session, lane=self.lane, run=self.run)
 
     def window_allowed(self, win):
-        """The foreground must be the runner's own process and carry a fixture title."""
+        """The foreground must be the runner's own process and carry a fixture title, or be no window of the person's."""
+        if self.hidden:
+            return bool(win and win.hwnd not in self.hidden)
         return bool(win and win.pid in self.pids and any(t in win.title for t in self.titles))
 
     def save(self, name, data):

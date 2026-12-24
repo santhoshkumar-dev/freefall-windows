@@ -1,6 +1,7 @@
 """Windows UI Automation client. No generated interop library or global desktop tree."""
 import ctypes as c
 from ctypes import wintypes as w
+import re
 import time
 import uuid
 from contextlib import contextmanager
@@ -60,9 +61,9 @@ def runtime_id(el):
         aut.SafeArrayDestroy(array)
 
 
-def prop(el, number):
+def prop(el, number, cached=False):
     val = VARIANT()
-    call(el,10,(I,P),number,c.byref(val))
+    call(el,12 if cached else 10,(I,P),number,c.byref(val))
     try:
         if val.vt == 5:
             return c.c_double.from_address(c.addressof(val)+VARIANT.val.offset).value
@@ -71,7 +72,7 @@ def prop(el, number):
         if val.vt == 11:
             return bool(val.val & 0xffff)
         if val.vt == 8 and val.val:
-            return c.wstring_at(val.val, min(200, aut.SysStringLen(P(val.val))))
+            return c.wstring_at(val.val, min(20000 if number == 30045 else 200, aut.SysStringLen(P(val.val))))
         if val.vt==0x2005 and number==30001:
             array = P(val.val)
             raw = P()
@@ -89,16 +90,24 @@ def prop(el, number):
         aut.VariantClear(c.byref(val))
 
 
+ANSWER = 2500           # milliseconds that an app has for one answer
+
+
 @contextmanager
 def session(hwnd):
     result = ole.CoInitializeEx(None,0)
     engine = P()
     root = walker = None
     try:
-        cls = uuid.UUID("ff48dba4-60ef-4201-aa87-54103eef594e").bytes_le
-        iid = uuid.UUID("30cbe57d-d9d0-452a-ab13-7ac5ac4825ee").bytes_le
+        # CUIAutomation8 as IUIAutomation2, whose time limits can be set. An app that does not answer blocks a call for 20 s otherwise.
+        cls = uuid.UUID("e22ad333-b25f-460c-83d0-0581107395c9").bytes_le
+        iid = uuid.UUID("34723aff-0c9d-49d0-9896-7ab52df8cd8a").bytes_le
         if ole.CoCreateInstance(cls,None,1,iid,c.byref(engine)):
             raise OSError("UI Automation unavailable")
+        # AutoSetFocus off: to get the focus Windows presses an invisible key itself, and Freefall would take that for the user's hand.
+        call(engine,59,(I,),0)
+        call(engine,61,(c.c_uint32,),1000)      # ConnectionTimeout
+        call(engine,63,(c.c_uint32,),ANSWER)    # TransactionTimeout
         root = interface(engine,6,(P,),hwnd)
         walker = interface(engine,14)
         if not root or not walker:
@@ -170,7 +179,6 @@ def inspect(win, *, table=False, timeout=1.25, visit=None, documents=False, chro
                             container=runtime
                         if name and role not in FIELDS:
                             path=(*path[-4:],(kind,name[:80],runtime))
-                        import re
                         m=re.fullmatch(r"(?:address|location|path)(?: bar)?\s*:\s*(.+)",name,re.I)
                         if m and kind in (50021,50004,50003,50033) and layer is None:
                             entry["location"]=m[1]
@@ -196,6 +204,246 @@ def inspect(win, *, table=False, timeout=1.25, visit=None, documents=False, chro
             return False
         found = walk(root,0)
     return protected, entries, found
+
+
+STATES = dict(value=30045,togglable=30041,toggle=30086,focused=30008,expanded=30070,readonly=30046,help=30013,id=30011)
+
+
+def on_screen(win, limit=6000, states=False):
+    """Name, type and place of every control on screen, read in one call from the app.
+
+    The app filters out scrolled-away controls itself. A password field is returned without its name.
+    With `states` also what a control holds and whether it is on, open or has the cursor. Then password
+    fields are left out by the app itself, so nothing in them is ever read."""
+    wanted = (30005,30001,30003,30010,30019,30079,30002,*(STATES.values() if states else ()))
+    rows = []
+    with session(win.hwnd) as (root, _, engine):
+        if prop(root,30002) != win.pid:
+            raise OSError("Accessibility identity changed")
+        cache = interface(engine,20)
+        query = found = seen = public = None
+        try:
+            for number in wanted:
+                call(cache,3,(I,),number)
+            query = interface(engine,23,(I,VARIANT),30022,VARIANT(vt=11,val=0))
+            if states:
+                seen, public = query, interface(engine,23,(I,VARIANT),30019,VARIANT(vt=11,val=0))
+                query = None
+                query = interface(engine,25,(P,P),seen,public)
+            found = interface(root,8,(I,P,P),4,query,cache)
+            count = I()
+            call(found,3,(P,),c.byref(count))
+            for n in range(min(count.value,limit)):
+                el = interface(found,4,(I,),n)
+                try:
+                    rect = prop(el,30001,True)
+                    if not rect or min(rect[2:])<=0:
+                        continue
+                    protected = prop(el,30019,True) is not False
+                    row = dict(title="" if protected else prop(el,30005,True) or "",kind=prop(el,30003,True),rect=rect,
+                               enabled=prop(el,30010,True) is True and not protected,selected=prop(el,30079,True) is True)
+                    if states:
+                        row.update((name, None if protected else prop(el,number,True)) for name,number in STATES.items())
+                    rows.append(row)
+                finally:
+                    release(el)
+        finally:
+            for ptr in (found,query,seen,public,cache):
+                release(ptr)
+    return rows
+
+
+def _document(el, limit):
+    """Text of one element through its text pattern, or None when it has none."""
+    unknown = P(interface(el,16,(I,),10014))
+    if not unknown:
+        return None
+    pattern = whole = None
+    try:
+        pattern = interface(unknown,0,(P,),uuid.UUID("32eba289-3583-42c9-9c59-3b6d9a1e9b6a").bytes_le)
+        whole = interface(pattern,7)
+        raw = P(interface(whole,12,(I,),limit))
+        if not raw:
+            return ""
+        try:
+            return c.wstring_at(raw.value, aut.SysStringLen(raw)).replace("\ufffc"," ").replace("\r\n","\n").replace("\r","\n")
+        finally:
+            aut.SysFreeString(raw)
+    finally:
+        for ptr in (whole,pattern,unknown):
+            release(ptr)
+
+
+def within(el, win):
+    """The control belongs to this window's app. Many apps show a web page of a second process inside their window."""
+    pid = prop(el,30002)
+    return pid==win.pid or (wu.exe_of(pid)=="msedgewebview2.exe" and wu.user32.GetForegroundWindow()==win.hwnd)
+
+
+def focused_text(win, limit=20000):
+    """(role, text) of the field with the cursor. None without one, for a password, or in another app."""
+    with session(win.hwnd) as (_, _, engine):
+        field = P(interface(engine,8))
+        try:
+            if not field or not within(field,win) or prop(field,30019) is not False:
+                return None
+            role = ROLES.get(prop(field,30003),"other")
+            if role not in FIELDS or prop(field,30010) is not True:
+                return None
+            content = _document(field,limit)
+            return role, prop(field,30045) or "" if content is None else content
+        finally:
+            release(field)
+
+
+def focus_name(win):
+    """What the keyboard goes to: ("field", "cell", "button" or "secret", its name). ("", "") when it is nothing in particular."""
+    with session(win.hwnd) as (_, _, engine):
+        el = P(interface(engine,8))
+        try:
+            if not el or not within(el,win):
+                return "", ""
+            if prop(el,30019) is not False:
+                return "secret", ""
+            kind, name = prop(el,30003), " ".join((prop(el,30005) or "").split())
+            if kind in (50032,50033) or (kind==50030 and (wu._class(win.hwnd)=="Chrome_WidgetWin_1" or prop(el,30002)!=win.pid)):
+                return "", ""           # a window or a whole web page
+            if ROLES.get(kind) in FIELDS:
+                # A field without a name says by its hint, or its name in the code, what belongs into it.
+                return "field", name or " ".join((prop(el,30013) or re.sub(r"(?<=[a-z])(?=[A-Z])|[_.-]+"," ",prop(el,30011) or "")).split())[:80]
+            return "cell" if kind==50029 and prop(el,30043) is True else "button", name
+        finally:
+            release(el)
+
+
+def _text_pattern(el):
+    unknown = P(interface(el,16,(I,),10014))
+    if not unknown:
+        return None
+    try:
+        return interface(unknown,0,(P,),uuid.UUID("32eba289-3583-42c9-9c59-3b6d9a1e9b6a").bytes_le)
+    finally:
+        release(unknown)
+
+
+def _find(el, words, act):
+    """Look for words in the text of one control, then act(range). False when they are not there."""
+    pattern = _text_pattern(el)
+    whole = found = None
+    try:
+        if not pattern:
+            return False
+        whole = interface(pattern,7)
+        aut.SysAllocString.restype = P
+        raw = P(aut.SysAllocString(c.c_wchar_p(words)))
+        try:
+            found = interface(whole,8,(P,I,I),raw,0,1)
+        finally:
+            aut.SysFreeString(raw)
+        if not found:
+            return False
+        act(found)
+        return True
+    finally:
+        for ptr in (found,whole,pattern):
+            release(ptr)
+
+
+def mark(win, words):
+    """Select these words in the text with the cursor, as a person does with the mouse."""
+    with session(win.hwnd) as (_, _, engine):
+        el = P(interface(engine,8))
+        try:
+            if not el or not within(el,win) or prop(el,30019) is not False:
+                return False
+
+            def select(found):
+                call(found,16)
+                call(found,19,(I,),0)       # and bring them into view
+            return any(_find(el,part,select) for part in dict.fromkeys((words, words.strip(), words.strip(" .,!?\"'"))) if part)
+        finally:
+            release(el)
+
+
+def reveal(win, words, limit=4000):
+    """Scroll to the control or the text that says these words, also when it is far down the page. Its name, or ""."""
+    want = " ".join(re.sub(r"[\W_]+"," ",words.casefold()).split())
+    if not want:
+        return ""
+    with session(win.hwnd) as (root, _, engine):
+        cache = interface(engine,20)
+        query = found = None
+        try:
+            for number in (30005,30003,30001,30022,30035):
+                call(cache,3,(I,),number)
+            query = interface(engine,23,(I,VARIANT),30019,VARIANT(vt=11,val=0))
+            found = interface(root,8,(I,P,P),4,query,cache)
+            count, best = I(), None
+            call(found,3,(P,),c.byref(count))
+            for n in range(min(count.value,limit)):
+                el = interface(found,4,(I,),n)
+                try:
+                    title = prop(el,30005,True) or ""
+                    have = " ".join(re.sub(r"[\W_]+"," ",title.casefold()).split())
+                    if not have or prop(el,30003,True) in (50032,50033,50030) or prop(el,30035,True) is not True:
+                        continue
+                    share = len(set(want.split()) & set(have.split())) / len(set(want.split()))
+                    fit = 4 if have==want else 3 if have.startswith(want) else 2 if want in have else share if share>=.75 else 0
+                    if fit and (best is None or (fit,-len(have)) > best[0]):
+                        best = (fit,-len(have)), n, title
+                finally:
+                    release(el)
+            if best:
+                el = interface(found,4,(I,),best[1])
+                pattern = None
+                try:
+                    pattern = interface(el,16,(I,),10017)
+                    if pattern:
+                        call(pattern,3)
+                        return best[2]
+                finally:
+                    release(pattern)
+                    release(el)
+            # A plain text has no parts with names. Look into the text itself.
+            for kind in (50030,50004):
+                ask = interface(engine,23,(I,VARIANT),30003,VARIANT(vt=3,val=kind))
+                el = None
+                try:
+                    el = P(interface(root,5,(I,P),4,ask))
+                    if el and prop(el,30019) is False and _find(el,words,lambda part: call(part,19,(I,),1)):
+                        return words
+                finally:
+                    release(el)
+                    release(ask)
+            return ""
+        finally:
+            for ptr in (found,query,cache):
+                release(ptr)
+
+
+def text(win, limit=20000):
+    """The page or document in a window as plain text, from the app itself. "" when it offers none."""
+    with session(win.hwnd) as (root, _, engine):
+        if prop(root,30002) != win.pid:
+            raise OSError("Accessibility identity changed")
+        query = interface(engine,23,(I,VARIANT),30003,VARIANT(vt=3,val=50030))     # documents
+        found = None
+        best, size = None, 0
+        try:
+            found = interface(root,6,(I,P),4,query)
+            count = I()
+            call(found,3,(P,),c.byref(count))
+            for n in range(min(count.value,60)):
+                el = interface(found,4,(I,),n)
+                rect = prop(el,30001)
+                area = rect[2]*rect[3] if rect and prop(el,30022) is False and prop(el,30019) is False else 0
+                if area > size:
+                    el, best, size = best, el, area
+                release(el)
+            return _document(best,limit) or "" if best else ""
+        finally:
+            for ptr in (best,found,query):
+                release(ptr)
 
 
 def masks(win):

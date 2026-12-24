@@ -226,13 +226,10 @@ def launch_app(name: str) -> tuple[bool, str, str]:
         wins = wu.windows_of(owner)
         if owner=="explorer.exe":
             wins=[w for w in wins if w.cls in ("CabinetWClass","ExploreWClass")]
-        if len(wins)>1:
-            wins=[w for w in wins if w.hwnd==wu.user32.GetForegroundWindow()]
-            if not wins:
-                return False,"Which open window should I use?",owner
         if wins:
-            ok = wu.focus(wins[0].hwnd)
-            return ok, (f"switched to {wins[0].app}" if ok else f"{wins[0].app} is open but would not come forward"), owner
+            w = wu.last_used(wins)
+            ok = wu.focus(w.hwnd)
+            return ok, (f"switched to {w.app}" if ok else f"{w.app} is open but would not come forward"), owner
     if kind == "exe":
         ok = wu.shell_open(target)
     else:

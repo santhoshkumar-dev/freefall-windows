@@ -13,10 +13,15 @@ class Caption(QWidget):
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.face=QFont("Segoe UI Variable")
-        self.face.setPixelSize(15)
+        self.tune()
         self.lines=[]
         self.anchor=None
         self.dismiss=QTimer(self,singleShot=True,timeout=self.clear)
+
+    def tune(self,size=15,place="pointer"):
+        """How large, and where: "pointer", "top" or "bottom"."""
+        self.face.setPixelSize(size)
+        self.place=place
 
     def clear(self):
         self.dismiss.stop()
@@ -24,8 +29,10 @@ class Caption(QWidget):
         self.anchor=None
 
     def present(self,text,finished=False):
-        text=" ".join(text.split())
-        if not text:
+        """A text, or a list of many lines that stays for a minute."""
+        many=not isinstance(text,str)
+        texts=[" ".join(line.split()) for line in (text if many else [text])]
+        if not any(texts):
             return
         self.dismiss.stop()
         if self.anchor is None:
@@ -33,21 +40,23 @@ class Caption(QWidget):
         screen=QApplication.screenAt(self.anchor) or QApplication.primaryScreen()
         area=screen.availableGeometry()
         metrics=QFontMetrics(self.face)
-        maximum=min(406,area.width()-84)
+        maximum=min(406*self.face.pixelSize()//15,area.width()-84)
+        most=max(1,min(40 if many else 7,(area.height()-60)//metrics.height()))
         lines=[]
-        while text and len(lines)<7:
-            n=min(len(text),100)
-            while n>1 and metrics.horizontalAdvance(text[:n])>maximum:
-                n-=1
-            if n<len(text):
-                if len(lines)==6:
-                    lines.append(metrics.elidedText(text,Qt.ElideRight,maximum))
-                    break
-                gap=text.rfind(" ",0,n+1)
-                if gap>0:
-                    n=gap
-            lines.append(text[:n])
-            text=text[n:].lstrip()
+        for text in texts:
+            while text and len(lines)<most:
+                n=min(len(text),100)
+                while n>1 and metrics.horizontalAdvance(text[:n])>maximum:
+                    n-=1
+                if n<len(text):
+                    if len(lines)==most-1:
+                        lines.append(metrics.elidedText(text,Qt.ElideRight,maximum))
+                        break
+                    gap=text.rfind(" ",0,n+1)
+                    if gap>0:
+                        n=gap
+                lines.append(text[:n])
+                text=text[n:].lstrip()
         self.lines=lines
         width=max(metrics.horizontalAdvance(s) for s in lines)+48
         height=metrics.height()*len(lines)+26
@@ -57,6 +66,9 @@ class Caption(QWidget):
             x=self.anchor.x()+12
         if y<area.top()+6:
             y=self.anchor.y()+24
+        if self.place!="pointer":
+            x=area.center().x()-width//2
+            y=area.top()+66 if self.place=="top" else area.bottom()-height-20
         self.setGeometry(max(area.left()+6,min(x,area.right()-width-6)),
                          max(area.top()+6,min(y,area.bottom()-height-6)),width,height)
         if not self.isVisible():
@@ -64,7 +76,7 @@ class Caption(QWidget):
             self.show()
         self.update()
         if finished:
-            self.dismiss.start(7000+len(lines)*1500)  # short-lived: the next request clears it anyway
+            self.dismiss.start(60000 if many else 7000+len(lines)*1500)  # short-lived: the next request clears it anyway
 
     def paintEvent(self,event):
         p=QPainter(self)

@@ -36,6 +36,7 @@ user32 = wu.user32
 
 SKIP_CLASSES = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "NotifyIconOverflowWindow",
                 "Windows.UI.Core.CoreWindow", "TopLevelWindowForOverflowXamlIsland", "XamlExplorerHostIslandWindow"}
+OWN_EXES = {"python.exe", "pythonw.exe", "freefall.exe"}      # a document may be called "Freefall ideas"
 SW_MINIMIZE, SW_MAXIMIZE, SW_RESTORE = 6, 3, 9
 WM_CLOSE = 0x0010
 SWP_NOZORDER, SWP_NOACTIVATE = 0x0004, 0x0010
@@ -79,7 +80,7 @@ def app_windows(ui_pid: int = 0) -> list[wu.Window]:
     """Real application windows in Z order (front first), minimised ones included; never ours."""
     return [w for w in wu.top_windows()
             if w.cls not in SKIP_CLASSES and (not ui_pid or w.pid != ui_pid) and w.exe
-            and not w.title.lower().startswith("freefall")]
+            and not (w.exe in OWN_EXES and w.title.lower().startswith("freefall"))]
 
 
 def display_name(w: wu.Window) -> str:
@@ -244,7 +245,11 @@ class Desktop:
         scored.sort(key=lambda t: (-t[0], 0 if cur and t[1].hwnd == cur.hwnd else 1))
         top, w, how = scored[0]
         if len(scored)>1 and top>=.55 and top-scored[1][0]<.05 and not CURRENT_WORDS.search(raw):
-            return Resolution(None,ask="Which window do you mean? Please give a distinctive title.")
+            same = [x for x in wins if any(x is y and top-s<.05 for s,y,_ in scored)]
+            # Several windows of one app: the last used one is meant. Closing the wrong one loses work, so ask.
+            if (strict and not (cur and any(x.hwnd==cur.hwnd for x in same))) or len({x.exe for x in same})>1:
+                return Resolution(None,ask="Which window do you mean? Please give a distinctive title.")
+            return Resolution(wu.last_used(same),how,max(top,.85))
         rival = next((s for s, x, _ in scored[1:] if x.exe != w.exe), 0.0)
         deictic = bool(CURRENT_WORDS.search(raw))
         if deictic and cur:
@@ -259,7 +264,7 @@ class Desktop:
             return Resolution(cur, "current", 0.4)
         choices = [display_name(x) for s, x, _ in scored[:3] if s >= 0.35]
         if top >= 0.45:
-            return Resolution(None, score=top, ask=f'Do you mean "{display_name(w)}"? Say yes, or name the window.',
+            return Resolution(None, score=top, ask=f'Do you mean "{display_name(w)}"? You can also name another window.',
                               choices=choices)
         names = ", ".join(dict.fromkeys(display_name(x) for x in wins[:6]))
         return Resolution(None, score=top, ask=f'Which window do you mean? Open now: {names}.', choices=choices)
@@ -473,6 +478,7 @@ def _scroll_element(uia, el, direction: str, amount: str,guard=lambda:None) -> t
 class Op:
     kind: str             # minimize maximize restore close focus scroll move snap minimize_all
                           # close_tab new_tab next_tab prev_tab reopen_tab select_tab back forward
+                          # settings (arg: the page), answer (target: the app that asks, arg: the button)
     target: str = ""      # spoken target phrase ("this", "chat gpt", "the previous app")
     arg: str = ""         # scroll direction / monitor / side / tab name
     amount: str = ""      # scroll amount: bit, page, lot, top, bottom
@@ -481,7 +487,7 @@ class Op:
     def label(self) -> str:
         words = {"close_tab": "Close tab", "new_tab": "New tab", "next_tab": "Next tab", "prev_tab": "Previous tab",
                  "reopen_tab": "Reopen closed tab", "select_tab": "Switch tab", "minimize_all": "Show desktop",
-                 "focus": "Switch to", "move": "Move", "snap": "Snap"}
+                 "focus": "Switch to", "move": "Move", "snap": "Snap", "settings": "Settings", "answer": "Answer"}
         head = words.get(self.kind, self.kind.title())
         tail = (self.arg if self.kind in ("scroll", "select_tab", "close_tab", "move", "snap") else
                 "" if _norm(self.target) in ("browser", "it", "this") else self.target)
@@ -517,11 +523,63 @@ def _obj(s: str | None) -> str:
     return s
 
 
+# After these nobody can hear the user, and somebody else has to help. They are no windows: "shut down the computer".
+_PC = r"(?:(?:the|this|my) )?(?:pc|computer|laptop|notebook|machine|windows|system)"
+_NET = r"(?:(?:the|my) )?(wi-?fi|wlan|wireless|internet|bluetooth)(?: connection)?"
+_FLIGHT = r"(?:the )?(?:airplane|aeroplane|flight|plane) mode"
+_GONE = "After that I can't hear you until somebody {} again."
+_DEAF = [(re.compile(pattern), word, told) for pattern, word, told in (
+    (rf"(?:shut ?down|(?:turn|switch|power) (?:off|down))(?: {_PC})|(?:shut|turn|switch|power) {_PC} (?:down|off)|shut ?down|power (?:off|down)",
+     "shut down", "Shutting down ends everything. " + _GONE.format("starts the computer")),
+    (rf"(?:restart|reboot)(?: {_PC})?|start {_PC} again", "restart", "A restart ends everything. " + _GONE.format("signs in")),
+    (rf"(?:sign|log)(?: me)? ?(?:out|off)(?: (?:of|from) {_PC})?", "sign out", "Signing out of Windows closes every app. " + _GONE.format("signs in")),
+    (rf"(?:put|send) {_PC} (?:to|into) (?:sleep|hibernation)|(?:hibernate|suspend)(?: {_PC})?", "sleep", _GONE.format("wakes the computer up")),
+    (rf"lock (?:{_PC}|(?:the |my )?screen)", "lock", _GONE.format("signs in")),
+    (rf"(?:(?:turn|switch) off|disable|deactivate|disconnect(?: from)?) {_NET}|(?:turn|switch) {_NET} off", "turn off", ""),
+    (rf"(?:(?:turn|switch) on|enable|activate) {_FLIGHT}|(?:turn|switch) {_FLIGHT} on|{_FLIGHT} on", "turn on", "Airplane mode cuts the internet that I need to understand you."))]
+
+
+def deaf(text: str) -> tuple[str, str] | None:
+    """(what the answer has to name, the question) for a request that would leave the user without an ear."""
+    said = clean(text).lower()
+    for pattern, word, told in _DEAF:
+        if m := pattern.fullmatch(said):
+            if not told:
+                told = ("A microphone that uses Bluetooth can't hear you after that." if "bluetooth" in m.groups() else
+                        "Without the internet I understand only simple commands, and maybe nothing at all.")
+            return word, f"{told} Shall I? Then please name it: {word}."
+    return None
+
+
+# Windows' own pages for what a person needs when the internet, the sound or the picture is gone. No model is asked.
+PAGES = {"network-wifi": ("Wi-Fi", r"wi-?fi|wlan|wireless"), "bluetooth": ("Bluetooth", r"bluetooth"), "sound": ("sound", r"sound|audio|volume"),
+         "network": ("network", r"network|internet"), "display": ("display", r"display|screen|brightness"), "powersleep": ("power", r"power|battery|sleep"),
+         "network-airplanemode": ("Airplane mode", r"(?:airplane|aeroplane|flight|plane) mode"), "windowsupdate": ("Windows Update", r"windows updates?|update")}
+_SWITCHES = ("network-wifi", "bluetooth", "network-airplanemode")
+
+
+def _page(t: str) -> str:
+    """The settings page that this asks for, or ""."""
+    for page, (_, words) in PAGES.items():
+        if re.fullmatch(rf"(?:(?:open|show|go to|show me|open up) )?(?:(?:the|my|windows) )*(?:{words}) (?:settings|options)|"
+                        rf"(?:open|show|go to) (?:the )?settings (?:for|of) (?:the )?(?:{words})", t):
+            return page
+        on = r"off|disable|deactivate" if page == "network-airplanemode" else r"on|enable|activate"
+        if page in _SWITCHES and re.fullmatch(rf"(?:(?:turn|switch) )?(?:{on}) (?:(?:the|my) )?(?:{words})|(?:turn|switch) (?:(?:the|my) )?(?:{words}) (?:{on})|"
+                                              rf"(?:re)?connect(?: me)?(?: to)? (?:(?:the|my) )?(?:{words})", t):
+            return page
+    return ""
+
+
 def parse_clause(c: str) -> Op | None:
     t = c.strip().lower()
     t = re.sub(r"\s+", " ", t)
     if not t:
         return None
+    if deaf(t):
+        return None
+    if page := _page(t):
+        return Op("settings", arg=page, text=c)
     # --- everything at once
     if re.fullmatch(r"(?:minimi[sz]e|hide) (?:all|everything|all (?:the )?(?:windows|apps))|"
                     r"show (?:me )?(?:the )?desktop|go to (?:the )?desktop", t):
@@ -601,7 +659,7 @@ def parse_clause(c: str) -> Op | None:
     m = re.fullmatch(r"(?:close|quit|exit|shut down|shut|kill|terminate|dismiss)(?: out of)? (.+)", t)
     if m:
         obj = _obj(m[1])
-        if re.search(r"\b(?:all|every|everything|other|others|and|then)\b", obj):
+        if re.search(r"\b(?:all|every|everything|other|others|and|then)\b", obj) or re.fullmatch(_PC, obj):
             return None
         return Op("close", target=obj, text=c)
     m = re.fullmatch(r"(switch|go|go back|change|return|jump|flip|move) (?:over |back )?to (.+)|"
@@ -627,6 +685,7 @@ def parse_clause(c: str) -> Op | None:
     return None
 
 
+NO_WINDOW = ("minimize_all", "settings", "answer")       # these find their window themselves
 ROUTER_KINDS = {"open_app", "open_site", "new_tab", "switch", "search"}
 
 
@@ -663,9 +722,14 @@ def continuation(text: str, router_parse=None) -> tuple[list | None, str]:
     named target that was uncertain. An empty chain means the user said no."""
     if "\nYou asked: " not in text or "\nThe user answered: " not in text:
         return None, ""
-    original, rest = text.split("\nYou asked: ", 1)
+    original, rest = text.split("\nYou asked: ", 1)[0], text.rsplit("\nYou asked: ", 1)[1]
+    if "\nThe user answered: " not in rest:
+        return None, ""
     question, answer = rest.split("\nThe user answered: ", 1)
     items = plan(original, router_parse)
+    if items and (button := answered(answer, question)):
+        n = next((n for n, i in enumerate(items) if isinstance(i, Op) and i.kind == "close"), 0)
+        return [Op("answer", target=question.split(" asks: ")[0], arg=button, text=answer), *items[n + 1:]], ""
     if not items or not re.match(r"(?:Do you mean|Which window)", question):
         return None, ""
     a = clean(answer).lower()
@@ -675,6 +739,37 @@ def continuation(text: str, router_parse=None) -> tuple[list | None, str]:
     if named and re.fullmatch(r"(?:yes|yeah|yep|yup|sure|correct|right|that one|do it|ok|okay)(?: .*)?", a):
         return items, named[1]
     return items, clean(answer)
+
+
+# ---- the ways out of a window that is closed to Freefall
+def local(text: str) -> bool:
+    """A command that Windows carries out alone, without the model and without a look at the page."""
+    from . import router
+    return bool(router.parse(text) or plan(text, router.parse) is not None)
+
+
+OUT = {"minimize", "minimize_all", "focus", "close", "settings", "new_tab", "select_tab", "next_tab", "prev_tab", "reopen_tab", "close_tab"}
+OUT_ROUTES = {"open_app", "open_site", "switch", "new_tab", "search", "app_type", "calculate", "transport"}
+
+
+def leaves(text: str) -> bool:
+    """A command that begins by leading away from the window in front and does nothing in it."""
+    from . import router
+    first = next(iter(plan(text, router.parse) or ()), None) or router.parse(text)
+    return bool(first and first.kind in (OUT if isinstance(first, Op) else OUT_ROUTES))
+
+
+def barrier(w: wu.Window) -> str:
+    """Why nothing is done in this window, and how to leave it. For the user, not for a log."""
+    reason = wu.protected_reason(w) or ""
+    out = " Say “switch to” and an app, or “show the desktop”."
+    if "administrator" in reason:
+        return "This window runs as administrator. My clicks don't arrive there." + out
+    if "shell" in reason:
+        return "This is a window for typing commands to the computer. I don't work in there." + out
+    if reason:
+        return "This window guards passwords or the safety of this PC. I don't work in there." + out
+    return "This looks like a page for signing in. That part has to stay with you. Say “go back”, or “switch to” and an app."
 
 
 def _named(target: str) -> bool:
@@ -690,15 +785,63 @@ class Stop(Exception):
     pass
 
 
+class Asked(Exception):
+    """The app has a question of its own. The text is what the user hears."""
+
+
+# Buttons of a question inside an app's own window. A second window needs no such list.
+_ANSWERS = re.compile(r"(?:do not|dont) save|save(?: all| as| changes)?|discard(?: changes| all)?|yes|no|cancel|leave|stay|quit(?: anyway)?|close(?: anyway| all| tabs)?|exit|keep(?: open)?|ok", re.I)
+_CAPTION = {"close", "minimize", "maximize", "restore", "system", "system menu bar"}
+_YES = re.compile(r"(?:yes|yeah|yep|sure|ok|okay|agree|do it)\b")
+_NO = re.compile(r"(?:no|nope|refuse)\b")
+_STAY = re.compile(r"\b(?:leave|keep|go back|cancel|stay|nothing|not now|never ?mind)\b")
+
+
+def _plain(s: str) -> str:
+    """ "&Don’t Save" and "do not save" as one: "dont save"."""
+    return re.sub(r"\bdo not\b", "dont", " ".join(re.sub(r"[^\w ]", "", re.sub(r"\(&?\w\)$", "", s).replace("_", " ")).casefold().split()))
+
+
+def _question(name: str, text: str, buttons: list[str]) -> str:
+    """What an app asks, for the ear. "Yes" and "no" are never said: the answer would be taken for an echo."""
+    from .cloud import withheld
+    text = "" if not text or withheld(text) else text if text[-1] in ".?!:" else text + "."
+    plain = [_plain(b) for b in buttons]
+    told = [f"“{b.strip('&')}”" for b, p in zip(buttons, plain) if p not in ("yes", "no", "cancel")] + (["“leave it open”"] if "cancel" in plain else [])
+    ways = " or ".join(filter(None, (", ".join(told[:-1]), *told[-1:])))
+    return f"{name} asks: {text or 'It wants an answer before it closes.'} " + (
+        "Shall I agree?" + (f" You can also say {ways}." if ways else "") if {"yes", "no"} & set(plain) else f"Say {ways}.")
+
+
+def answered(text: str, question: str) -> str:
+    """The button that this answer to an app's question names. "" when it names none."""
+    asked = re.fullmatch(r".+? asks: .*?(Shall I agree\?)?(?: You can also say| Say)?((?: “[^”]+”,?(?: or)?)*)\.?", question, re.S)
+    if not asked:
+        return ""
+    key = _plain(text)
+    names = sorted(re.findall("“([^”]+)”", asked[2]), key=len, reverse=True)
+    refused = re.search(r"\b(?:dont|not|never|without)\b", key)
+    for name in names:
+        plain = _plain(name)
+        if plain != "leave it open" and re.search(rf"\b{re.escape(plain)}\b", key) and (not refused or "dont" in plain):
+            return name
+        if plain == "dont save" and re.search(r"\bdiscard|without saving|throw (?:it|them) away", key) and not re.search(r"\b(?:dont|not|never)\b", key):
+            return name
+    if "“leave it open”" in asked[2] and _STAY.search(key):
+        return "Cancel"
+    return ("Yes" if _YES.match(key) else "No" if _NO.match(key) else "") if asked[1] else ""
+
+
 class Runner:
     """Runs desktop operations with checks between steps and verification after each one.
     `stopped()` is the task's stop flag (Esc twice, Stop, user takeover)."""
 
-    def __init__(self, emit, stopped, *, ui_pid: int = 0, focus_hwnd: int = 0, allow_close: bool = True):
+    def __init__(self, emit, stopped, *, ui_pid: int = 0, focus_hwnd: int = 0, allow_close: bool = True, strict: bool = False):
         self.emit = emit
         self.stopped = stopped
         self.desk = Desktop(ui_pid, focus_hwnd)
         self.allow_close = allow_close
+        self.strict = strict        # a line of the model: a sign-in page is closed to it
 
     # -- guards
     def check(self) -> None:
@@ -708,15 +851,14 @@ class Runner:
             raise RuntimeError("Windows is showing a secure screen (UAC or lock); Freefall does not act there.")
 
     def _refuse(self, w: wu.Window, kind: str) -> str | None:
-        if wu.AUTH_TITLE.search(w.title):
+        if self.strict and wu.AUTH_TITLE.search(w.title):
             return "I cannot operate a sign-in or security window."
-        if w.exe in wu.PROTECTED_EXES or w.cls in wu.PROTECTED_CLASSES:
-            return f"{display_name(w)} is a security or credential window; Freefall never operates it."
-        if wu.is_elevated(w.pid):
-            return f"{display_name(w)} runs as administrator; Windows blocks Freefall from it and it will not bypass UAC."
-        if kind == "close" and w.exe in wu.SHELL_EXES:
-            return f"{display_name(w)} is a command shell; close it yourself so no running work is lost."
-        return None
+        if kind == "minimize" and not self.strict:
+            return None     # out of the way: nothing is done in it
+        if w.exe in wu.SHELL_EXES:
+            return (f"{display_name(w)} is a command shell; close it yourself so no running work is lost." if kind == "close" else
+                    barrier(w) if kind in ("scroll", "back", "forward") else None)
+        return barrier(w) if wu.protected_reason(w) else None
 
     def _front(self, w: wu.Window) -> bool:
         self.check()
@@ -725,10 +867,20 @@ class Runner:
         return False
 
     def _keys_to(self, w: wu.Window, *vks: int) -> None:
-        """A shortcut into exactly this window: re-check it is in front and no modifier is held."""
+        """A shortcut into exactly this window: re-check it is in front and no modifier is held.
+
+        A real key press stops the task. So a key that is still down after two quiet seconds hangs, and is let go."""
+        held = lambda: any(user32.GetAsyncKeyState(v) & 0x8000 for v in (0x10, 0x11, 0x12, 0x5B, 0x5C))
+        end = time.monotonic() + 2
         self.check()
-        if any(user32.GetAsyncKeyState(v) & 0x8000 for v in (0x10, 0x11, 0x12, 0x5B, 0x5C)):
-            raise RuntimeError("A key is held down; nothing was pressed.")
+        while held():
+            if time.monotonic() >= end:
+                wu.release_modifiers()
+                if held():
+                    raise RuntimeError("A key on the keyboard is stuck, so I pressed nothing.")
+                break
+            time.sleep(.1)
+            self.check()
         if user32.GetForegroundWindow() != w.hwnd:
             raise RuntimeError(f"{display_name(w)} is no longer in front; nothing was pressed.")
         combo(*vks)
@@ -751,9 +903,9 @@ class Runner:
                 hits = [w for w in browsers if any(similarity(op.arg, n) >= 0.85 for n in page_names(w))]
                 if len(hits)==1:
                     return Resolution(hits[0], "page", 1.0)
-            if len(browsers)>1:
+            if len(browsers)>1 and op.kind=="close_tab":
                 return Resolution(None,ask="Which window do you mean? Please name the browser and page.")
-            return Resolution(browsers[0], "named", 1.0) if browsers else Resolution(None, why="no browser is open")
+            return Resolution(wu.last_used(browsers), "named", 1.0) if browsers else Resolution(None, why="no browser is open")
         if op.kind == "minimize" and _norm(phrase) == "this browser":
             cur = self.desk.current()
             if cur and cur.exe in L.BROWSER_EXES:
@@ -772,6 +924,9 @@ class Runner:
                 return {"status": "defer"}
             if L.resolve_app(content):
                 return Resolution(None, why="launch")
+        if op.kind == "close" and res.how == "current" and (front := wu.foreground()) and front.pid == self.desk.ui_pid:
+            return {"status": "blocked", "summary": "My own window is in front, so I closed nothing. "
+                    f"To close the one behind it, say “close {display_name(res.win)}”."}
         if res.win is not None:
             return res
         if res.ask:
@@ -792,7 +947,7 @@ class Runner:
                 after_router = True
                 pre.append(None)
                 continue
-            if it.kind in ("minimize_all","back","forward") or not _named(it.target):
+            if it.kind in (*NO_WINDOW,"back","forward") or not _named(it.target):
                 pre.append(None)
                 continue
             use = pending_override
@@ -826,7 +981,7 @@ class Runner:
                                 "summary": " ".join(done), "ms": ms()} if plan_runner else {
                                 "status": "failed", "summary": msg, "ms": ms()}
                     continue
-                if it.kind != "minimize_all" and (res is None or isinstance(res, tuple)):
+                if it.kind not in NO_WINDOW and (res is None or isinstance(res, tuple)):
                     use = res[1] if isinstance(res, tuple) else ""
                     got = self._settle(it, self.resolve(it, use), use)
                     if isinstance(got, dict):
@@ -843,6 +998,8 @@ class Runner:
                 ok, msg = self.one(it, res)
                 operation.finish("done" if ok else "unverified","window")
                 self.emit("operation",path="compound",status=operation.state,step=len(done),source="window")
+            except Asked as question:
+                return {"status": "asked", "summary": " ".join(done + [str(question)]), "ms": ms()}
             except Stop:
                 wu.release_modifiers()
                 return {"status": "stopped", "summary": "stopped by you", "ms": ms()}
@@ -859,6 +1016,10 @@ class Runner:
         k = op.kind
         if k == "minimize_all":
             return self.minimize_all()
+        if k == "settings":
+            return self.settings(op.arg)
+        if k == "answer":
+            return self.answer(op.target, op.arg)
         if res is not None and res.win is None:
             if res.why == "launch":
                 name = _content(op.target) or op.target
@@ -881,11 +1042,13 @@ class Runner:
         name = display_name(w)
         h = w.hwnd
         self.desk.remember(w)
+        if k != "minimize" and user32.IsHungAppWindow(h):
+            return False, f"{name} does not answer at the moment, so I did nothing there. Wait a little, then ask me again."
         if k == "minimize":
             if user32.IsIconic(h):
                 return True, f"{name} is already minimized."
             self.check()
-            user32.ShowWindow(h, SW_MINIMIZE)
+            self._away(h)
             ok = _wait(lambda: user32.IsIconic(h) or not user32.IsWindowVisible(h), 1.5)
             return ok, f"Minimized {name} (verified)." if ok else f"Asked Windows to minimize {name}, but it is still showing."
         if k == "maximize":
@@ -937,14 +1100,20 @@ class Runner:
         return self.browser(op, w)
 
     # -- window operations
+    @staticmethod
+    def _away(h: int) -> None:
+        """An app that hangs would keep ShowWindow waiting."""
+        (user32.ShowWindowAsync if user32.IsHungAppWindow(h) else user32.ShowWindow)(h, SW_MINIMIZE)
+
     def minimize_all(self) -> tuple[bool, str]:
         wins = [w for w in self.desk.windows() if not user32.IsIconic(w.hwnd) and not self._refuse(w, "minimize")]
         for w in wins:
             self.check()
-            self.check()
-            user32.ShowWindow(w.hwnd, SW_MINIMIZE)
+            self._away(w.hwnd)
         ok = _wait(lambda: all(user32.IsIconic(w.hwnd) or not user32.IsWindow(w.hwnd) for w in wins), 2.0)
         left = [display_name(w) for w in wins if user32.IsWindow(w.hwnd) and not user32.IsIconic(w.hwnd)]
+        if locked := [display_name(w) for w in wins if display_name(w) in left and wu.is_elevated(w.pid)]:
+            return False, f"{locked[0]} runs as administrator, so I can't move it away. The other windows are minimized. Say “switch to” and an app."
         if ok:
             return True, f"Minimized {len(wins)} window{'s' if len(wins) != 1 else ''} (verified)."
         return False, "Some windows stayed open: " + ", ".join(left[:4]) + "."
@@ -955,17 +1124,79 @@ class Runner:
         name = display_name(w)
         h = w.hwnd
         before = {x.hwnd for x in wu.top_windows()}
+        inside = w.exe not in L.BROWSER_EXES        # these ask in a second window, and their pages are long
+        seen = {_plain(r["title"]) for r in self._rows(w)} if inside else ()
         self.check()
         user32.PostMessageW(h, WM_CLOSE, 0, 0)
         gone=_wait(lambda: not user32.IsWindow(h) or not user32.IsWindowVisible(h), 3.0)
         # Still there: did the app ask something (unsaved changes, close all tabs)? That choice is the user's.
         asking = [x for x in wu.top_windows() if x.hwnd not in before and x.pid == w.pid]
         owned = user32.GetWindow(h, 6)  # GW_ENABLEDPOPUP
+        if owned and owned != h and not any(x.hwnd == owned for x in asking):
+            asking += filter(None, [wu.info(owned)])
+        for x in asking:
+            text, buttons = self._asks(self._rows(x))
+            if 0 < len(buttons) <= 5:
+                raise Asked(_question(name, text, buttons))
         if asking or (owned and owned!=h):
             return False, f"{name} is asking a question before it closes (maybe about unsaved work). I left that choice to you."
         if gone:
             return True,f"Closed {name} (verified window disappearance)."
+        # The new Notepad asks inside its own window.
+        text, buttons = self._asks([r for r in self._rows(w) if _plain(r["title"]) not in seen] if inside else [], _ANSWERS)
+        if 1 < len(buttons) <= 5:
+            raise Asked(_question(name, text, buttons))
         return False, f"Asked {name} to close, but its window is still open."
+
+    @staticmethod
+    def _rows(w: wu.Window) -> list[dict]:
+        from . import names
+        try:
+            return names.visible(w)
+        except (OSError, ValueError, TimeoutError):
+            return []
+
+    @staticmethod
+    def _asks(rows: list[dict], known=None) -> tuple[str, list[str]]:
+        """The words and the buttons of a question."""
+        from .names import BUTTON, TEXT
+        buttons = [r["title"].strip() for r in rows if r["kind"] == BUTTON and r["enabled"] and (plain := _plain(r["title"])) and plain not in _CAPTION
+                   and (not known or known.fullmatch(plain))]
+        said = dict.fromkeys(r["title"].strip() for r in rows if r["kind"] == TEXT and len(r["title"].strip()) > 3 and r["title"].strip() not in buttons)
+        return " ".join(said)[:200].strip(), list(dict.fromkeys(buttons))
+
+    def answer(self, app: str, button: str) -> tuple[bool, str]:
+        """Press the button that the user named in the question of an app."""
+        from . import names
+        want = _plain(button)
+        pick = lambda rows, area=None: next((dict(r, fit=4, row=None) for r in rows if r["kind"] == names.BUTTON and r["enabled"] and _plain(r["title"]) == want), None)
+        behind = False
+        for w in [w for w in self.desk.windows() if display_name(w) == app]:
+            for x in (*wu.popups(w), w):
+                if self._refuse(x, "answer") or not pick(self._rows(x)):
+                    continue
+                self.check()
+                if not wu.focus(x.hwnd, timeout=1.5):
+                    behind = True           # it waits for its own question, which is another window
+                    continue
+                pressed = names.click(button, self.emit, self.stopped, ui_pid=self.desk.ui_pid, pick=pick, named_apps=(w.exe,), agreed=True)
+                self.check()
+                gone = _wait(lambda: not user32.IsWindow(x.hwnd) or not user32.IsWindowVisible(x.hwnd) or not pick(self._rows(x)), 3.0)
+                if not pressed or not gone:
+                    return False, f"I could not press “{button}” in {app}."
+                return True, f"{app} stays open." if want == "cancel" else f"Pressed “{button}” in {app}."
+        return False, f"{app} would not come to the front, so I pressed nothing." if behind else f"The question of {app} is gone. I pressed nothing."
+
+    def settings(self, page: str) -> tuple[bool, str]:
+        """One page of Windows' settings. Needs no internet, so it is the way back to it."""
+        name = PAGES[page][0]
+        shown = lambda: next((w for w in wu.top_windows() if w.exe == "systemsettings.exe" or
+                              w.exe == "applicationframehost.exe" and re.match(r"(?:settings|einstellungen)\b", w.title, re.I)), None)
+        if not wu.shell_open("ms-settings:" + page) or not _wait(shown, 6.0):
+            return False, f"Windows did not open the {name} settings."
+        w = shown()
+        self.desk.remember(w)
+        return self._front(w), f"The {name} settings are open. Say “show numbers”" + (f", or “click {name}”." if page in _SWITCHES else ", or what to click.")
 
     def move_to_monitor(self, w: wu.Window, which: str) -> tuple[bool, str]:
         mons = monitors()
@@ -1233,7 +1464,7 @@ def planner_action(text: str, task: str, emit, stopped, *, ui_pid: int = 0, focu
     if not ops or len(ops) != 1:
         return None
     r = Runner(emit, stopped, ui_pid=ui_pid, focus_hwnd=focus_hwnd,
-               allow_close=bool(CLOSE_WORDS.search(task or "")))
+               allow_close=bool(CLOSE_WORDS.search(task or "")), strict=True)
     if ops[0].kind in ("close", "close_tab") and not r.allow_close:
         return {"status": "failed", "summary": "refused: the user did not ask to close anything"}
     res = r.run(ops)

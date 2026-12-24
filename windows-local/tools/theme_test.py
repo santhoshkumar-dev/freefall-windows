@@ -44,8 +44,9 @@ class ThemeTests(unittest.TestCase):
             self.assertAlmostEqual(ui.spring(name, 3), 1)
             self.assertEqual(ui.spring(name, .2, True), 1)
         self.assertEqual(ui.arc_lift(1000), 110)
-        self.assertAlmostEqual(ui.flight_duration(1800, "fast"), .75)
-        self.assertAlmostEqual(ui.flight_duration(0), .55)
+        self.assertAlmostEqual(ui.flight_duration(1800, "fast"), .2)
+        self.assertAlmostEqual(ui.flight_duration(0), .16)
+        self.assertGreater(ui.flight_duration(1800, "slow"), 1)
 
     def test_live_preferences(self):
         with patch.object(ui, "preferences", return_value=(False, False, False, False)) as read:

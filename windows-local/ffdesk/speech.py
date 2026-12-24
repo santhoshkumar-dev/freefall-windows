@@ -31,3 +31,4 @@ def stop_phrase(text):
 
 def unfinished(text):
     return bool(re.search(r"\b(?:and|then|in|to|for|the|open|search|go|switch|please|could you)[,.!? ]*$",text,re.I))
+

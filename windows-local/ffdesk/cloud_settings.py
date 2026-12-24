@@ -2,35 +2,58 @@
 import json
 from PySide6.QtCore import QProcess, QSignalBlocker, QTimer, Qt
 from PySide6.QtWidgets import QCheckBox, QComboBox, QFileDialog, QLineEdit, QListWidget
-from .common import Sheet, btn, label, row
-from .runtime import BRAIN_PY, ROOT
+from .common import Sheet, Voiced, btn, label, row
+from .runtime import BRAIN_PY, ROOT, VOICE_PROVIDERS
 from ffdrive.cloud import (PROVIDERS, RECOMMENDED, CloudError, catalog_path, credential,
                            endpoint, read_catalog, valid_model, write_catalog)
+
+
+class Chooser(Voiced, QFileDialog):
+    """The window of Windows for a file. By voice it can only be closed."""
+    def introduce(self):
+        self.tell("A window to choose a file is open. Somebody has to choose the settings file for Foundry there. Say “close” to leave it.")
+
+    def answer(self, text):
+        from ffdrive.mind import bare, refused
+        from .common import CLOSE, READ
+        key = bare(text)
+        if key in READ:
+            self.introduce()
+        elif key in CLOSE or refused(key):
+            self.reject()
+        else:
+            return False
+        return True
 
 
 def controls(desk, layout, *, setup=False, on_mode=None):
     from .common import layout as stack
     from PySide6.QtWidgets import QWidget
     mode = QComboBox()
+    mode.setAccessibleName("Run models")
     mode.addItems(["Local", "Cloud", "Hybrid"])
     mode.setCurrentText(desk.s.get("cloud_mode", "Local"))
     chooser = QComboBox()
+    chooser.setAccessibleName("Provider")
     for code, spec in PROVIDERS.items():
         chooser.addItem(spec.name, code)
     chooser.setCurrentIndex(max(0, chooser.findData(desk.s.get("cloud_provider"))))
     address = QLineEdit()
     address.setPlaceholderText("HTTPS API base URL")
+    address.setAccessibleName("HTTPS API base URL")
     model = QComboBox()
     model.setEditable(True)
     model.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
     model.setMinimumContentsLength(15)
     model.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+    model.setAccessibleName("Model ID")
     model.lineEdit().setPlaceholderText("Model ID")
     secret = QLineEdit()
     secret.setEchoMode(QLineEdit.EchoMode.Password)
     secret.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
     secret.setMaxLength(2048)
     secret.setPlaceholderText("New API key")
+    secret.setAccessibleName("API key")
     status = label("", "muted", True)
     metadata = label("", "muted", True)
     voice = label("Voice · Gemini Live 1 · Uses the same Gemini key", "muted", True)
@@ -38,6 +61,12 @@ def controls(desk, layout, *, setup=False, on_mode=None):
     timer = QTimer(process, singleShot=True, interval=40000)
     models = {}
     probing = False
+
+    def report(text):
+        """How it ended: shown, and spoken to whoever works by voice."""
+        status.setText(text)
+        if desk.listener.wanted and status.isVisible():
+            desk.say(text)
 
     def save(name, value):
         if not desk.preview:
@@ -96,7 +125,9 @@ def controls(desk, layout, *, setup=False, on_mode=None):
         picker = Sheet(desk, "Choose a cloud model", 450, 430)
         search = QLineEdit()
         search.setPlaceholderText("Search model IDs")
+        search.setAccessibleName("Search model IDs")
         matches = QListWidget()
+        matches.setAccessibleName("Models")
         picker.lay.addWidget(search)
         picker.lay.addWidget(matches, 1)
         recommended = RECOMMENDED.get(chooser.currentData())
@@ -127,6 +158,8 @@ def controls(desk, layout, *, setup=False, on_mode=None):
     def provider_changed():
         code = chooser.currentData()
         save("cloud_provider", code)
+        if desk.listener.engine == "local":
+            desk.listener.provider = code       # the ear on this PC stays the same
         desk.share.setChecked(False)
         address.setVisible(not PROVIDERS[code].base)
         address.setText(desk.s.get("cloud_endpoints", {}).get(code, ""))
@@ -139,8 +172,8 @@ def controls(desk, layout, *, setup=False, on_mode=None):
         populate(cached, chosen)
         if chosen and not desk.s.get("cloud_models", {}).get(code):
             store_model()
-        voice.setVisible(code in ("gemini", "foundry"))
-        voice.setText("Voice · Gemini Live 1 with your saved Gemini key · Azure Whisper as backup" if code == "foundry" else "Voice · Gemini Live 1 · Uses the same Gemini key")
+        voice.setText("Voice does not work with this provider. Without hands, use Google Gemini, OpenAI or Microsoft Foundry." if code not in VOICE_PROVIDERS else "Voice · Whisper on this PC" if desk.s.get("local_voice", True) else "Voice · Azure Whisper, up to 3 phrases a minute" if code == "foundry" else
+                      "Voice · Gemini Live 1 with your saved Gemini key" if code == "openai" else "Voice · Gemini Live 1 · Uses the same Gemini key")
         for widget in (secret, save_key, remove_key):
             widget.setVisible(code != "foundry")
         address.setReadOnly(code == "foundry")
@@ -166,7 +199,9 @@ def controls(desk, layout, *, setup=False, on_mode=None):
             return
         path = source.env_path()
         if not path or not path.is_file():
-            name, _ = QFileDialog.getOpenFileName(desk, "Choose the .env file with the Foundry settings", "", "Settings (.env* *.env);;All files (*)")
+            window = Chooser(desk, "Choose the .env file with the Foundry settings", "", "Settings (.env* *.env);;All files (*)")
+            window.setFileMode(QFileDialog.FileMode.ExistingFile)
+            name = window.selectedFiles()[0] if window.exec() and window.selectedFiles() else ""
             path = name
             if name:
                 save("foundry_env", name)
@@ -176,7 +211,8 @@ def controls(desk, layout, *, setup=False, on_mode=None):
         except CloudError as exc:
             with QSignalBlocker(foundry):
                 foundry.setChecked(False)
-            status.setText(str(exc))
+            report(str(exc))
+            status.setText(exc.detail)
             return
         if chooser.currentData() != "foundry":
             save("foundry_previous", chooser.currentData())
@@ -210,9 +246,9 @@ def controls(desk, layout, *, setup=False, on_mode=None):
             credential(chooser.currentData(), base, operation, secret.text().strip())
             catalog_path(chooser.currentData()).unlink(missing_ok=True)
             populate([], model.currentText())
-            status.setText("API key saved in Windows Credential Manager." if operation == "save" else "API key removed.")
+            report("API key saved in Windows Credential Manager." if operation == "save" else "API key removed.")
         except (CloudError, OSError) as exc:
-            status.setText(str(exc) if isinstance(exc, CloudError) else "Credential Manager unavailable.")
+            report(str(exc) if isinstance(exc, CloudError) else "Credential Manager unavailable.")
         finally:
             secret.clear()
             key_hint()
@@ -231,13 +267,13 @@ def controls(desk, layout, *, setup=False, on_mode=None):
         try:
             base = persist_endpoint()
         except CloudError as exc:
-            status.setText(str(exc))
+            report(str(exc))
             return
         job = {"kind": "models", "provider": chooser.currentData(), "endpoint": base}
         if test_generation:
             chosen = model.currentText().strip()
             if not valid_model(chosen):
-                status.setText("Choose a model ID before testing generation.")
+                report("Choose a model ID before testing generation.")
                 return
             prompt = Sheet(desk, "Test cloud generation?", 420, 190)
             prompt.lay.addWidget(label(f"Send a synthetic prompt to {base} using {chosen}? This request may be billed.",
@@ -269,11 +305,11 @@ def controls(desk, layout, *, setup=False, on_mode=None):
         except ValueError:
             result = {"error": "Model discovery timed out or stopped."}
         if "error" in result:
-            status.setText(result["error"] + (" Last successful model list is still available." if models else ""))
+            report(result["error"] + (" Last successful model list is still available." if models else ""))
             return
         if probing:
             desk.record_cloud_usage(result.get("usage", {}))
-            status.setText("The selected model returned a complete response.")
+            report("The selected model returned a complete response.")
             return
         previous = model.currentText()
         items = result["models"]
@@ -289,7 +325,7 @@ def controls(desk, layout, *, setup=False, on_mode=None):
         except (CloudError, OSError):
             pass
         warning = " · Selected model absent from catalog" if previous and previous not in models else ""
-        status.setText(f"Connection checked · {len(models)} generation models listed{warning}")
+        report(f"Connection checked · {len(models)} generation models listed{warning}")
         show_metadata()
 
     save_key = btn("Save key", lambda: change_credential("save"), "secondary")
@@ -306,6 +342,7 @@ def controls(desk, layout, *, setup=False, on_mode=None):
     content = stack(details, gap=9)
     foundry = QCheckBox("Temporary testing: use Microsoft Foundry (Luna)")
     foundry.toggled.connect(use_foundry)
+    foundry.before = lambda on: ("Then your words and what is on the screen go to Microsoft Foundry.", "allow") if on else None
     content.addWidget(foundry)
     row(content,label("Provider"),(chooser,1))
     content.addWidget(address)

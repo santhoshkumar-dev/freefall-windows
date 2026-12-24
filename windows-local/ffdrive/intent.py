@@ -69,7 +69,63 @@ def ordered(files,suffix="",rank=1):
 
 
 def sensitive(text):
-    return bool(re.search(r"\b(?:send|submit|buy|purchase|order|pay|delete|remove|post|publish|transfer|confirm|discard|overwrite|share)\b",text,re.I))
+    return bool(re.search(r"\b(?:send|submit|buy|purchase|order|pay|delete|remove|post|publish|transfer|confirm|discard|overwrite|share|"
+                          r"senden|absenden|abschicken|löschen|kaufen|bestellen|bezahlen|veröffentlichen|envoyer|supprimer|acheter|payer|publier|"
+                          r"enviar|eliminar|borrar|comprar|pagar|publicar)\b",text,re.I))
+
+
+# What cannot be taken back, costs money, opens a door or leaves the user without an ear. A plain “yes” is not enough for it.
+ACTS=[("pay",r"pay(?!pal\b)|pay now|make (?:a |the )?payment|transfer (?:the )?(?:money|funds|\W?\d)|donate|bezahlen|payer|pagar"),
+      ("buy",r"buy|purchase|place (?:the |my |your )?order|order now|complete (?:the |my |your )?(?:order|purchase|booking)|check ?out now|subscribe|book now|reserve now|place (?:a |my )?bid|renew now|upgrade now|"
+             r"start (?:my |your )?(?:free )?trial|kaufen|(?:zahlungs|kosten)pflichtig bestellen|acheter|valider la commande|comprar"),
+      ("delete",r"(?:delete|remove|erase)\b.*\b(?:permanently|for good|forever)|permanently (?:delete|remove|erase)|shift ?\+ ?delete|empty (?:the )?(?:recycle bin|trash|bin)|"
+                r"uninstall|format (?:the |this )?(?:disk|drive|[a-z]:)|factory reset|(?:delete|close|deactivate) (?:my |your |the )?account|reset this pc|"
+                r"endgültig löschen|papierkorb leeren|supprimer définitivement|vider la corbeille|eliminar (?:definitiva|permanente)mente|vaciar (?:la )?papelera"),
+      ("publish",r"publish|post(?: (?:it|this|now|publicly|comment|reply))?(?=\W*$)|go live|tweet|veröffentlichen|publier|publicar"),
+      ("allow",r"allow|authori[sz]e|grant(?: access)?|install|run anyway|keep anyway|zulassen|erlauben|installieren|autoriser|permitir|instalar"),
+      ("export",r"export (?:my |the |all )?(?:logins?|passwords?)"),
+      ("deaf",r"shut ?down|restart (?:the |this |my )?(?:pc|computer|windows)|sign out of windows|log ?off|hibernate|restart now|(?:update|install) and (?:restart|shut down)|airplane mode|turn off (?:the )?(?:wi-?fi|bluetooth)")]
+ANSWER={"shut down":"shut (?:it )?down|shutdown","sign out":"(?:sign|log)(?: me)? ?(?:out|off)","sleep":"sleep|hibernate","turn off":"turn (?:it )?off","turn on":"turn (?:it )?on",
+        "pay":"pay","buy":"buy","delete":"delete","forget everything":"forget (?:it all|all|everything)|delete","publish":"publish|post","allow":"allow|install|agree","export":"export","deaf":"restart|shut|sign|log|turn|sleep|hibernate|do it"}
+
+
+def strong(name):
+    """Whether a button of this name is never clicked without a question: it sends, pays, buys, deletes, publishes, or ends Freefall."""
+    return sensitive(name) or act(name) not in ("","ask","allow")
+
+
+def act(text):
+    """How much a yes has to say. "": nothing to ask. "ask": a clear yes. Else what the answer has to name, like "pay".
+    Only the part before the first full stop counts: what is written in a message says nothing about the act."""
+    head=re.sub(r'"([^"]*)"',lambda m:m[1] if len(m[1])<=40 else "…",text.split(". ")[0])
+    for name,words in ACTS:
+        if re.search(rf"\b(?:{words})\b",head,re.I):
+            return name
+    return "ask" if sensitive(text) or LOSING.search(head) else ""
+
+
+LOSING=re.compile(r"\b(?:don['’]?t save|replace|erase|sign out|log out|accept|agree|close without|unsubscribe|leave (?:the )?(?:group|channel|team|server|chat)|(?:block|report) (?:this )?(?:user|contact|person|sender|number|account)|"
+                  r"clear (?:all|everything|history|data|browsing data|chat)|cancel (?:the |my |your )?(?:subscription|order|booking|reservation|appointment|membership|plan)|"
+                  r"(?:move|put) (?:it |this )?(?:in)?to (?:the )?(?:recycle bin|trash|bin)|nicht speichern|ersetzen|abmelden|ne pas enregistrer|remplacer|no guardar|reemplazar)\b",re.I)
+
+
+def named(key,wanted):
+    """Whether this answer names the act: “yes, pay it”."""
+    return bool(re.search(rf"\b(?:{ANSWER.get(wanted,re.escape(wanted))})\b",key,re.I))
+
+
+def differs(key,wanted,question):
+    """An answer that names something else than what was asked: “delete it” is no yes to sending."""
+    verbs=re.findall(r"\b(send|delete|post|publish|pay|buy|install|uninstall|export|restart|shut|sign|replace|save|close|move|rename|keep)\b",key,re.I)
+    return any(not re.search(rf"\b{v}",question,re.I) for v in verbs) and (wanted=="deaf" or not named(key,wanted))
+
+
+def word(wanted,question):
+    """What the answer has to name, as the user is told: “pay”, or the verb of the question, like “shut down”."""
+    if wanted!="deaf":
+        return wanted
+    said=re.findall(r"\b(restart|shut ?down|sign out|log ?off|turn off|hibernate|sleep)",question,re.I)
+    return said[-1].lower() if said else "do it"
 
 
 def read_only(text):

@@ -79,11 +79,15 @@ def listen(read, detector, transcribe, notify, clock=time.monotonic):
     notify("ready")
     while len(frame := read(FRAME)) == FRAME:
         found = phrases.feed(frame)
+        if found in ("long", "drop") or isinstance(found, bytes):
+            notify("quiet")
         if found == "start":
+            notify("hearing")
             notify("state", text="Hearing you…")
         elif found == "long":
             notify("notice", text="That was longer than 20 seconds. Pause, then try a shorter command.")
         elif found == "drop":
+            notify("nothing", voiced=0)
             notify("state", text="Listening")
         elif found:
             notify("state", text="Writing it down…")

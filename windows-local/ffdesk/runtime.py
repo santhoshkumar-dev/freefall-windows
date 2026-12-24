@@ -4,6 +4,7 @@ from __future__ import annotations
 import ctypes
 import json
 import os
+import queue
 import secrets
 import subprocess as sp
 import sys
@@ -45,7 +46,7 @@ DEFAULTS = {
 
 
 from .theme import protect as exclude_from_capture
-from .common import icon, label
+from .common import Voiced, icon, label
 def record_lost_result(pid, mode, code, stopped, folder=None):
     """The host died without a result. Close its run log so the run is never left open-ended."""
     from ffdrive import bench
@@ -63,10 +64,13 @@ def record_lost_result(pid, mode, code, stopped, folder=None):
 
 
 def load_settings() -> dict:
-    try:
-        return migrate({**DEFAULTS, **json.loads(SETTINGS_FILE.read_text("utf-8-sig"))})
-    except Exception:
-        return migrate(DEFAULTS)
+    """The saved settings, or the last good ones when that file is broken."""
+    for file in (SETTINGS_FILE, SETTINGS_FILE.with_suffix(".bak")):
+        try:
+            return migrate({**DEFAULTS, **json.loads(file.read_text("utf-8-sig"))})
+        except Exception:
+            pass
+    return migrate(DEFAULTS)
 
 
 def round_corners(widget: QWidget) -> None:
@@ -109,15 +113,21 @@ class Pill(QWidget):
 
     def place(self):
         from PySide6.QtGui import QCursor
-        g = (QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()).availableGeometry()
-        self.move(g.center().x() - self.width() // 2, g.top() + 10)
+        if screen := QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen():     # none when the display is gone
+            g = screen.availableGeometry()
+            self.move(g.center().x() - self.width() // 2, g.top() + 10)
 
 
 # --------------------------------------------------------------------------- dialogs
-class Dialog(QDialog):
+CLOSE = {"close", "close it", "close this", "close that", "close the window", "close this window", "close the dialog", "leave", "leave it", "exit",
+         "go back", "back", "done", "im done", "finished"}
+
+
+class Dialog(Voiced, QDialog):
     def __init__(self, parent, title: str):
         super().__init__(parent, Qt.FramelessWindowHint | Qt.Dialog | Qt.WindowStaysOnTopHint)
         self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setWindowTitle(title)
         self.frame = QFrame(self)
         self.frame.setObjectName("panel")
         outer = QVBoxLayout(self)
@@ -136,16 +146,26 @@ class Dialog(QDialog):
         round_corners(self)
 
 
-# Gemini Live listens for both. With Foundry, the Whisper deployment on the same Azure resource is the backup,
-# and it also handles single recordings.
-VOICE_PROVIDERS = ("gemini", "foundry")
+# Whisper on this PC listens for all of them, and only the words are sent. With that turned off, Azure Whisper listens
+# for Foundry and Gemini Live for the others. Single recordings always go to the provider.
+VOICE_PROVIDERS = ("gemini", "foundry", "openai")
 VOICE_HINT = "Open Notepad. Open Gmail in Edge. Open YouTube Music in Edge. Calculator, File Explorer, new tab."
 
 
 class DriveConsent(Dialog):
+    needs = "allow"
+
+    def yes(self):
+        self.ok.setChecked(True)
+        self.accept()
+
+    def intro(self):
+        return ("May I use your mouse and keyboard until I am closed? I can click and type in your apps, and you can say stop at any time. "
+                "Shall I? Then please name it: allow. Say “read it” for all of it.")
     def __init__(self, parent):
         super().__init__(parent, "Allow Drive mode for this session?")
-        sharing = (("Foundry receives task window images and control labels when needed. The Azure account may be charged." if parent.s.get("cloud_provider")=="foundry" else "Gemini receives task window images and control labels when needed. Google may charge for each call.") if parent.direct_gemini() else "Approved tasks can share window images and visible labels with your cloud provider."
+        sharing = (("Foundry receives task window images and control labels when needed. The Azure account may be charged." if parent.s.get("cloud_provider")=="foundry" else
+                    "OpenAI receives task window images and control labels when needed. Each call is charged to your OpenAI account." if parent.s.get("cloud_provider")=="openai" else "Gemini receives task window images and control labels when needed. Google may charge for each call.") if parent.direct_gemini() else "Approved tasks can share window images and visible labels with your cloud provider."
                    if parent.s.get("cloud_mode")=="Cloud" else "Drive uses your local model on this PC.")
         msg = QLabel(
             "Freefall can move the pointer, click and type in your apps.\n\n"
@@ -263,7 +283,23 @@ class Runtime(QWidget):
         from .handsfree import Session
         self.handsfree=Session(self,self.voice_hint)
         from .continuous import Continuous
+        from .own import Own
         self.listener=Continuous(self)
+        self.own=Own(self)
+        from .dictation import Dictation
+        from .reach import Reach
+        from .remember import Remember
+        from .setup import Setup
+        self.setup=Setup(self)      # the first start by voice while `on`, and the phrases for settings
+        self.reach=Reach(self)
+        self.ears=[self.own,self.setup,Remember(self),Dictation(self),self.reach]     # who gets a phrase before the plan does, in this order: see `mine`
+        from .private import Private
+        self.private=Private(self)  # takes phrases that must be shown, kept and sent nowhere: passwords, codes
+        self.ears.insert(1,self.private)
+        from .plan import Plan
+        self.plan=Plan(self)
+        self.outcome=None         # what the task process reported last
+        self.launched=self.escaped=self.taken=False
         self.prev_fg = 0
         self.t_start = 0.0
         self.closing = False
@@ -324,9 +360,14 @@ class Runtime(QWidget):
         try:
             tmp=SETTINGS_FILE.with_suffix(".tmp")
             tmp.write_text(json.dumps(self.s, indent=1), "utf-8")
+            try:
+                json.loads(SETTINGS_FILE.read_text("utf-8-sig"))
+                SETTINGS_FILE.replace(SETTINGS_FILE.with_suffix(".bak"))
+            except (OSError, ValueError):
+                pass
             tmp.replace(SETTINGS_FILE)
         except OSError:
-            pass
+            self.note("I could not save the settings.", "err")
 
     def voice_hint(self) -> str:
         """Whisper's prompt: the fixed phrases plus the apps open right now, so spoken app names
@@ -552,9 +593,9 @@ class Runtime(QWidget):
         pending = self.pending_q
         if not pending or time.monotonic() - pending[2] >= 600 or not pending[0]:
             return None
-        from ffdrive.window_actions import starts_request
+        from ffdrive.window_actions import answered, starts_request
         from ffdrive.intent import followup
-        return pending if followup(text,pending[1],starts_request) else None
+        return pending if answered(text,pending[1]) or followup(text,pending[1],starts_request) else None
 
     def run(self, text: str | None = None):
         task = (text if isinstance(text, str) else self.entry.toPlainText()).strip()
@@ -625,8 +666,34 @@ class Runtime(QWidget):
 
     def automatic_drive(self):
         return (self.direct_gemini() and self.s.get("gemini_auto_drive") is True
-                and self.mode()=="drive" and self.s.get("allow_drive",True)
-                and not getattr(self,"emergency_unavailable",False))
+                and self.mode()=="drive" and self.s.get("allow_drive",True) and self.stoppable())
+
+    emergency_unavailable = False       # another program uses Ctrl+Alt+X
+
+    def stoppable(self):
+        """There is a way to stop a task at any moment: the shortcut, or the user's voice."""
+        return not self.emergency_unavailable or self.listener.wanted
+
+    @staticmethod
+    def simple(text):
+        """A command that Windows carries out alone, without the model and without looking at a page."""
+        from ffdrive.window_actions import local
+        return local(text)
+
+    def untouchable(self, text="", title=True):
+        """Why nothing may be done where the user is: a sign-in, an administrator's window. "" when it may.
+        The way out of there is always open: another app or window."""
+        from ffdrive import winutil, window_actions
+        if winutil.input_desktop().lower() != "default":
+            return "Windows shows a screen that no app may touch. I go on when it is gone."
+        if text and window_actions.leaves(text):
+            return ""
+        title = title and not (text and self.simple(text))
+        front = winutil.info(self.prev_fg) if self.prev_fg and user32.IsWindow(self.prev_fg) else None
+        for window in (winutil.foreground(), front):
+            if window and window.pid != os.getpid() and (winutil.protected_reason(window) or title and winutil.AUTH_TITLE.search(window.title)):
+                return window_actions.barrier(window)
+        return ""
 
     def inference_ready(self):
         if self.s.get("cloud_mode") == "Cloud":
@@ -634,9 +701,9 @@ class Runtime(QWidget):
         return self.ready or (self.mode() == "view" and self.s.get("cloud_mode") == "Hybrid"
                               and not self.s.get("private") and not self.s.get("redact_typing"))
 
-    def start_cloud(self, text):
+    def start_cloud(self, text, extra=()):
         """Route an explicitly approved cloud request without starting a local model."""
-        from ffdrive.cloud import PROVIDERS, permits_text, valid_model, endpoint, CloudError
+        from ffdrive.cloud import PROVIDERS, withheld, valid_model, endpoint, CloudError
         from ffdrive.cloud_drive import named_apps
         from ffdrive import winutil
         from .common import Sheet, btn, row
@@ -653,19 +720,20 @@ class Runtime(QWidget):
         if previous:
             from ffdrive.intent import fill_answer
             text = fill_answer(previous[0], previous[1], text)
-        if not permits_text(text):
-            self.note("Remove credentials or sensitive financial details before sending.", "warn")
+        if why := withheld(text):
+            self.note(why, "warn")
             return True
-        window = winutil.foreground()
         self.track_foreground()
         if self.prev_fg and not user32.IsWindow(self.prev_fg):
             self.prev_fg = 0
+        if drive and not self.prev_fg:
+            # Nothing is in front, for example just after a window closed: the next window that is open, or else the desktop.
+            from ffdrive.window_actions import app_windows
+            self.prev_fg = next((w.hwnd for w in app_windows(os.getpid()) if not user32.IsIconic(w.hwnd) and not winutil.protected_reason(w)), 0)
         original_focus = self.prev_fg
         source = winutil.info(original_focus) if original_focus else None
-        if (winutil.input_desktop().lower() != "default" or
-                any(w and (winutil.protected_reason(w) or winutil.AUTH_TITLE.search(w.title))
-                    for w in (window, source) if w and w.pid != os.getpid())):
-            self.note("Cloud sharing is blocked while a protected window is active.", "warn")
+        if why := self.untouchable(text if drive else ""):
+            self.note(why, "warn")
             return True
 
         provider = self.s.get("cloud_provider")
@@ -679,8 +747,8 @@ class Runtime(QWidget):
         try:
             base = endpoint(provider, self.s.get("cloud_endpoints", {}).get(provider, ""))
             from ffdrive.cloud import credential
-            if not credential(provider,base):
-                self.note("Save your API key in Settings → Models first.", "warn")
+            if not credential(provider,base) and not (drive and self.simple(text)):
+                self.note("I have no key for the planner yet. Somebody has to paste it once, in Settings, under Models. Opening, scrolling and typing work without it.", "warn")
                 return True
         except CloudError as exc:
             self.note(str(exc), "warn")
@@ -708,8 +776,7 @@ class Runtime(QWidget):
             if source.exe:
                 apps.add(source.exe)
         if drive and not apps:
-            self.note("Select a foreground app or name the app you want Cloud Drive to use.", "warn")
-            return True
+            apps.add("explorer.exe")
         disclosure = (f"Send the request, visible control labels and redacted window screenshots to {destination} "
                       f"using {model}? Screenshots may show visible document contents. "
                       f"Approved apps: {', '.join(sorted(apps))}. Multiple calls may be billed."
@@ -726,16 +793,14 @@ class Runtime(QWidget):
             preview.setReadOnly(True)
             prompt.lay.addWidget(preview)
             row(prompt.lay, btn("Cancel", prompt.reject), None, btn("Start task" if drive else "Send once", prompt.accept, "run"))
-            QTimer.singleShot(20000, prompt.reject)
+            QTimer.singleShot(self.patience(20) * 1000, prompt.reject)
             if not prompt.exec():
                 return True
         if self.generation != generation or self.mode() != desk_mode or not self.can_run():
             return True
         self.track_foreground()
         source = winutil.info(original_focus) if original_focus else None
-        if (self.prev_fg != original_focus or winutil.input_desktop().lower() != "default"
-                or (original_focus and (not source or winutil.protected_reason(source)
-                                        or winutil.AUTH_TITLE.search(source.title)))):
+        if self.prev_fg != original_focus or original_focus and not source or self.untouchable(text if drive else ""):
             self.note("The active window changed. Run the request again.", "warn")
             return True
         if drive:
@@ -746,7 +811,8 @@ class Runtime(QWidget):
             self.last_task = self.last_request = text
             self.t_start = time.monotonic()
             try:
-                self.run_host(text, "drive", cloud=(provider, model, base, apps))
+                self.run_host(text, "drive", cloud=(provider, model, base, apps), extra=extra)
+                self.launched = True
             except OSError:
                 self.note("Could not start the Cloud Drive executor.", "err")
             self.controls()
@@ -761,6 +827,31 @@ class Runtime(QWidget):
             self.share.setChecked(False)
         self.run_cloud_job(job, generation, original_focus, text, name)
         return True
+
+    def start_step(self, kind, arg, **mark):
+        """Write, type or press for the plan. Windows does it: no model, no picture, nothing leaves the PC."""
+        from ffdrive.mind import LOCAL
+        self.track_foreground()
+        # A sign-in page is closed to the model. The user may point at its fields: nothing of such a step leaves the PC.
+        if why := self.untouchable(title=kind not in LOCAL):
+            self.note(why, "warn")
+            return
+        if not self.can_run():
+            return
+        self.generation += 1
+        self.drive_ok = True
+        self.update_drive_banner()
+        self.begin_task(self.plan.title or kind)
+        if kind not in LOCAL:
+            self.pending_q = None       # else the task that asked still waits
+        self.last_task = self.last_request = self.plan.title
+        self.t_start = time.monotonic()
+        try:
+            self.run_host("", "drive", step=dict(kind=kind, arg=arg, **mark))
+            self.launched = True
+        except OSError:
+            self.note("Could not start typing.", "err")
+        self.controls()
 
     def run_cloud_job(self, job, generation, original_focus, display, name):
         try:
@@ -867,13 +958,55 @@ class Runtime(QWidget):
         self.result = ("What happened" if error else "Cloud answer", response)
         self.on_task_done(1 if error else 0)
 
-    def run_host(self, task: str, mode: str, *, cloud=None, isolated: bool = False):
-        model = self.loaded_model or ((self.s.get("model") or "smart") if cloud else None)
+    keep_spare, spare = False, None
+
+    @staticmethod
+    def host_env():
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("FREEFALL_",))}
+        env["NO_PROXY"] = "127.0.0.1,localhost"
+        return env
+
+    def open_host(self, args, env):
+        p = sp.Popen([str(BRAIN_PY), "-I", "-B", str(ROOT / "ffdrive" / "host.py"), *args], stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.PIPE,
+                        text=True, encoding="utf8", errors="replace", creationflags=NOWIN, env=env, cwd=str(ROOT))
+        p.orders = queue.SimpleQueue()
+
+        def write():
+            """A process that does not read would hold up the window, and with it the user's “stop”."""
+            try:
+                while True:
+                    p.stdin.write(json.dumps(p.orders.get()) + "\n")
+                    p.stdin.flush()
+            except (OSError, ValueError):
+                pass
+        threading.Thread(target=write, daemon=True).start()
+        return p
+
+    def ready_host(self):
+        """Keep one task process loaded, so that a task starts at once. It does nothing until it is given one."""
+        if self.keep_spare and not self.closing and not (self.spare and self.spare.poll() is None):
+            try:
+                self.spare = self.open_host(["--standby"], self.host_env())
+            except OSError:
+                self.spare = None
+
+    def take_host(self, args, env):
+        """The waiting task process with this task, or a new one."""
+        p, self.spare = self.spare, None
+        if self.keep_spare:
+            QTimer.singleShot(500, self.ready_host)
+        if not (p and p.poll() is None):
+            p = self.open_host(["--standby"], env)
+        p.orders.put(dict(args=args, env=env))      # never on the command line: other programs can read that
+        return p
+
+    def run_host(self, task: str, mode: str, *, cloud=None, isolated: bool = False, step=None, extra=()):
+        model = self.loaded_model or ((self.s.get("model") or "smart") if cloud or step else None)
         if not model:
             return
         cfg = PROFILES[model]["config"]
         edge = self.s.get("max_edge_"+model,PROFILES[model]["edge"])
-        args = [str(BRAIN_PY), "-I", "-B", str(ROOT / "ffdrive" / "host.py"), "--config", cfg, "--mode", mode,
+        args = ["--config", cfg, "--mode", mode,
                 "--text", task, "--max-edge", str(edge), "--ui-pid", str(os.getpid()),
                 "--takeover", self.s["takeover"], "--max-turns", str(self.s["max_turns"]),
                 "--seconds", str(self.s["seconds"])]
@@ -882,6 +1015,9 @@ class Runtime(QWidget):
             provider, cloud_model, base, apps = cloud
             args += ["--cloud-provider", provider, "--cloud-model", cloud_model, "--cloud-endpoint", base,
                      "--cloud-apps", *sorted(apps)]
+        args += extra
+        if step:
+            args.append("--step")       # what to write follows over the pipe, not on the command line
         if mode == "drive" and self.s.get("benchmark_planner"):
             args.append("--benchmark-planner")
         if self.s.get("drawing", True):
@@ -901,7 +1037,7 @@ class Runtime(QWidget):
             args.append("--log-runs")
         hist = getattr(self, "history", [])[-6:] if self.s.get("memory", False) and not self.s.get("private") else []
         import re
-        if cloud or isolated:
+        if cloud or isolated or step:
             hist = []
         if hist and getattr(self,"resume_source",""):
             args+=["--source",self.resume_source]
@@ -909,21 +1045,17 @@ class Runtime(QWidget):
             args+=["--document",self.document]
         if hist:
             args += ["--context", json.dumps(hist, ensure_ascii=False)]
-        env = {k: v for k, v in os.environ.items() if not k.startswith(("FREEFALL_",))}
-        env["NO_PROXY"] = "127.0.0.1,localhost"
-        p = sp.Popen(args, stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.PIPE, text=True, encoding="utf8",
-                     errors="replace", creationflags=NOWIN, env=env, cwd=str(ROOT))
+        p = self.take_host(args, self.host_env())
         self.task, self.task_kind = p, mode
+        self.outcome, self.escaped, self.taken = None, False, False
+        if step:
+            self.send(dict(cmd="step", **step))
         self.render()
-        def timeout_task():
-            if self.task is p and p.poll() is None:
-                self.stop_task()
-                self.note("The task timed out. No action will be replayed.","warn")
-        QTimer.singleShot(1000*(max(1,int(self.s["seconds"]))+10),timeout_task)
+        self.watch_task(p, args)
         self.task_status.setText("● Working…")
 
         if mode == "drive":
-            self.pill.text.setText("Mic on   ·   Gemini working" if self.listener.active else ("Sharing with "+provider+"    ·    " if cloud else "Drive active    ·    ")+"Esc twice to stop")
+            self.pill.text.setText("Mic on   ·   Working" if self.listener.active else ("Sharing with "+provider+"    ·    " if cloud else "Drive active    ·    ")+"Esc twice to stop")
             self.pill.place()
             exclude_from_capture(self.pill)
             self.pill.show()
@@ -937,15 +1069,19 @@ class Runtime(QWidget):
                 if not line:
                     continue
                 try:
-                    event = json.loads(line)
+                    event = dict(json.loads(line))
+                    self.alive = time.monotonic()
                     reported |= event.get("ev") == "result"
                     self.bus.line.emit(dict(event,generation=generation))
-                except ValueError:
+                except (ValueError, TypeError):
                     self.bus.line.emit({"ev":"log","msg":"Invalid task event","generation":generation})
             code = p.wait()
             if not reported:
                 stopped = generation != self.generation
-                record_lost_result(p.pid, mode, code, stopped)
+                try:
+                    record_lost_result(p.pid, mode, code, stopped)
+                except OSError:
+                    pass            # a full disk must not keep the task “running”
                 self.bus.line.emit(dict(ev="result", generation=generation, status="stopped" if stopped else "failed",
                     reason="host_exit", summary="Stopped." if stopped else
                     "The task ended before it reported a result. Check the window before trying again."))
@@ -958,6 +1094,24 @@ class Runtime(QWidget):
 
         threading.Thread(target=read, daemon=True).start()
         threading.Thread(target=errs, daemon=True).start()
+
+    def watch_task(self, p, args):
+        """End a task process that takes too long. A task inside apps may take long, as long as it reports something."""
+        self.alive = began = time.monotonic()
+        most, silence = (900, 120) if "--inside" in args else (max(1, int(self.s["seconds"])) + 10, float("inf"))
+
+        def check():
+            if self.task is not p or p.poll() is not None:
+                return
+            now = time.monotonic()
+            if self.confirmation:
+                self.alive = now        # a question to the user may stand for a while
+            if now - began < most and now - self.alive < silence:
+                return QTimer.singleShot(5000, check)
+            self.stop_task(voice=self.listener.active)
+            self.outcome = dict(status="failed", summary="That took too long, so I stopped it.")
+            self.note("The task timed out. No action will be replayed.", "warn")
+        QTimer.singleShot(5000, check)
 
     def run_background(self, task: str):
         app = self.app_pick.currentText().strip()
@@ -1004,6 +1158,8 @@ class Runtime(QWidget):
     def send(self, obj: dict):
         p = self.task
         if p and p.stdin and self.task_kind in ("drive", "view"):
+            if hasattr(p, "orders"):
+                return p.orders.put(obj)
             try:
                 p.stdin.write(json.dumps(obj) + "\n")
                 p.stdin.flush()
@@ -1038,12 +1194,14 @@ class Runtime(QWidget):
                 p.kill()
                 release_input()
         QTimer.singleShot(1500, finish)
-        self.note("Stopping…", "warn")
+        self.note("Stopping…", "warn", aloud=False)        # they hear “Stopped.”, or what is done instead
 
     def emergency_stop(self):
         """Stop everything now: the task, held keys and buttons, and end the Drive session."""
         self.generation+=1
-        self.listener.end()
+        self.end_modes()
+        self.plan.halt()
+        self.listener.voice.hush()          # the microphone stays on: the voice may be all that the user has
         self.stop_gemini_audio()
         p = self.task
         if p:
@@ -1069,22 +1227,85 @@ class Runtime(QWidget):
                 and self.inference_ready())
 
     def live_engine(self):
-        """Who hears the live microphone. Google only with the audio permission given for it."""
+        """Who hears the live microphone: "local", "azure" or "gemini"."""
         if self.listener.active:
-            return "whisper" if self.listener.whisper else "gemini"
-        return "gemini" if self.s.get("gemini_send_voice_on_finish") else "whisper"
+            return self.listener.engine
+        if self.s.get("local_voice", True):
+            return "local"
+        return "azure" if self.s.get("cloud_provider") == "foundry" else "gemini"
 
     def continuous_enabled(self):
         return (self.gemini_voice_ready() and self.s.get("gemini_continuous",True)
-                and (self.s.get("cloud_provider") == "foundry" or self.s.get("gemini_send_voice_on_finish",False)))
+                and (self.live_engine() != "gemini" or self.s.get("gemini_send_voice_on_finish",False)))
 
     def toggle_microphone(self):
-        if self.listener.active or self.continuous_enabled():
+        if self.listener.wanted or self.listener.active or self.continuous_enabled():
             self.listener.toggle()
         elif self.gemini_voice_ready():
             self.toggle_gemini_recording()
         elif self.s.get("cloud_mode") != "Cloud":
             self.handsfree.toggle()
+
+    left = 0.0          # when a window of Freefall was closed by voice
+
+    def mine(self, text):
+        """Whether one of Freefall's own listeners took this phrase. The plan gets everything else."""
+        from ffdrive.mind import STOP, bare
+        from .dictation import Dictation
+        if self.private and self.private.on:
+            self.private.take(text)     # typed into the panel: no more kept or shown than what is said
+            return True
+        sheet = QApplication.activeModalWidget()
+        if bare(text) in STOP:
+            if sheet and not self.confirmation and hasattr(sheet, "reject"):
+                sheet.reject()
+                self.left = time.monotonic()
+            return False                # the plan stops everything, and tells each listener
+        # A mode that is on goes first, but an open question of Freefall itself goes before it. Dictation takes every word, so numbers and scrolling go before that.
+        modes = self.ears if self.own.question else sorted(self.ears, key=lambda ear: 2 if not getattr(ear, "on", False) else isinstance(ear, Dictation))
+        for ear in self.ears[:1] if self.confirmation or sheet else modes:
+            if ear.hear(text):
+                return True
+        if sheet and not self.confirmation:
+            if hasattr(sheet, "answer") and sheet.answer(text):
+                pass
+            elif bare(text) in CLOSE and hasattr(sheet, "reject"):
+                sheet.reject()
+            else:
+                self.listener.tell(f"{sheet.windowTitle() or 'A window of mine'} is open. Say “close” to leave it.")
+            if bare(text) in CLOSE:
+                self.left = time.monotonic()
+            return True
+        if bare(text) in CLOSE and bare(text).startswith("close") and time.monotonic() - self.left < 8:
+            self.left = 0.0             # it was meant for my window. Said once more it is meant for the one behind it
+            self.listener.tell("My window is closed already. Say it again to close the one in front.")
+            return True
+        return False
+
+    def patience(self, seconds):
+        """How long a question waits. Saying an answer takes longer than a click; without one the answer is no."""
+        return 300 if self.listener.active else seconds
+
+    def end_modes(self):
+        """“Stop” ends every way of listening that is on: numbers, a grid, dictation, a password."""
+        for ear in self.ears:
+            ear.stop()
+        if self.private:
+            self.private.end()
+
+    def question(self, text, then, act=""):
+        """Freefall itself asks something. `then(True or False)`. `act`: what the answer has to name, like "delete"."""
+        self.own.ask(text, lambda: then(True), lambda: then(False), act)
+
+    def say(self, text, limit=300):
+        """Show it and say it. With other people around only what is harmless is spoken."""
+        if self.s.get("quiet"):
+            self.handsfree.panel.present(text, True)
+            text = "It is on the screen."
+            if self.listener.wanted and self.s.get("voice_replies", True):
+                self.listener.voice.say(text)
+        else:
+            self.listener.tell(text, limit)
 
     def stop_gemini_audio(self):
         if self.cloud_mic is not None:
@@ -1150,7 +1371,7 @@ class Runtime(QWidget):
                 prompt = Sheet(self, f"Send this recording to {'Foundry' if azure else 'Gemini'}?", 420, 190)
                 prompt.lay.addWidget(label(("Your Azure account" if azure else "Google") + " receives the recorded audio and may charge for this turn. Cancel if you spoke private information.", wrap=True))
                 row(prompt.lay, btn("Cancel", prompt.reject), None, btn("Send once", prompt.accept, "run"))
-                QTimer.singleShot(20000, prompt.reject)
+                QTimer.singleShot(self.patience(20) * 1000, prompt.reject)
                 if not prompt.exec():
                     return
             if (self.generation != generation or self.mode() != desk_mode
@@ -1322,11 +1543,25 @@ class Runtime(QWidget):
         elif hid == 3:
             self.emergency_stop()
 
+    def restart(self):
+        """The watcher starts Freefall again."""
+        from .watch import AGAIN
+        self.ending = AGAIN
+        self.quit()
+
+    ending = 0
+
+    def back_again(self, was):
+        """After a crash: say so, and what was interrupted. Nothing is repeated without being asked."""
+        self.note("I had a problem and started again." + (f" I was working on this: {was}. Tell me if I should do it again." if was else ""), "warn")
+
     def quit(self):
-        self.listener.end()
+        self.listener.shut()
         self.stop_gemini_audio()
         self.handsfree.off()
         self.closing = True
+        if self.spare and self.spare.poll() is None:
+            self.spare.kill()
         self.emergency_stop() if self.task else None
         self.overlay.shutdown()
         self.pill.hide()
@@ -1334,9 +1569,9 @@ class Runtime(QWidget):
             ctypes.windll.winmm.mciSendStringW("close ffclip", None, 0, None)
         if self.host:
             self.stop_services()
-            QTimer.singleShot(15000, QApplication.quit)
+            QTimer.singleShot(15000, lambda: QApplication.exit(self.ending))
         else:
-            QApplication.quit()
+            QApplication.exit(self.ending)
 
 
 def mci(cmd: str):

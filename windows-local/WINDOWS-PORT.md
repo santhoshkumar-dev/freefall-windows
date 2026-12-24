@@ -1,5 +1,18 @@
 # Freefall Windows implementation report
 
+**This report describes the first Windows version of 20 December 2026.** Since then Freefall has become usable by voice alone:
+
+- `ffdesk/continuous.py`, `ffdrive/local_ear.py`: listening all the time, speech recognised on this PC
+- `ffdesk/plan.py`, `ffdrive/mind.py`: requests become steps that can be paused, corrected and continued
+- `ffdrive/agent.py`, `ffdrive/listed.py`, `ffdrive/evidence.py`: work inside an app by the names of its controls, and the check of the result
+- `ffdesk/reach.py`, `ffdrive/pointer.py`: numbers, grid, dragging, scrolling, held keys
+- `ffdesk/dictation.py`, `ffdrive/dictate.py`: dictation and corrections
+- `ffdesk/private.py`, `ffdrive/vault.py`: saved logins and signing in
+- `ffdesk/setup.py`, `ffdesk/remember.py`, `ffdrive/memory.py`: set-up, settings, memory, own commands
+- `ffdesk/watch.py`: starts Freefall again after a crash
+
+See [HANDS-FREE.md](HANDS-FREE.md) and the newest part of [TEST-RESULTS.md](TEST-RESULTS.md).
+
 20 December 2026 • Installed entry point [FreefallDesk.pyw](FreefallDesk.pyw) • [Original parity audit](PARITY.md) • [31 paired Windows screens](shots/integration-20261220-231214/index.html)
 
 The existing Freefall Desk desktop shortcut starts the redesigned app. Ctrl+Alt+F toggles the panel. Drag the header to float or use the arrow to dock. Return submits. Hold Ctrl+Alt+Space for local speech. Esc clears drawings, double Esc interrupts input and Ctrl+Alt+X releases input and ends Drive. Settings → General reopens onboarding. Settings → Self-test sends a silent WAV to Whisper and checks the input desktop, capture API, exclusion and model health.
@@ -36,7 +49,7 @@ All three requests used direct routing. Differences cannot be attributed to elem
 
 ## Rollback
 
-Quit Freefall from the tray. In PowerShell from the install folder run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Restore-PrePort.ps1`. The script backs up current files, restores the Phase 1 corrected Desk, prior settings, approval and changed engine files, and keeps a local import-path fallback. It does not remove the new modules or run logs, undo browser activity or discard Notepad documents. If you enabled Windows login startup, turn it off in Settings first. The script was syntax checked, not run against the active installation. FreefallDesk.classic.pyw is the corrected pre-redesign source. FreefallDesk.before-mac-ui.pyw is the older original with the history collision.
+Quit Freefall from the tray. In PowerShell from the Freefall folder run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Restore-PrePort.ps1`. The script backs up current files, restores the Phase 1 corrected Desk, prior settings, approval and changed engine files, and keeps a local import-path fallback. It does not remove the new modules or run logs, undo browser activity or discard Notepad documents. If you enabled Windows login startup, turn it off in Settings first. The script was syntax checked, not run against the active installation. FreefallDesk.classic.pyw is the corrected pre-redesign source. FreefallDesk.before-mac-ui.pyw is the older original with the history collision.
 
 ## Cloud inference
 

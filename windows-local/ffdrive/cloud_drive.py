@@ -5,6 +5,7 @@ import asyncio
 import re
 import threading
 import time
+import unicodedata
 from freefall.providers.base import StreamTiming
 
 from . import bench
@@ -106,7 +107,9 @@ def named_apps(text):
 
 
 def screen_for_provider(frame, apps, foreground, consistent):
-    """Fail before network I/O if the frame lost its approved application scope."""
+    """Fail before network I/O if the frame lost its approved application scope.
+
+    One secret on screen no longer refuses the whole window: it is painted black first."""
     if (not frame or not foreground or foreground.exe not in apps or
             not consistent(frame, foreground)):
         raise CloudError("Sharing paused because the active window is protected, stale or outside the approved apps.", "window_scope")
@@ -115,20 +118,152 @@ def screen_for_provider(frame, apps, foreground, consistent):
     l, t, r, b = foreground.rect
     if any(l < x+w and x < r and t < y+h and y < b for x, y, w, h in frame.meta.get("masks", ())):
         raise CloudError("Freefall blocked a window containing a detected protected field.", "protected_field")
-    if any(_SENSITIVE_LINE.search(str(entry.get("title", ""))) for entry in frame.meta.get("entries", ())):
+    covers = hidden(frame.meta.get("entries", ()))
+    if any(c is None or c[2] * c[3] > .6 * (r - l) * (b - t) for c in covers):
         raise CloudError("Freefall blocked a window containing potentially sensitive control text.", "sensitive_text")
-    return frame.jpeg
+    covers += codes(frame.meta.get("entries", ()))
+    if not covers:
+        return frame.jpeg
+    d = getattr(frame, "display", None)
+    return blackout(frame.jpeg, covers, (d.x, d.y, d.x + d.width_pt, d.y + d.height_pt) if d else (l, t, r, b))
 
 
 _SENSITIVE_LINE = re.compile(
-    r"(?i)\b(?:password|passcode|one[- ]time (?:code|password)|api[- ]?key|secret key|"
-    r"account number|card number|routing number|cvv|recovery code|authorization code|"
-    r"bearer token)\b|(?:\d[ -]?){13,19}|\b\d{3}-\d{2}-\d{4}\b|\b(?:sk-|AIza)[\w-]{12,}")
+    r"(?i)\b(?:password|passcode|passphrase|\w*passwor(?:t|te|ts|tes)|\w*kennw[oö]rt\w*|mots? de passe|contrase[nñ]as?|"
+    r"one[- ]time (?:code|password)|api[- ]?key|secret key|"
+    r"account number|card number|routing number|cvv|recovery codes?|authorization code|"
+    r"bearer token)\b|\b\d{3}-\d{2}-\d{4}\b|\b(?:sk-|AIza)[\w-]{12,}")
+# Card shapes only. A phone number followed by a time also has 13 digits, and is in every chat list.
+_CARD = re.compile(r"(?<!\d)(?:\d{4}([ -])\d{4}\1\d{4}\1\d{1,7}|3[47]\d\d[ -]\d{6}[ -]\d{5})(?!\d)")
+_LONG_NUMBER = re.compile(r"(?<!\d)\d{13,19}(?!\d)")
+# What a field is called that only the person fills in: sign-in, codes, cards, bank. English, German, French, Spanish,
+# written without accents, see `bare`. The same list decides what may be typed and what may be told to a model.
+_THEIRS = re.compile(
+    r"\bpass ?(?:words?|phrases?|codes?|keys?)\b|passwor[dt]|kennwort|\bmots? de passe\b|\bcontrasenas?\b|\bclave\b|"
+    r"\b(?:pin|otp|totp|[2m]fa|one ?time|einmal\w*|(?:(?:sms|push|chip|photo|m|i) ?)?tan)\b(?! tan\b)|"
+    r"\b(?:verification|security|authenticat\w+|auth|log ?in|sign ?in|access|confirmation|recovery|backup|activation|sms|reset|"
+    r"unlock|secret|private|api|two factor|2 step|two step|bearer|refresh) (?:codes?|keys?|tokens?|phrases?|pin)\b|"
+    r"\b(?:\d|four|six|eight)[ -]?digit (?:code|number)|\bdigit \d|\b(?:enter|type) (?:the |your )*code\b|^\W*(?:your|the) code\b|^\W*code\W*(?:required|pflichtfeld)?\W*$|"
+    r"(?:sicherheits|bestatigungs|verifizierungs|anmelde|zugangs|aktivierungs|freischalt|wiederherstellungs|bestatigungs) ?(?:code|schlussel|pin)|pruf(?:ziffer|nummer|code)|"
+    r"\bcode (?:de |d.|du )?(?:verification|securite|confirmation|validation|acces|secret|recuperation|activation|sms|authentification|a (?:\d|quatre|six) chiffres)|cryptogramme|"
+    r"\bcodigo (?:de |por )?(?:verificacion|seguridad|confirmacion|acceso|activacion|recuperacion|sms|autenticacion|\d digitos)|^\W*codigo\W*$|"
+    r"\b(?:security|secret) (?:question|answer)|maiden name|(?:sicherheits|geheim)\w* ?(?:frage|antwort)|\b(?:question|reponse) (?:de securite|secrete)|\b(?:pregunta|respuesta) (?:de seguridad|secreta)|"
+    r"\bcard ?(?:number|holder|no\b)|\b(?:credit|debit) card|\bname on (?:the )?card|\b(?:cvv|cvc)2?\b|\bcsc\b|\bexpiry|\bexpiration (?:date|month|year)|\bvalid thru|\bmm ?/ ?(?:yy|jj|aa)|"
+    r"kartennummer|karteninhaber|name auf der karte|ablaufdatum|gultig bis|\bnumero de (?:la |votre |su )?(?:carte|tarjeta|compte|cuenta)|\b(?:titulaire|nom|titular|nombre) (?:de|sur|en) (?:la )?(?:carte|tarjeta)|"
+    r"\bdate d.expiration|\bfecha de (?:caducidad|vencimiento|expiracion)|"
+    r"\biban\b|\bbic\b|\bswift code|\baccount (?:number|no\b)|\brouting\b|\bsort code|kontonummer|bankleitzahl|\bssn\b|\bsocial security|\bseed phrase")
+_PLAIN = re.compile(r"\b(?:post(?:al)?|zip|country|area|discount|promo\w*|coupon|voucher|product|item|error|source|qr|bar|colou?r|dial\w*|dress|"
+                    r"project|course|airport|language|currency|tax|short|invite|invitation|referral|class|room|meeting|status) ?codes?\b|\bcod(?:e|igo) (?:postal|promo\w*)")
+# A code beside words that speak of one. Times, prices and plain years are none.
+_SPEAKS = re.compile(r"\b(?:\w*codes?|codigos?|verif\w+|recovery|otp|pins?|tan|[2m]fa|two[- ]factor|authenticat\w+|authentif\w+|autentic\w+|einmal\w+|clave)\b")
+_SHAPES = re.compile(r"(?<![\w:.,/#+$€£-])(?:\d{3,4}[ -]\d{3,4}|\d{4,8}|[A-Z]{1,3}-\d{4,8}|(?=[A-Z-]*\d)[A-Z\d]{3,8}(?:-[A-Z\d]{3,8})+|(?=[a-z-]*\d)[a-z\d]{4,8}(?:-[a-z\d]{4,8})+|"
+                     r"(?=[A-Z]*\d)(?=\d*[A-Z])[A-Z\d]{5,64}|(?:[a-z2-7]{4} ){3,}[a-z2-7]{4})(?![\w%€]|[:.,/-]\d)")
+_YEAR = re.compile(r"(?:19|20)\d\d")
+_TOLD = re.compile(r"(?i)(\b(?:password|passphrase|passcode|passwort|kennwort|mot de passe|contrase[nñ]a|pin)\s*(?:[:=]\s*(?=\S)|\b(?:is|ist|lautet|est|es)\b\s*"
+                   r"(?!(?:not|too|the|a|an|in|required|needed|missing|wrong|incorrect|invalid|correct|weak|strong|very|case|nicht|falsch|zu|incorrecta?|trop|obligat\w+)\b)))((?<=[:=])[^#\"|•]+|(?<=[:=] )[^#\"|•]+|[^\s•]+)")
+HIDDEN = "••••"
+_BESIDE = {"AXStaticText", "AXTextField", "AXTextArea", "AXComboBox", "AXCell", "AXGroup"}
+
+
+def _luhn(number):
+    digits = [int(c) for c in number if c.isdigit()][::-1]
+    return sum(d if i % 2 == 0 else sum(divmod(d * 2, 10)) for i, d in enumerate(digits)) % 10 == 0
+
+
+def secret(text):
+    """A credential, or a label that usually stands beside one."""
+    return bool(_SENSITIVE_LINE.search(text) or _LONG_NUMBER.search(text) or
+                any(_luhn(m[0]) for m in _CARD.finditer(text)))
+
+
+def bare(text):
+    """Small letters without accents, words apart: "Contraseña" and "one_time-code" as the lists above know them."""
+    text = "".join(c for c in unicodedata.normalize("NFKD", str(text)) if not unicodedata.combining(c)).lower()
+    return " ".join(re.sub(r"[_\-‐-―]+", " ", text).split())
+
+
+def theirs(name):
+    """Whether only the person may fill in a field of this name. Its content is told to nobody."""
+    return bool(_THEIRS.search(_PLAIN.sub(" ", bare(name))))
+
+
+def speaks(line):
+    return bool(_SPEAKS.search(_PLAIN.sub(" ", bare(line))))
+
+
+def masked(line, near=False):
+    """A line without the code or password that it tells. `near`: the lines around it speak of one."""
+    if not near and not speaks(line):
+        return _TOLD.sub(lambda m: m[1] + HIDDEN, line)
+
+    def cover(m):
+        year = _YEAR.fullmatch(m[0]) and not re.search(r"(?i)(?:code|pin|otp|tan)\W{0,3}(?:is |ist |est |es )?$", line[:m.start()])
+        words = " " in m[0] and not re.search(r"\d", m[0])
+        return m[0] if year or words else HIDDEN
+    return _TOLD.sub(lambda m: m[1] + HIDDEN, _SHAPES.sub(cover, line))
+
+
+def without_codes(lines):
+    """Lines of a screen or text with codes masked. One that stands alone counts when a line close to it speaks of a code."""
+    alone = re.compile(r"\W*(?:(?:text|item|button|group|column|link|field|document|option)\s+)?(?:%s)\W*(?:#\d+.*)?" % _SHAPES.pattern)
+    talk = [speaks(line) for line in lines]
+    return [masked(line, any(talk[max(0, n - 3):n + 3]) and bool(alone.fullmatch(line))) for n, line in enumerate(lines)]
+
+
+def codes(entries):
+    """Rectangles to cover in a picture beside those of `hidden`: codes, and fields that only the person fills in."""
+    said = [str(e.get("title") or "") for e in entries]
+    return [e["rect"] for e, line, safe in zip(entries, said, without_codes(said))
+            if e.get("rect") and (safe != line or e.get("role") in {"AXTextField", "AXTextArea", "AXComboBox", "AXIncrementor"} and (e.get("locked") or theirs(e.get("name", line))))]
+
+
+def hidden(entries):
+    """Screen rectangles to cover before sharing. None marks a secret whose place is unknown."""
+    covers = []
+    for entry in entries:
+        title = str(entry.get("title", ""))
+        if not secret(title):
+            continue
+        covers.append(entry.get("rect"))
+        if entry.get("rect") and len(title) <= 40 and len(title.split()) <= 4:
+            # "API key" is only a label. The value is the text or field to its right, or just below it.
+            x, y, w, h = entry["rect"]
+            for other in entries:
+                if other is entry or other.get("role") not in _BESIDE or not other.get("rect"):
+                    continue
+                ox, oy, ow, oh = other["rect"]
+                right = 0 <= ox - x <= w + 500 and oy < y + h and y < oy + oh
+                below = 0 <= oy - y <= 2.5 * h and ox < x + w and x < ox + ow
+                if (right or below) and ow * oh <= 40 * max(1, w * h):
+                    covers.append(other["rect"])
+    return covers
+
+
+def blackout(jpeg, covers, region):
+    """Paint screen rectangles black in a picture of `region`."""
+    import io
+    from PIL import Image, ImageDraw
+    image = Image.open(io.BytesIO(jpeg)).convert("RGB")
+    left, top, right, bottom = region
+    sx, sy = image.width / (right - left), image.height / (bottom - top)
+    canvas = ImageDraw.Draw(image)
+    for x, y, w, h in covers:
+        canvas.rectangle(((x - left) * sx - 2, (y - top) * sy - 2, (x - left + w) * sx + 2, (y - top + h) * sy + 2), fill="black")
+    data = io.BytesIO()
+    image.save(data, format="JPEG", quality=90)
+    return data.getvalue()
 
 
 def safe_context(text):
-    return "\n".join("[sensitive observation omitted]" if _SENSITIVE_LINE.search(line) else line
-                     for line in text.splitlines())[:24000]
+    """Drop only the part of a line that holds a secret, so one control does not hide the others."""
+    def clean(line):
+        if not secret(line):
+            return line
+        parts = line.split(" | ")
+        kept = [part for part in parts if not secret(part)]
+        # A secret that shows only when the parts are joined: drop the whole line.
+        return " | ".join(kept) if len(kept) < len(parts) and kept else "[sensitive observation omitted]"
+    return "\n".join(without_codes([clean(line) for line in text.splitlines()]))[:24000]
 
 
 class CloudDriveProvider:
@@ -181,13 +316,18 @@ class CloudDriveProvider:
         campaign = bench.load()
         if campaign:
             campaign.save(f"turn{self.turn:02}-{purpose}.jpg", jpeg)
-        for wait in (*OVERLOAD_WAITS, None):
+        waits, repeated = list(OVERLOAD_WAITS), False
+        while True:
             try:
                 response, meters = self.client.generate(self.model, prompt, safe_context(text), jpeg=jpeg)
                 break
             except CloudError as exc:
-                if wait is None or exc.code not in ("overloaded", "rate_limit"):
+                if exc.code == "empty_answer" and not repeated and not self.stopped():
+                    repeated = True         # it finished without a word: ask once more
+                    continue
+                if not waits or exc.code not in ("overloaded", "rate_limit"):
                     raise
+                wait = waits.pop(0)
                 if exc.code == "rate_limit":
                     # A per-minute limit clears by itself. Longer ones are the user's to decide.
                     if exc.retry is None or exc.retry > 65:

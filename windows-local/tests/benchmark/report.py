@@ -51,7 +51,7 @@ def spread(values):
 def main():
     a = argparse.ArgumentParser()
     a.add_argument("--since", default="")
-    a.add_argument("--provider", default="gemini", choices=("gemini", "groq", "foundry"))
+    a.add_argument("--provider", default="gemini", choices=("gemini", "groq", "foundry", "openai"))
     a.add_argument("--out", type=Path)
     o = a.parse_args()
     o.out = o.out or LOGS / ("report.md" if o.provider == "gemini" else f"report-{o.provider}.md")

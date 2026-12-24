@@ -1,0 +1,1104 @@
+"""The plan: what the user asked for, as steps that run one after another and change when they say more.
+
+Words come in through `hear`. Fixed commands become steps at once; everything else goes to the planning
+model as text, which answers with a few steps. Input to other apps always goes through the same task
+process, checks and emergency stop as a typed request.
+"""
+from __future__ import annotations
+
+import base64
+import json
+import os
+import re
+import threading
+import time
+from collections import deque
+from http.client import HTTPSConnection
+from queue import Empty, Queue
+
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
+
+from ffdrive import intent, listed, memory, mind, research
+from ffdrive.cloud import PROVIDERS, Client, CloudError, Kept, withheld
+from ffdrive.intent import read_only
+from ffdrive.mind import AGAIN, GO, HOLD, QUIET, REFUSED, SKIP, STOP, Step, agreed, bare, refused
+from .watch import record
+
+# After a run of phrases that were not for Freefall, only something that sounds like a request is looked at.
+REQUEST = re.compile(r"\b(?:freefall|free fall)\b|^(?:open|close|click|go|search|find|look|play|pause|type|write|note|add|read|research|"
+                     r"tell|show|switch|scroll|press|start|make|create|send|reply|turn|set|undo|copy|paste|what|who|how|when|where|why|can you|"
+                     r"could you|please|i want|i need|take|put|move|save|download|summari[sz]e|explain|compare|now|then|also|and|no|actually)\b", re.I)
+# Words that take something back. Without one of them an answer to a side question leaves the work alone.
+BEFORE = re.compile(r"\bbefore (?:that|this|you|doing)\b|^(?:oh |ok(?:ay)? |but |and |wait )*first\b(?! of)|\bfirst[.!]?$", re.I)
+CANCEL = re.compile(r"\b(?:stop|cancel|forget|never ?mind|instead|leave|don['’]?t|drop|wrong|enough|rather)\b", re.I)
+CHANGE = re.compile(r"\b(?:no|not|stop|cancel|forget|never ?mind|instead|leave|don['’]?t|actually|drop|wait|sorry|wrong|enough|rather)\b", re.I)
+OTHER = re.compile(r"(?:the (?:one|other|first|second|third|\w+ one)\b|the (?:last|next)$|to (?!do\b|be\b)\w|for (?!sure\b|now\b|example\b|instance\b|real\b|certain\b)\w|i mean(?:t)?\b|(?:someone|somebody) else\b|another\b|other\b|wrong\b|(?:not|its not|thats not) (?:that|this|him|her|them|to|the)\b)")
+WHAT = re.compile(r"\b(?:what|who|whom|which|read|repeat|again|say)\b")
+OUTSIDE = {"note", "add", "type", "press"}      # typing steps with their own small task
+INSTANT = {"volume", "media"}
+PATIENCE = 4.0      # seconds a step waits for the user to finish talking
+REST = 25.0         # seconds to wait for the rest of an unfinished request
+SOURCES = ("wiki", "web", "read")
+# What the user hears when a question to the model failed. They cannot read a status code, and most of it passes.
+TROUBLE = {"dns": "There is no internet at the moment.", "network": "There is no internet at the moment.", "timeout": "The answer took too long.",
+           "overloaded": "The model is too busy at the moment.", "rate_limit": "The model needs a short break.", "empty_answer": "I got no answer to that.",
+           "bad_json": "The internet connection answered with something else. Maybe this Wi-Fi wants you to sign in first.",
+           "http_error": "The model did not accept that.", "tls": "The connection was not safe, so I stopped it."}
+
+
+def trouble(error):
+    """A failed question in plain words, and what still works."""
+    text = TROUBLE.get(getattr(error, "code", ""), str(error))
+    return text + (" Say “try again” in a moment. Simple commands, like open or scroll, still work." if isinstance(error, CloudError) and error.code in TROUBLE else "")
+
+
+LATE = {"none": 2.5, "low": 4.0, "medium": 9.0, "high": 18.0}       # an answer that takes longer than this is asked for once more
+
+
+class Model:
+    """The planning model on lines that stay open: for planning, for reading long texts, and for working in an app."""
+
+    def __init__(self, desk):
+        self.d = desk
+        self.lines = {use: [] for use in ("plan", "read", "act")}
+
+    def line(self, use):
+        """A connection that waits for no other answer."""
+        free = next((line for line in self.lines[use] if not line.lock.locked()), None)
+        if not free:
+            limit = 12 if use == "plan" else 30         # somebody is waiting for it in silence
+            self.lines[use].append(free := Kept(lambda host: HTTPSConnection(host, timeout=limit)))
+        return free
+
+    def settings(self):
+        s = self.d.s
+        provider = s.get("cloud_provider")
+        return provider, s.get("cloud_models", {}).get(provider), s.get("cloud_endpoints", {}).get(provider, "")
+
+    def warm(self, use="plan"):
+        """Connect while the user is still talking."""
+        provider, _, custom = self.settings()
+
+        def wake():
+            """A browser lists its buttons and names only from the first question on."""
+            from ffdrive import names
+            try:
+                if names.usable(win := front_window(os.getpid()), os.getpid()):
+                    names.visible(win)
+            except (OSError, ValueError):
+                pass
+        if use == "plan":
+            threading.Thread(target=wake, daemon=True).start()
+
+        def work():
+            try:
+                from ffdrive.cloud import endpoint
+                if provider == "foundry":
+                    from ffdrive.foundry import token
+                    token()
+                self.line(use).open(endpoint(provider, custom))
+            except (CloudError, OSError):
+                pass        # the request itself will report it
+        threading.Thread(target=work, daemon=True).start()
+
+    def ask(self, guide, text, use="plan", jpeg=None, effort=""):
+        """One question to the model, asked once more when that can help. Runs in a worker thread. -> (answer, usage)"""
+        try:
+            return self.question(guide, text, use, jpeg, effort)
+        except CloudError as error:
+            if error.http == 401 and self.settings()[0] == "foundry":
+                from ffdrive.foundry import forget
+                forget()
+            elif error.code == "empty_answer":
+                effort = "low"          # it thought until its space was used up
+            elif error.code in ("overloaded", "rate_limit") or (error.http or 0) >= 500:
+                if (error.retry or 1) > 20:
+                    raise
+                time.sleep(error.retry or 1)
+            else:
+                raise
+        return self.question(guide, text, use, jpeg, effort)
+
+    def question(self, guide, text, use, jpeg, effort):
+        provider, model, custom = self.settings()
+        # In long lists of controls a little thought is worth its 0.3 s: 43 of 45 answers right instead of 39.
+        effort = effort or {"act": "low"}.get(use, "none")
+        answers = Queue()
+
+        def once(line):
+            try:
+                answers.put((Client(provider, custom, transport=line).generate(model, guide, text, jpeg=jpeg, effort=effort if provider == "foundry" else None), None))
+            except Exception as error:      # the last one is raised below
+                answers.put((None, error))
+        # One answer in fifteen took 8 to 15 seconds instead of one. The same question on another line is back long before.
+        asked, waiting, late = 0, 0, LATE[effort] + len(text) / 8000 + bool(jpeg)
+        while True:
+            if asked < 2:
+                threading.Thread(target=once, args=(self.line(use),), daemon=True).start()
+                asked, waiting = asked + 1, waiting + 1
+            try:
+                answer, error = answers.get(timeout=late if asked == 1 else None)
+            except Empty:
+                continue
+            waiting -= 1
+            if not error:
+                return answer
+            if not waiting:
+                raise error
+
+
+def front_window(own):
+    """The window the user works in, never Freefall's own."""
+    from ffdrive import window_actions as WA
+    return next(iter(WA.app_windows(own)), None)
+
+
+def surroundings(own):
+    """What is in front and what else is open: app names and known sites, never a title or a page."""
+    from ffdrive import window_actions as WA, winutil as wu
+    from ffdrive.media import address
+    from urllib.parse import urlsplit
+    names = {"msedge.exe": "Edge", "chrome.exe": "Chrome", "explorer.exe": "File Explorer", "code.exe": "VS Code", "olk.exe": "Outlook"}
+
+    def name(win):
+        if win.exe == "applicationframehost.exe":
+            return win.title if win.title in ("Calculator", "Settings", "Clock", "Photos", "Mail", "Calendar") else "a Windows app"
+        if win.exe == "msedge.exe":
+            raw = address(win) or ""
+            site = urlsplit(raw if "://" in raw else "https://" + raw).hostname if raw else ""
+            return f"Edge ({site})" if site and "." in site else "Edge"
+        if spoken := WA.EXE_NAMES.get(win.exe):
+            return names.get(win.exe) or {"chatgpt": "ChatGPT", "whatsapp": "WhatsApp", "powerpoint": "PowerPoint", "vlc": "VLC", "obs": "OBS"}.get(spoken[0], spoken[0].title())
+        return names.get(win.exe) or win.exe.removesuffix(".exe").replace("_", " ").title()
+    windows = [w for w in WA.app_windows(own) if not wu.protected_reason(w)][:7]
+    seen = list(dict.fromkeys(name(w) for w in windows))
+    return (seen[0] if seen else "", seen[1:6])
+
+
+MAKES = re.compile(r"(?:add|create|make|write|put|note|enter|fill|set up|schedule|plan)\b", re.I)
+SWAPS = re.compile(r"(?:replace|change|swap|switch|exchange|correct)\b", re.I)
+
+
+def content(text):
+    return {w for w in re.findall(r"\w{3,}", text.casefold()) if w not in ("the", "and", "for", "with", "from", "list", "into", "that", "this")}
+
+
+class Plan(QObject):
+    landed = Signal(object, object, object)     # results of worker threads, back on the window's thread
+
+    def __init__(self, desk):
+        super().__init__(desk)
+        self.d, self.model = desk, Model(desk)
+        self.steps, self.active, self.title = [], None, ""
+        self.before = deque(maxlen=6)       # (the user's words, how it ended)
+        self.unplanned = []                 # heard, not turned into steps yet
+        self.notes, self.source, self.mark = "", "", {}
+        self.turn, self.thinking, self.tries, self.ignored = 0, False, 0, 0
+        self.hold, self.asked, self.more, self.over = "", "", 0.0, True
+        self.early, self.lost = False, ""       # “wait” was said while planning; a request that no answer came for
+        self.told, self.spoken, self.parts, self.better = "", False, set(), ""
+        self.handed = None                  # the task process that already got an answer
+        self.heard = 0.0, ""                # when something was heard last, and what: kept here for 30 s, never sent or written down
+        self.landed.connect(lambda then, result, error: then(result, error))
+        self.clock = QTimer(self, singleShot=True, timeout=self.advance)
+        self.spoke, self.sign, self.began, self.mused = 0.0, "", 0.0, 0     # when something was said last, and the last sign of life
+        self.repeated = 0, ""               # the question that was asked a second time, because nobody answered
+        self.life = QTimer(self, interval=1000, timeout=self.alive)
+        self.life.start()
+
+    # ---- what the desk asks
+    def enabled(self):
+        d = self.d
+        return (d.s.get("cloud_mode") == "Cloud" and d.automatic_drive() and not d.s.get("benchmark_planner")
+                and PROVIDERS[d.s["cloud_provider"]].protocol not in ("cohere", "perplexity"))
+
+    @property
+    def todo(self):
+        return [s for s in self.steps if s.state == "todo"]
+
+    @property
+    def busy(self):
+        return bool(self.active or self.thinking or (self.todo and not self.hold))
+
+    def doing(self):
+        """The step at work, for the start after a crash."""
+        return self.active.label if self.active else ""
+
+    def rows(self):
+        """The plan as the user sees it: (state, line, time)."""
+        look = {"unsure": "done", "skipped": "todo"}
+        rows = [(look.get(s.state, s.state), s.label + (" · skipped" if s.state == "skipped" else f" · {s.note}" if s.note and s.state in ("failed", "active") else ""),
+                 f"{s.took:.1f} s" if s.took >= .05 else "") for s in self.steps]
+        if self.thinking:
+            rows.append(("active", "Planning…", ""))
+        elif self.hold:
+            rows.append(("waiting", self.hold, ""))
+        elif self.more:
+            rows.append(("waiting", "Listening for the rest…", ""))
+        return rows
+
+    # ---- hearing
+    def hear(self, text, spoken=False):
+        """Take in one finished phrase, or a typed request."""
+        d, text, key = self.d, " ".join(text.split()), bare(text)
+        self.spoken = spoken
+        if not key:
+            return
+        if key == "emergency stop":
+            d.emergency_stop()
+            return self.brief("Stopped everything.")
+        if d.confirmation and self.answer_confirmation(key):
+            return
+        if key in QUIET:
+            return d.listener.voice.hush()
+        if key in STOP:
+            return self.stop()
+        if key in HOLD:
+            return self.pause("Paused. Say “continue” to go on.")
+        if d.pending_q and "“continue”" in d.pending_q[1] and (step := next((s for s in self.steps if s.state == "waiting"), None)):
+            login = [s for s in mind.quick(text) or () if s.kind == "login"]
+            if login or key in GO:          # the person signed in, or wants it done: then the task goes on where it was
+                d.pending_q, step.state, self.hold = None, "todo", ""
+                self.brief("Going on.")
+                return self.extend(login, text, first=True) if login else self.advance()
+        if key in GO and self.hold and d.pending_q:
+            self.hold = ""              # it goes on with the answer
+            return self.tell(d.pending_q[1])
+        if key in GO and (self.hold or self.todo):
+            self.hold = ""
+            self.brief("Going on.")
+            return self.advance()
+        if key in SKIP and (self.active or self.todo):
+            return self.skip()
+        if key in AGAIN and self.lost:
+            return self.think(self.lost)
+        if key in AGAIN and (again := next((s for s in reversed(self.steps) if s.state in ("failed", "done", "unsure")), None)):
+            if again.kind in mind.LOCAL:
+                return self.tell("Please say it once more.")        # what it worked with is forgotten
+            return self.extend([Step(again.kind, again.arg, said=again.said, memo=again.memo if again.state == "failed" else None)], text, first=True)
+        if mind.nod(key) and not (self.asked or d.pending_q):
+            return
+        now, (then, last) = time.monotonic(), self.heard
+        last = last if now - then < 30 else ""
+        self.heard = now, f"{last} {text}"[-300:]
+        if why := withheld(text, last):
+            d.own.before = "something that sounded like a secret"       # “what did you hear” is answered aloud
+            return self.tell(why)
+        if spoken and self.ignored == 4 and not REQUEST.search(text):
+            self.ignored += 1
+            return self.tell("I am not sure that you mean me. If you do, start with “Freefall”.")
+        if spoken and self.ignored > 4 and not REQUEST.search(text):
+            return self.show("Not sent. Start with “Freefall” if that was for me.")
+        if d.pending_q:
+            return self.reply(text)
+        if self.unplanned or self.asked or self.more:
+            return self.think(text)
+        from ffdrive import names, window_actions
+        if deaf := window_actions.deaf(text):
+            return d.question(deaf[1], lambda yes: self.think(text) if yes else self.tell("Okay, I won't."), act=deaf[0])
+        if steps := mind.quick(text) or self.known(text):
+            return self.extend(steps, text)
+        asked = names.request(text)
+        if asked and not self.busy and not self.hold:
+            return self.look(asked, text)
+        self.think(text)
+
+    def answer_confirmation(self, key):
+        """“Yes” counts only after the question was there long enough. Whatever is unclear decides nothing."""
+        d = self.d
+        if key in STOP:
+            d.decide(False)
+            self.stop()
+            return True
+        named = d.act not in ("", "ask") and re.match(r"(?:yes|yeah|okay|ok|please)\b", key) and intent.named(key, d.act)
+        if (agreed(key) or named) and intent.differs(key, d.act, str(d.confirmation.get("summary") or "")):
+            d.ask_aloud()           # “delete it”, when it was about sending
+            return True
+        if agreed(key) or named:
+            if d.act not in ("", "ask") and not intent.named(key, d.act):
+                self.tell(f"Please name it together with your answer: {intent.word(d.act, str(d.confirmation.get('summary') or ''))}.")
+            elif time.monotonic() >= d.armed:
+                self.show("Approved.")
+                d.decide(True)
+            else:
+                self.tell("Please say that again.")
+            return True
+        if refused(key):
+            d.decide(False)
+            self.tell("Okay, I won't.")
+            return True
+        if key in HOLD:
+            self.tell("Take your time. I am waiting for your answer.")
+        elif REFUSED.match(key) or key.split()[0] in ("yes", "yeah", "okay", "ok") and "or no" not in key:
+            if REFUSED.match(key) and not re.match(r"no (?:problem|worries|doubt)\b", key):
+                self.unwanted = str(d.confirmation.get("summary") or "")
+            d.decide(False)         # “no, to Priya” and “yes, but later”: something else is wanted
+            return False
+        elif WHAT.search(key) and len(key.split()) <= 7:
+            d.ask_aloud()
+        elif OTHER.match(key) and len(key.split()) <= 5 and not re.search(r"\b(?:yes|yeah|okay|ok|sure)\b", key) and not self.same(key):
+            self.unwanted = str(d.confirmation.get("summary") or "")
+            d.decide(False)         # “the one from work”: another one is meant
+            return False
+        elif len(key.split()) <= 6 and not REQUEST.search(key):
+            self.tell("I need a clear answer. Shall I?")
+        else:
+            return False
+        return True
+
+    def same(self, key):
+        """Whether “to Asha Rao” only repeats whom the question named."""
+        from ffdrive.names import _norm
+        said = re.sub(r"^(?:to|for|i meant?) ", "", key)
+        goes = re.search(r"It goes to ([^.\n]+)", str(self.d.confirmation.get("summary") or ""))
+        return bool(said != key and goes and _norm(goes[1]) == _norm(said))
+
+    def reply(self, text):
+        """The task that is waiting asked something."""
+        d = self.d
+        step = next((s for s in self.steps if s.state == "waiting"), None)
+        if step and d.continuation_for(text):
+            self.active, step.state, step.note = step, "active", ""
+            self.launch(step, text)
+            return
+        d.pending_q = None
+        if step:
+            step.state = "skipped"
+        self.hear(text, self.spoken)
+
+    @staticmethod
+    def known(text):
+        """One step for a request that the fixed rules carry out alone. Text to type is left to the plan."""
+        from ffdrive import router as R, window_actions as WA
+        if WA.plan(text, R.parse) is None:
+            plan = R.parse(text)
+            if not plan or plan.kind in ("clarify", "app_type"):
+                return None
+        return [Step("run", text, said=text)]
+
+    def look(self, asked, text):
+        """“Open Asha Rao”: when that name is on screen it is clicked right away, else the model finds the way."""
+        own = self.own()
+
+        def work():
+            from ffdrive import names
+            count, end = -1, time.monotonic() + .8
+            while names.usable(win := front_window(own), own):
+                rows = names.visible(win)
+                if names.choose(rows, asked[0], win.rect, asked[1]):
+                    return True
+                if len(rows) == count or time.monotonic() > end:
+                    break           # a browser lists its controls only after it was asked once
+                count = len(rows)
+                time.sleep(.12)
+            return False
+
+        def then(seen, error):
+            if self.turn != turn:
+                return
+            self.thinking = False
+            if seen:
+                self.unplanned.clear()
+                self.extend([Step("run", text, said=text)], text)
+            else:
+                self.think(unseen=asked[0] if asked[1] != "exact" else "")      # “File menu and then Print” is no name
+        self.unplanned.append(text)
+        self.turn += 1
+        turn, self.thinking, self.began = self.turn, True, time.monotonic()
+        self.job(work, then)
+
+    @staticmethod
+    def own():
+        return os.getpid()
+
+    # ---- thinking
+    def think(self, said="", problem="", unseen=""):
+        """Ask the model for steps. Words that come meanwhile are planned together with these."""
+        if said:
+            self.unplanned.append(said)
+        self.turn += 1
+        turn, words, own = self.turn, " ".join(self.unplanned), self.own()
+        # What was cancelled is not told: the model would take it up again.
+        known = dict(plan=[Step(s.kind, s.arg or s.said * (s.kind in mind.LOCAL), s.state) for s in self.steps if s.state != "skipped"][-10:], before=list(self.before), notes=self.source,
+                     asked=self.asked, problem=problem, unseen=unseen, now=time.strftime("%A %d %B %Y, %H:%M"))
+        self.thinking, self.began = True, time.monotonic()
+
+        def work():
+            front, others = surroundings(own)
+            told = mind.context(words, front=front, others=others, facts=memory.lines(words), **known)
+            answer, meters = self.model.ask(mind.GUIDE, told)
+            reply = mind.parse(answer, words)
+            reply.steps = mind.sending(mind.unasked(reply.steps, told), words)
+            mind.rest(reply, words)
+            if not self.active and not problem and not self.asked:
+                mind.look(reply, words)
+            return reply, meters
+
+        def then(result, error):
+            if result:
+                self.d.record_cloud_usage(result[1])
+            if turn != self.turn:
+                return          # the user said more: a newer thought is on its way
+            self.thinking = False
+            self.unplanned.clear()
+            if error:
+                self.asked = ""
+                if problem:
+                    self.clear()        # what comes after a failed step would work in the wrong place
+                elif words and (steps := mind.quick(words) or self.known(words)):
+                    return self.extend(steps, words)        # an open question had sent it to the model
+                self.lost = words
+                self.tell(trouble(error) if isinstance(error, CloudError) else "I could not plan that. Please say it again.")
+                return self.advance()
+            self.lost = ""
+            self.apply(result[0], words, problem)
+        self.job(work, then)
+        self.show()
+
+    def apply(self, reply, words, problem=""):
+        d = self.d
+        unwanted, self.unwanted = getattr(self, "unwanted", ""), ""         # it belongs to this answer only
+        if reply.ignore and not reply.steps and not reply.drop:
+            self.ignored += 1
+            self.show(f"“{words}” · not for me")
+            return self.advance()
+        if reply.drop and reply.steps and all(s.kind == "say" for s in reply.steps) and not CHANGE.search(words):
+            reply.drop = False
+        if reply.drop and reply.steps and BEFORE.search(words) and not CANCEL.search(words):
+            reply.drop, reply.first = False, True       # "before that …" adds something, the rest still has to be done
+        same = bool(self.asked or self.more or problem)
+        self.ignored, self.asked = 0, ""
+        if d.confirmation and (reply.drop or reply.steps):
+            d.decide(False)
+        if self.active and reply.steps and all(s.kind == "say" for s in reply.steps) and not reply.drop:
+            return self.tell(" ".join(s.arg for s in reply.steps), 420)     # answered on the side, the work goes on
+        before = self.active if reply.drop else next((s for s in reversed(self.steps) if s.state == "failed"), None) if problem else None
+        if before and before.kind == "do" and (step := next((s for s in reply.steps if s.kind == "do"), None)):
+            words = words or before.said            # the next try knows what was asked, and how far the last one got
+            memo = before.memo or {}
+            making = MAKES.match(before.arg) and not intent.sensitive(before.arg)
+            swap = re.fullmatch(r"\W*(.+?) (?:instead of|rather than) (.+)", words)
+            if reply.drop and making and swap and SWAPS.match(step.arg) and not CHANGE.search(swap[1]) and content(swap[2]) and content(swap[2]) <= content(before.arg) & content(step.arg):
+                # “Oat milk instead of tea” while the tea is only being added: there is nothing to replace yet
+                step.arg = f"{before.arg.rstrip(' .')}. With this change to it: {step.arg}"
+            step.memo = memo if problem else dict(memo, story=[f'Before the user changed their mind, this was being done: "{before.arg[:300]}". It was stopped on the way, '
+                                                               "so nothing of it may be there yet, or a half-filled form. Look first"
+                                                               + (". When the task now only changes a detail of what that one was to make, and that is not there yet, make it, with the change" if making else ""), *memo.get("story", ())])
+        if unwanted and (step := next((s for s in reply.steps if s.kind == "do"), None)):
+            memo = step.memo or {}
+            step.memo = dict(memo, story=[f'The user was just asked: "{unwanted[:240]}" and did not agree, but said: "{words[:200]}". So never do exactly that. What was typed for it may still be there', *memo.get("story", ())])
+        if reply.drop:
+            self.clear()
+        self.more = time.monotonic() if reply.wait else 0.0
+        if problem and all(s.kind in mind.TALK for s in reply.steps):
+            self.clear()        # no way around the problem: what depended on it is off
+        if problem and any((s.kind, s.arg) == (old.kind, old.arg) and old.state == "failed" for s in reply.steps for old in self.steps):
+            return self.give_up()
+        if not self.mark and not any(s.kind in ("note", "write") for s in self.steps + reply.steps):
+            for step in reply.steps:
+                if step.kind == "add":          # there is no note: something in the app in front is meant
+                    step.kind, step.arg = "do", words if len(reply.steps) == 1 and words else "Add " + step.arg
+        if reply.steps:
+            if problem and any(s.kind not in mind.TALK for s in reply.steps):
+                self.brief("That did not work. I am trying another way.")
+            return self.extend(reply.steps, words, first=reply.first or bool(problem), same=same)
+        if reply.drop:
+            self.brief("Okay, I dropped that.")
+        elif not reply.wait:
+            self.tell("I didn't get that. Please say it another way.")
+        self.advance()
+
+    # ---- the plan itself
+    def extend(self, steps, said, first=False, same=False):
+        fresh = self.over or not (same or self.active or self.todo or self.waiting())
+        if self.hold and self.early and not (steps and steps[0].kind in mind.LOCAL):
+            self.early = False          # “wait” came while this was being planned
+        elif self.hold:
+            if len(steps) == 1 and steps[0].arg == said:
+                self.clear()    # a new command instead of the paused plan
+            self.hold = ""
+        if fresh:
+            self.steps, self.title, self.tries, self.told = [], said, 0, ""
+        alone = fresh and len([s for s in steps if s.kind not in mind.TALK]) == 1
+        for step in steps:
+            step.said, step.whole = said, alone
+        if first:
+            if (now := self.active) and now.kind == "do" and self.d.task and self.handed is not self.d.task:
+                self.active, now.state = None, "todo"       # nothing was clicked for it yet: it can wait
+                self.d.stop_task(voice=True)
+            place = next((n for n, s in enumerate(self.steps) if s.state == "todo"), len(self.steps))
+            self.steps[place:place] = steps
+        else:
+            self.steps += steps
+        self.over = False
+        self.show(("Next: " + steps[0].label) if self.active else "")
+        self.advance()
+
+    def waiting(self):
+        return any(s.state == "waiting" for s in self.steps)
+
+    def talking(self):
+        """The user is in the middle of saying something, or it is still being written down or planned."""
+        ear = self.d.listener
+        return ear.active and (ear.talking or ear.writing) or self.thinking
+
+    def advance(self):
+        """Start the next step when nothing else is going on."""
+        d = self.d
+        if self.active and self.active.kind not in ("wiki", "web", "read", "write", *INSTANT) and not d.task and "host" in self.parts:
+            self.finished(None)     # the task ended without telling: never get stuck on it
+            return
+        step = next(iter(self.todo), None)
+        if self.active or self.hold or d.closing or d.task or d.pending_q and not (step and step.kind in mind.LOCAL):
+            return                      # while a task waits for an answer, the user may still sign in, point or dictate
+        if not step:
+            return self.finish()
+        if step.kind not in mind.EARLY and step.kind not in mind.LOCAL and self.talking() and not self.asks_first(step):
+            self.held = getattr(self, "held", 0.0) or time.monotonic()
+            if time.monotonic() - self.held < PATIENCE:
+                self.clock.start(100)
+                return
+        self.held = 0.0
+        self.active, step.state, step.began, self.parts = step, "active", time.monotonic(), set()
+        self.show()
+        try:
+            getattr(self, "do_local" if step.kind in mind.LOCAL else "do_" + step.kind, self.do_outside if step.kind in OUTSIDE else self.do_known)(step)
+        except Exception as problem:        # never get stuck on a step, and never without a word
+            record(problem)
+            self.failed(step, "That did not work. Something went wrong inside of me.", final=True)
+
+    @staticmethod
+    def asks_first(step):
+        """This step begins with a question to the model, so it may start early: the answer waits until nobody talks."""
+        from ffdrive import documents, names, router as R, window_actions as WA
+        from ffdrive.sequence import Sequence
+        text, known = step.arg, R.parse(step.arg)
+        return step.kind == "do" and not (WA.plan(text, R.parse) is not None or known and not R.web_search(known) or names.request(text) or Sequence.parse(text)
+                                          or documents.request(text) or documents.draft_request(text) or WA.unclear(text))
+
+    def end(self, step, state, note=""):
+        """A step is over. The next one starts right away."""
+        if self.active is step:
+            self.active = None
+        step.state, step.note, step.took = state, note, time.monotonic() - step.began if step.began else 0.0
+        self.show()
+        QTimer.singleShot(0, self.advance)
+
+    def part(self, step, name):
+        """Some steps do two things at once. They end with the last one."""
+        self.parts.discard(name)
+        if self.active is step and not self.parts:
+            self.end(step, "done")
+
+    def failed(self, step, why, final=False):
+        """One other way is tried before giving up."""
+        step.state, step.note, step.took = "failed", why, time.monotonic() - step.began
+        if self.active is step:
+            self.active = None
+        if final or self.tries >= 2:
+            return self.give_up()
+        self.tries += 1
+        self.think(problem=f"{step.kind} {' '.join(step.arg.split())[:160]}: {why}")
+
+    def give_up(self):
+        step = next((s for s in reversed(self.steps) if s.state == "failed"), None)
+        self.clear()
+        self.tell(step.note if step else "That did not work.")
+        self.advance()
+
+    def clear(self):
+        """Forget what has not been done yet, and stop what is running."""
+        for step in self.steps:
+            if step.state in ("todo", "waiting"):
+                step.state, step.order = "skipped", None
+        self.d.pending_q = None
+        self.more = 0.0
+        step, self.active = self.active, None
+        if step:
+            step.state = "skipped"
+            if self.d.task:
+                self.d.stop_task(voice=True)
+
+    def local(self, kind, label, then=None, first=True, **order):
+        """One step that a listener of Freefall asks for. `label` is all that is shown, kept or told to the model: never put
+        typed text, words of a page or a secret into it. `then(outcome)` is called at the end, not after “stop”."""
+        self.extend([Step(kind, order=order, then=then)], label, first=first)
+
+    def do_local(self, step):
+        d = self.d
+        d.launched, before = False, d.result
+        order, step.order = step.order or {}, None         # it may hold a code: forgotten once sent
+        d.start_step(step.kind, "", **order)
+        if d.launched:
+            self.parts.add("host")
+        else:
+            self.local_over(step, dict(status="failed", summary=str(d.result[1]) if d.result and d.result is not before else "I could not start that."))
+
+    def local_over(self, step, outcome):
+        """No model and no second try: the listener that asked for it knows what to do next."""
+        done = outcome.get("status") == "done"
+        if self.active is step:
+            self.active = None
+        step.state, step.took = "done" if done else "failed", time.monotonic() - step.began
+        step.note = "" if done else str(outcome.get("summary") or "That did not work.")
+        if outcome.get("say") or not done and not step.then:
+            self.tell(str(outcome.get("summary") or step.note), 420)
+        elif not self.told:
+            self.told = " "             # the listener does the talking
+        self.show()
+        if step.then:
+            try:
+                step.then(outcome)
+            except Exception as problem:
+                record(problem)
+        if not done:
+            for later in self.steps:
+                if later.kind in mind.LOCAL and later.state == "todo":
+                    later.state = "skipped"
+        QTimer.singleShot(0, self.advance)
+
+    def stop(self):
+        self.d.end_modes()
+        self.turn += 1
+        self.thinking, self.hold, self.asked = False, "", ""
+        self.unplanned.clear()
+        self.d.listener.voice.hush()
+        had = self.active or self.todo or self.d.task
+        self.clear()
+        if had:
+            self.close_plan("stopped")
+        self.brief("Stopped.")
+
+    def halt(self):
+        """The Stop button, Esc in the panel or the emergency stop: everything ends, and the task is stopped by them."""
+        self.turn += 1
+        self.thinking, self.hold, self.asked, self.active = False, "", "", None
+        self.unplanned.clear()
+        for step in self.steps:
+            if step.state in ("todo", "waiting", "active"):
+                step.state, step.order = "skipped", None
+        self.more, self.over = 0.0, True
+
+    def pause(self, why):
+        """Finish the running step, start nothing new. A long one is halted and started again later."""
+        self.early = self.thinking and not (self.active or self.todo)
+        if not (self.active or self.todo or self.thinking):
+            return self.show("Okay.")
+        self.hold = why
+        step = self.active
+        if step and step.kind == "do" and self.d.task:
+            self.active, step.state = None, "todo"
+            self.d.stop_task(voice=True)
+        self.brief(why)
+
+    def skip(self):
+        step = self.active or self.todo[0]
+        if self.active:
+            self.active = None
+            if self.d.task:
+                self.d.stop_task(voice=True)
+        self.hold = ""
+        self.brief("Skipped.")
+        self.end(step, "skipped")
+
+    def finish(self):
+        """Nothing left to do."""
+        if self.over or self.thinking or self.waiting() or self.asked:
+            return
+        if self.more:
+            left = REST - (time.monotonic() - self.more)
+            if left > 0 and self.d.listener.active:
+                self.clock.start(int(left * 1000) + 50)
+                return self.show("Listening for the rest…")
+            self.more = 0.0
+        acted = [s for s in self.steps if s.kind not in mind.TALK and s.state in ("done", "unsure")]
+        if not self.told:
+            unsure = [s for s in acted if s.state == "unsure"]
+            if unsure:
+                self.tell(unsure[-1].note or "I could not check the result. Please have a look.")
+            elif len(acted) > 1:
+                self.tell("Done.")
+            elif acted and acted[0].kind == "do":
+                self.tell(acted[0].note or "Done.")         # the user did not see how it went
+            elif acted:
+                self.show("Done · " + acted[0].label)
+        self.close_plan("done")
+
+    def close_plan(self, how):
+        if self.over:
+            return
+        self.over = True
+        failed = next((s for s in self.steps if s.state == "failed"), None)
+        self.before.append((self.title[:160], f"failed: {failed.note[:120]}" if failed and how != "stopped" else
+                            f"told the user: {self.told[:160]}" if self.told and how == "done" and self.told != "Done." else how))
+        self.d.plan_over()
+
+    # ---- telling the user
+    def tell(self, text, limit=170):
+        """Shown, and spoken when the user is talking to Freefall."""
+        self.told, self.spoke = text, time.monotonic()
+        d = self.d
+        d.result = ("Freefall", text)
+        d.handsfree.panel.present(text, True)
+        if d.listener.active and d.s.get("voice_replies", True):
+            d.listener.voice.say("It is on the screen." if d.s.get("quiet") and len(text) > 60 else text, limit)
+        d.render()
+
+    def brief(self, text):
+        """An answer to a word like “stop”: shown and spoken, but it is no result."""
+        self.show(text)
+        self.spoke = time.monotonic()
+        if self.d.listener.active and self.d.s.get("voice_replies", True):
+            self.d.listener.voice.say(text)
+
+    def show(self, text=""):
+        """Keep the panel, the pill and the caption up to date."""
+        d = self.d
+        if text and d.listener.active:
+            d.handsfree.panel.present(text, True)
+        if self.active and self.steps:
+            place = self.steps.index(self.active) + 1
+            d.pill.text.setText(("Mic on   ·   " if d.listener.active else "") + (f"Step {place} of {len(self.steps)}   ·   " if len(self.steps) > 1 else "")
+                                + d.fontMetrics().elidedText(self.active.label, Qt.ElideRight, 230))
+        elif self.thinking and d.listener.active:
+            d.pill.text.setText("Mic on   ·   Planning…")
+        elif d.listener.active and not d.task:
+            d.listener.status(self.hold or d.listener.state)
+        d.render()
+
+    # ---- running steps
+    def job(self, work, then):
+        """Run `work` in a thread, then `then(result, error)` here."""
+        def run():
+            try:
+                result, error = work(), None
+            except Exception as problem:
+                result, error = None, problem
+            try:
+                self.landed.emit(then, result, error)
+            except RuntimeError:
+                pass            # Freefall was closed meanwhile
+        threading.Thread(target=run, daemon=True).start()
+
+    GUIDES = {"act": listed.GUIDE, "check": listed.REVIEW, "scope": listed.SCOPE, "explain": listed.EXPLAIN, "read": research.DIGEST}
+
+    def progress(self, e):
+        """How far the running task has got. It goes on from there after an interruption."""
+        if step := self.active:
+            step.memo = dict(story=e.get("story") or [], facts=e.get("facts") or [], silent=e.get("silent") or [])
+            step.note = str(e.get("now") or "")
+            self.show()
+
+    def alive(self):
+        """Nobody should wonder whether a long task is still going on."""
+        step, ear = self.active, self.d.listener
+        if self.d.private and self.d.private.on:
+            return                      # the next words there are a user name or a password, not an answer to this
+        if self.thinking and not step and ear.active and not self.d.confirmation and not (ear.talking or ear.writing):
+            if self.mused != self.turn and time.monotonic() - self.began > 5:
+                self.mused = self.turn
+                ear.tell("Still thinking.")
+            return
+        if (self.asked or self.d.pending_q) and not self.thinking and ear.active and not (ear.asleep or self.talking() or self.d.confirmation):
+            if self.repeated != (self.turn, self.told) and time.monotonic() - self.spoke > 60:
+                self.repeated = self.turn, self.told
+                self.tell(self.told)        # once more, for whoever did not hear it
+            return
+        if not step or step.kind != "do" or not ear.active or self.talking() or self.d.confirmation or self.d.pending_q:
+            return
+        quiet = time.monotonic() - max(self.spoke, step.began)
+        if quiet > (12 if step.note and step.note != self.sign else 25):
+            text = step.note if step.note != self.sign else "Still working on it."
+            self.sign, self.spoke = step.note, time.monotonic()
+            ear.tell(text or "I am working on it.")
+
+    def advise(self, e):
+        """The running task asks what to do with the controls on screen."""
+        task, use = self.d.task, e.get("use") if e.get("use") in self.GUIDES else "act"
+        jpeg = base64.b64decode(e["image"]) if e.get("image") else None
+
+        def then(result, error):
+            if result:
+                self.d.record_cloud_usage(result[1])
+            self.hand(task, dict(cmd="reply", id=e.get("id"), text=result[0] if result else "",
+                                 error=str(error) if isinstance(error, CloudError) else ""), time.monotonic())
+        self.job(lambda: self.model.ask(self.GUIDES[use], str(e.get("text"))[:40000], "act", jpeg, e.get("effort") or ""), then)
+
+    def hand(self, task, reply, since):
+        """Give the task its answer. While the user is saying something nothing new is clicked: it may be a correction."""
+        if self.d.task is not task:
+            return
+        if self.talking() and time.monotonic() - since < (1.5 if self.handed is task else PATIENCE):
+            return QTimer.singleShot(50, lambda: self.hand(task, reply, since))
+        self.handed = task
+        self.d.send(reply)
+
+    def launch(self, step, text):
+        """Hand an ordinary request to the task process."""
+        d = self.d
+        if step.kind in ("do", "click"):
+            self.model.warm("act")
+        d.launched, before = False, d.result
+        d.start_cloud(text, self.background(step))
+        if d.launched:
+            self.parts.add("host")
+        elif self.active is step:
+            self.failed(step, str(d.result[1]) if d.result and d.result is not before else "I could not start that.", final=True)
+
+    def background(self, step):
+        """What helps the task process with a name: the user's own words, and whether the page was only just opened."""
+        if step.kind == "do":
+            return ("--inside", "--said", mind.own(step.said, step.arg)[:600], *(["--whole"] if step.whole else []), *(("--memo", json.dumps(step.memo)) if step.memo else ()))
+        if step.kind != "click":
+            return ()
+        place = self.steps.index(step) if step in self.steps else 0
+        opened = place and self.steps[place - 1].kind in mind.EARLY | {"tab", "window"}
+        return ("--said", step.said[:400], *(("--new-page",) if opened else ()))
+
+    def finished(self, outcome):
+        """The task process of the running step has ended."""
+        step = self.active
+        self.parts.discard("host")
+        if not step:
+            return self.advance()
+        outcome = outcome or {}
+        status, summary = outcome.get("status", "unverified"), str(outcome.get("summary") or "")
+        if status == "stopped":
+            if self.d.escaped or self.d.taken or "took over" in summary:
+                return self.interrupted(step)
+            status, summary = "failed", summary if summary and not summary.startswith("Stopped") else "The window in front changed, so I stopped."
+            if step.kind in mind.LOCAL:
+                return self.local_over(step, dict(status="failed", summary=summary))
+            if outcome.get("actions"):
+                return self.failed(step, summary + " Please have a look at how far it got.", final=True)
+        if step.kind in mind.LOCAL:
+            return self.local_over(step, outcome)
+        if note := outcome.get("note"):
+            self.mark = note
+        if step.kind in ("wiki", "web"):
+            return self.opened(step, status, summary)
+        if status == "asked" and self.d.pending_q:
+            self.active, step.state = None, "waiting"
+            self.tell(summary)
+        elif status == "many":
+            self.d.reach.show(outcome.get("rows") or [])
+            self.hold = "Several things have this name." if self.todo else ""
+            self.tell(summary + " Say its number." + (" After that, say “continue”." if self.hold else ""))
+            self.end(step, "done")
+        elif status == "asked":
+            self.tell(summary)
+            self.asked = summary
+            self.end(step, "done")
+        elif status == "done":
+            # An answer is said aloud: a page's text, a question's, or numbers that the user did not say.
+            if step.kind == "do" and any("{notes}" in s.arg or s.kind == "write" for s in self.todo):
+                # A later step writes down what this one found out.
+                self.notes = "\n".join(part for part in (self.notes, *(outcome.get("facts") or [summary])) if part)
+                self.source = self.source or "this task"
+            if step.kind == "read" or outcome.get("say") or read_only(step.arg) or step.kind in ("do", "run") and set(listed.numbers(summary)) - set(listed.numbers(step.arg + " " + step.said)):
+                self.tell(summary, 420)
+            self.end(step, "done", summary)
+        elif status == "unverified":
+            self.end(step, "unsure", summary)
+        else:
+            self.failed(step, summary, final=status == "blocked")
+
+    def interrupted(self, step):
+        """The user's own hand always wins. Esc twice ends everything, a click or a key only pauses."""
+        if self.d.escaped:
+            self.active = None
+            step.state = "skipped"
+            return self.stop()
+        if step.kind in mind.LOCAL and step.kind not in ("dictate", "edit"):       # what it worked with is forgotten: it cannot go on
+            if self.todo:
+                self.hold = "You took over. Say “continue” when I should go on."
+            return self.local_over(step, dict(status="failed", summary="You took over, so I stopped."))
+        self.active, step.state = None, "todo"
+        self.hold = "You took over. Say “continue” when I should go on."
+        self.tell(self.hold)
+        if not self.d.listener.active:
+            self.clear()
+            self.hold = ""
+            self.tell("You took over, so I stopped.")
+            self.close_plan("stopped")
+
+    def do_known(self, step):
+        text = mind.command(step)
+        if text is None:
+            record(ValueError(step.kind))
+            return self.failed(step, "I don't know how to do that.", final=True)
+        self.launch(step, text)
+
+    def do_outside(self, step):
+        arg = step.arg
+        if "{notes}" in arg:
+            if not self.notes:
+                return self.failed(step, "There are no notes to write yet.", final=True)
+            arg = arg.replace("{notes}", self.notes)
+        self.type(step, step.kind, arg)
+
+    def type(self, step, kind, arg):
+        d = self.d
+        d.launched, before = False, d.result
+        d.start_step(kind, arg, **(self.mark if kind == "add" else {}))
+        if d.launched:
+            self.parts.add("host")
+        elif self.active is step:
+            self.failed(step, str(d.result[1]) if d.result and d.result is not before else "I could not start that.", final=True)
+
+    def do_say(self, step):
+        self.tell(step.arg, 420)
+        self.end(step, "done")
+
+    def do_ask(self, step):
+        self.tell(step.arg, 300)
+        self.asked = step.arg
+        self.end(step, "done")
+
+    def do_volume(self, step):
+        from ffdrive import steps
+        off = "The sound is off. You will not hear me either. Say “unmute” to hear me again."
+        self.quietly(step, lambda: (steps.volume(step.arg), off)[1] if step.arg.strip().lower() == "mute" else steps.volume(step.arg))
+
+    def do_media(self, step):
+        from ffdrive import media
+        self.quietly(step, lambda: media.control(step.arg))
+
+    def quietly(self, step, work):
+        def then(summary, error):
+            if self.active is step:
+                if error:
+                    self.failed(step, str(error) if isinstance(error, (CloudError, OSError)) else "That did not work.", final=True)
+                else:
+                    self.show(summary)
+                    self.end(step, "done", summary)
+        self.job(work, then)
+
+    # ---- reading and research
+    def digest(self, step, text, source):
+        """Worker thread: a text to an answer and notes."""
+        if len(text.strip()) < (60 if re.match(r"Edge|Chrome|Web|Firefox", source) else 12):
+            raise CloudError("I could not read any text there.", "no_text")
+        # One of several sources cannot answer the whole request: it is asked for its own topic.
+        wanted = step.arg if self.sources(step) else f"{step.said} ({step.arg})"
+        answer, meters = self.model.ask(research.DIGEST, research.material(text, wanted, source), "read")
+        return *research.digest(answer), source, meters
+
+    def sources(self, step):
+        """The other research steps of this plan."""
+        return [s for s in self.steps if s is not step and s.kind in SOURCES and s.state not in ("failed", "skipped")]
+
+    def answer(self, step, result, error, since=0.0):
+        if self.active is step and result and self.talking() and time.monotonic() - (since or time.monotonic()) < 3:
+            # They are saying something new, maybe about this very step: hear them out before answering.
+            return QTimer.singleShot(100, lambda: self.answer(step, result, error, since or time.monotonic()))
+        if result:
+            self.d.record_cloud_usage(result[3])
+        if self.active is not step:
+            return
+        if error:
+            return self.failed(step, str(error) if isinstance(error, CloudError) else "I could not read that.")
+        said, lines, source, _ = result
+        kept = research.notes(source, lines or [said])
+        others = [s for s in self.sources(step) if s.state in ("done", "unsure")]
+        self.notes = self.notes + "\n\n" + kept if others and self.notes else kept
+        self.source = f"{self.source}, {source}" if others and self.source else source
+        if not (self.sources(step) and any(s.kind == "write" for s in self.todo)):
+            self.tell(said or lines[0], 420)        # else the text that is made from all of them is the answer
+        self.part(step, "answer")
+
+    def do_wiki(self, step):
+        """Find the article, then open it for the user and read it at the same time."""
+        get = research.line()
+        self.model.warm("read")
+
+        def show(address):
+            if self.active is step and "page" in self.parts:
+                self.parts.discard("page")
+                self.launch(step, "Open " + address)
+
+        def found(page, error):
+            if self.active is not step:
+                return
+            if error:
+                return self.failed(step, str(error) if isinstance(error, CloudError) else "Wikipedia did not answer.")
+            step.note = page["title"]
+            if "page" not in self.parts and not page["named"]:
+                # The quick way led to a list of matches instead of the article.
+                if "host" in self.parts:
+                    self.better = "Open " + page["url"]
+                else:
+                    self.launch(step, "Open " + page["url"])
+            show(page["url"])
+            self.job(lambda: self.digest(step, page["text"], page["title"] + " (Wikipedia)"),
+                     lambda result, problem: self.answer(step, result, problem))
+        self.parts, self.better = {"answer", "page"}, ""
+        self.job(lambda: research.article(step.arg, get), found)
+        QTimer.singleShot(700, lambda: show(research.link(step.arg)))       # a slow answer does not hold up the page
+
+    def do_web(self, step):
+        self.model.warm("read")
+        self.parts = {"answer"}
+        self.launch(step, "Search google for " + step.arg.rstrip("?"))
+
+    def opened(self, step, status, summary):
+        """The page of a research step is open, or could not be opened."""
+        if step.kind == "wiki":
+            if self.better:
+                better, self.better = self.better, ""
+                return self.launch(step, better)
+            if self.parts:
+                return          # still reading
+            return self.end(step, "done" if status in ("done", "unverified") else "unsure", summary)
+        if status not in ("done", "unverified"):
+            return self.failed(step, summary)
+        self.read(step, "Web search")
+
+    def do_read(self, step):
+        self.model.warm("read")
+        self.parts = {"answer"}
+        self.read(step, "")
+
+    def read(self, step, source):
+        """The text of the window in front, from the app itself."""
+        own = self.own()
+
+        def work():
+            from ffdrive import uia, winutil as wu
+            win = front_window(own)
+            if not win or wu.protected_reason(win) or wu.AUTH_TITLE.search(win.title):
+                raise CloudError("I can't read that window.", "protected")
+            text, end = "", time.monotonic() + (4 if source else 1.5)
+            while time.monotonic() < end:
+                try:
+                    now = uia.text(win)
+                except (OSError, ValueError):
+                    now = ""
+                if len(now) > 200 and len(now) <= len(text) * 1.02:
+                    break           # the page has stopped growing
+                text = max(text, now, key=len)
+                time.sleep(.35)
+            name = source or surroundings(own)[0]
+            return self.digest(step, research.safe(text), name)
+        self.job(work, lambda result, error: self.unread(step, result, error))
+
+    def unread(self, step, result, error):
+        if step.kind == "read" and getattr(error, "code", "") == "no_text" and self.active is step:
+            # Pictures, PDFs and some apps have no text to hand over: look at the window instead.
+            self.parts = set()
+            return self.launch(step, f"Look at the window in front. Do not click or type anything. Answer: {step.said or step.arg}")
+        self.answer(step, result, error)
+
+    def do_write(self, step):
+        """A text of the model's own, made from the kept notes, as a new note."""
+        self.model.warm("read")
+
+        def then(result, error):
+            if result:
+                self.d.record_cloud_usage(result[1])
+            if self.active is not step:
+                return
+            if error:
+                return self.failed(step, str(error) if isinstance(error, CloudError) else "I could not write that.")
+            self.type(step, "note", result[0])
+        self.job(lambda: self.model.ask(research.COMPOSE, f"Task: {step.arg}\nThe user said: \"{step.said}\"\n--- notes ---\n{self.notes}\n--- end of notes ---", "read"), then)

@@ -43,7 +43,7 @@ ensure_dpi_aware()
 
 from ffdrive import launcher as L  # noqa: E402
 from ffdrive import router as R  # noqa: E402
-from ffdrive import parity, uia, intent, evidence, mate, documents, bench
+from ffdrive import parity, uia, intent, evidence, mate, documents, bench, names, agent
 from ffdrive.profiles import PROFILES
 from ffdrive import winutil as wu  # noqa: E402
 
@@ -126,9 +126,14 @@ class Control:
         self.stop = threading.Event()
         self.provider = None
         self.reason = None
+        self.confirm_pid = None     # Freefall's own panel while it asks: a click there is the answer
+        self.ui_pid = 0
         self.actions = 0
+        self.listed = 0             # questions that the agent asked
         self.planned = {"model": 0, "rules": 0}
         self.answers: dict[str, bool] = {}
+        self.replies = {}
+        self.step = None
         self.landings = {}
         self.cv = threading.Condition()
         self.on_stop = []
@@ -147,6 +152,10 @@ class Control:
                         fn("stopped from the panel")
                     except Exception:
                         pass
+            elif msg.get("cmd") == "step":
+                with self.cv:
+                    self.step = msg
+                    self.cv.notify_all()
             elif msg.get("cmd") == "landed":
                 with self.cv:
                     self.landings[str(msg.get("id"))] = msg.get("ok") is True
@@ -154,6 +163,10 @@ class Control:
             elif msg.get("cmd") == "confirm":
                 with self.cv:
                     self.answers[str(msg.get("id"))] = bool(msg.get("ok"))
+                    self.cv.notify_all()
+            elif msg.get("cmd") == "reply":
+                with self.cv:
+                    self.replies[str(msg.get("id"))] = msg
                     self.cv.notify_all()
         # stdin closed: the panel went away. Stop everything.
         self.stop.set()
@@ -176,6 +189,38 @@ class Control:
                     return False
                 self.cv.wait(.04)
             return self.landings.pop(token)
+
+    def ask(self, text: str, use: str = "act", jpeg: bytes | None = None, effort: str = "", timeout: float = 90) -> str:
+        """One question to the model, over the connection that Freefall keeps open."""
+        import base64
+        token = os.urandom(6).hex()
+        began = time.monotonic()
+        emit("ask", id=token, text=text, use=use, effort=effort, **(dict(image=base64.b64encode(jpeg).decode("ascii")) if jpeg else {}))
+        with self.cv:
+            self.cv.wait_for(lambda: token in self.replies or self.stop.is_set(), timeout)
+            reply = self.replies.pop(token, {})
+        emit("infer", ms=round((time.monotonic() - began) * 1000), role="controls")
+        if self.stop.is_set():
+            raise R._Stopped()
+        if not reply.get("text"):
+            raise R._Unexpected(str(reply.get("error") or "the model did not answer").rstrip("."))
+        return reply["text"]
+
+    def permit(self, what: str, why: str) -> bool:
+        """The person's own yes or no for one action."""
+        token = os.urandom(6).hex()
+        front = wu.foreground()
+        self.confirm_pid = self.ui_pid
+        try:
+            emit("confirm", id=token, summary=what, reason=why, app=front.app if front else "")
+            return self.wait_answer(token, 330.0) and not self.stop.is_set()
+        finally:
+            self.confirm_pid = None
+
+    def wait_step(self, timeout: float = 5) -> dict:
+        with self.cv:
+            self.cv.wait_for(lambda: self.step or self.stop.is_set(), timeout)
+            return self.step or {}
 
     def wait_answer(self, cid: str, timeout: float) -> bool:
         end = time.monotonic() + timeout
@@ -1526,6 +1571,8 @@ async def run_drive(args, cfg, ctl: Control, preopened: dict | None = None, firs
 
     # A fresh task store per request: unfinished tasks and notes from earlier runs never leak into this one.
     import tempfile
+    from ffdrive.leftovers import tidy
+    tidy()
     task_db = Path(tempfile.mkdtemp(prefix="ffdrive-")) / "tasks.sqlite"
     tasks = TaskStore(task_db, session=tele.session_id)
     brain = DriveBrain(
@@ -1544,6 +1591,7 @@ async def run_drive(args, cfg, ctl: Control, preopened: dict | None = None, firs
     # --- takeover: a mouse move pauses the agent (it re-checks the screen); a click,
     # key or wheel stops the task. Esc twice always stops (KillSwitch).
     from freefall.act.interrupt import UserInputMonitor
+    wu.ignore_empty_keys()
     start_t = time.monotonic()
 
     def on_user_input(kind, keycode=None, at=None):
@@ -1556,6 +1604,8 @@ async def run_drive(args, cfg, ctl: Control, preopened: dict | None = None, firs
         if kind == "mouse_move" and args.takeover == "pause":
             loop.call_soon_threadsafe(brain.interrupt, "user mouse", keycode, at or now)
             return
+        if not ctl.stop.is_set():
+            emit("log", msg=f"you took over ({kind.replace('_', ' ')}): stopping")
         ctl.stop.set()
         loop.call_soon_threadsafe(killswitch.trigger, f"you took over ({kind.replace('_', ' ')})")
         loop.call_soon_threadsafe(brain.interrupt, f"user {kind}", keycode, at or now)
@@ -1649,6 +1699,7 @@ def arm_hooks(ctl: Control):
     """Esc twice and user takeover for the direct-command path (any real click,
     key or wheel from the user stops it; our own input is tagged and ignored)."""
     from freefall.act.interrupt import UserInputMonitor
+    wu.ignore_empty_keys()
     from freefall.safety import KillSwitch
 
     ks = KillSwitch()
@@ -1659,6 +1710,8 @@ def arm_hooks(ctl: Control):
             hit=wu.window_at(*wu.cursor())
             if hit and hit.pid==ctl.confirm_pid:
                 return
+        if getattr(ctl,"confirm_pid",None) and kind.startswith("key") and (front:=wu.foreground()) and front.pid==ctl.confirm_pid:
+            return
         if kind != "mouse_move":
             emit("log", msg=f"you took over ({kind.replace('_', ' ')}): stopping")
             ctl.stop.set()
@@ -1674,7 +1727,41 @@ def arm_hooks(ctl: Control):
     return mon
 
 
+def by_agent(args, ctl):
+    """The task inside apps: looked at, carried out and checked."""
+    emit("route", kind="agent", label="Reading the controls")
+    monitor = arm_hooks(ctl)
+    try:
+        worker = agent.Agent(emit, ctl.stop.is_set, ask=ctl.ask, confirm=ctl.permit, apps=args.cloud_apps,
+                             task=agent.worded(args.text, args.said, args.whole),
+                             ui_pid=args.ui_pid, focus_hwnd=args.focus_hwnd, flight=ctl.flight, stale_diff=args.stale_diff,
+                             named_apps=task_scope(args.text), auto=ctl.auto_verified, memo=json.loads(args.memo or "{}"))
+        res = worker.work()
+    finally:
+        if monitor:
+            monitor.stop()
+    ctl.actions += worker.count
+    ctl.planned["model"] += 1
+    ctl.listed = res.pop("asks", 0)
+    return res
+
+
+def standby():
+    """Started ahead of time: everything is loaded, and the task comes over the pipe. Until then nothing is read or done."""
+    from freefall.config import load_config  # noqa: F401
+    from ffdrive import cloud, cloud_drive, ground, media, sequence, steps, window_actions  # noqa: F401
+    line = sys.stdin.readline()
+    if not line.strip():
+        sys.exit(0)             # Freefall was closed
+    order = json.loads(line)
+    os.environ.clear()
+    os.environ.update(order["env"])
+    sys.argv[1:] = order["args"]
+
+
 def main() -> int:
+    if sys.argv[1:] == ["--standby"]:
+        standby()
     ap = argparse.ArgumentParser()
     ap.add_argument("--document",default="")
     ap.add_argument("--source",default="")
@@ -1701,6 +1788,12 @@ def main() -> int:
     ap.add_argument("--test-script", help=argparse.SUPPRESS)
     ap.add_argument("--strict", action="store_true", help="ask before any input whose focus target is unknown")
     ap.add_argument("--private-app",default="")
+    ap.add_argument("--step", action="store_true", help="One step of a plan. Its text comes over standard input, not here")
+    ap.add_argument("--said", default="", help="The user's own words")
+    ap.add_argument("--whole", action="store_true", help="Everything that the user said belongs to this step")
+    ap.add_argument("--inside", action="store_true", help="A step for the app in front, as the planner decided")
+    ap.add_argument("--memo", default="", help="JSON: how far an interrupted try of this task got")
+    ap.add_argument("--new-page", action="store_true", help="The page was only just opened and may still be loading")
     ap.add_argument("--flight",action="store_true")
     ap.add_argument("--drawing",action="store_true")
     ap.add_argument("--pace",type=int,choices=(0,1,2),default=1)
@@ -1710,6 +1803,7 @@ def main() -> int:
         campaign = bench.load()
         if campaign:
             args.benchmark_planner = campaign.lane != "product"
+            wu.HIDDEN.update(campaign.hidden)
     except bench.BenchError as exc:
         campaign, problem = None, str(exc)
     if args.benchmark_planner:
@@ -1722,7 +1816,7 @@ def main() -> int:
     ctl = Control()
     wu.generation=args.generation
     wu.cancelled=ctl.stop.is_set
-    ctl.auto_verified = False
+    ctl.auto_verified, ctl.ui_pid = False, args.ui_pid
     if args.mode=="drive" and args.ui_pid and args.ui_pid==os.getppid():
         try:
             preferences=json.loads((ROOT/"desk-settings.json").read_text("utf-8-sig"))
@@ -1754,6 +1848,32 @@ def main() -> int:
     emit("start", mode=args.mode, model=f"{args.cloud_provider}:{args.cloud_model}" if args.cloud_provider else cfg.provider,
          task=("[hidden]" if args.redact_typing else args.text), router=not args.no_router)
     try:
+        if args.step:
+            from importlib import import_module
+            from ffdrive import mind, steps
+            order = ctl.wait_step()
+            kind, local = order.get("kind"), mind.LOCAL.get(order.get("kind"))
+            if not local and kind not in ("note", "add", "type", "press") or args.mode != "drive":
+                raise ValueError("Not a step")
+            maker = import_module("ffdrive." + local).Hands if local else steps.Hands
+            emit("route", kind="step", label=args.text)
+            monitor = arm_hooks(ctl)
+            try:
+                hands = maker(emit, ctl.stop.is_set, ui_pid=args.ui_pid, focus_hwnd=args.focus_hwnd,
+                                    named_apps=order.get("apps", ()))
+                hands.flight = ctl.flight
+                hands.word = lambda name: ctl.replies.pop(name, None)       # what the user says while it runs
+                hands.confirm = ctl.permit
+                res = hands.run(kind, order["arg"], **{key: value for key, value in order.items()
+                                                       if key not in ("cmd", "kind", "arg", "apps") and (local or key in ("hwnd", "start"))})
+            finally:
+                if monitor:
+                    monitor.stop()
+            res.update(routed=True, total_ms=round((time.monotonic() - t0) * 1000), calls=0, planned_by="windows")
+            if ctl.stop.is_set():
+                res.update(status="stopped", summary="Stopped.")
+            emit("result", **res)
+            return 0 if res["status"] == "done" else 1
         args.target = parity.bind(args.private_app) if args.private_app else None
         if args.target:
             args.no_router = True
@@ -1767,8 +1887,10 @@ def main() -> int:
         chain, override, res = None, "", None
         readonly=args.mode=="view" or (args.mode=="drive" and intent.read_only(args.text) and not args.cloud_provider)
         from ffdrive.sequence import Sequence
-        semantic=args.mode=="drive" and not args.target and not readonly and Sequence.parse(args.text)
-        if args.mode == "drive" and not args.no_router and not readonly and not documents.request(args.text) and not semantic:
+        general=bool(args.inside and args.cloud_provider)       # the agent does these itself
+        semantic=args.mode=="drive" and not args.target and not readonly and not general and Sequence.parse(args.text)
+        latest=not general and documents.request(args.text)
+        if args.mode == "drive" and not args.no_router and not readonly and not latest and not semantic and not args.memo:
             chain, override = WA.continuation(args.text, R.parse)
             if chain is None:
                 chain = WA.plan(args.text, R.parse)
@@ -1796,7 +1918,7 @@ def main() -> int:
                 res["routed"] = True
         if res is not None:
             pass
-        elif semantic or (args.mode=="drive" and documents.draft_request(args.text)):
+        elif semantic or (args.mode=="drive" and not general and documents.draft_request(args.text)):
             res=(dict(status="failed",summary="Cross-app drafts are unavailable in private mode.") if args.target
                  else asyncio.run(run_drive(args,cfg,ctl)))
         elif readonly or (not args.cloud_provider and args.mode == "drive" and _re_mod.fullmatch(
@@ -1804,8 +1926,27 @@ def main() -> int:
                 r"|what(?:'s| is) on (?:my|the) screen(?: right now| now)?", WA.clean(args.text), _re_mod.I)):
             res = run_view(args, cfg)
         else:
-            plan = None if args.no_router or documents.request(args.text) else R.parse(args.text)
-            if plan is not None:
+            plan = None if args.no_router or latest or args.memo else R.parse(args.text)
+            if args.inside and R.web_search(plan):
+                plan = None         # "Search for the mail from Ravi" is meant for the app in front, never for a web search
+            asked = None if plan or args.no_router or args.mode!="drive" or latest or args.memo else names.request(args.text)
+            if asked:
+                # "Open Asha Rao", "click Settings": Windows knows the names on screen. No model, nothing shared.
+                emit("route", kind="named", label="Looking for that on the screen")
+                monitor = arm_hooks(ctl)
+                try:
+                    if args.focus_hwnd and (not (front := wu.foreground()) or front.pid==args.ui_pid):
+                        wu.focus(args.focus_hwnd,timeout=1.0)
+                    # The model finds what has another name. Only a page that was just opened gets time to show it.
+                    res = names.click(asked[0], emit, ctl.stop.is_set, what=asked[1], ui_pid=args.ui_pid,
+                                      wait=2.0 if args.new_page or not args.cloud_provider else .3,
+                                      stale_diff=args.stale_diff, flight=ctl.flight, named_apps=task_scope(args.text))
+                finally:
+                    if monitor:
+                        monitor.stop()
+            if res is not None:
+                res["routed"] = True
+            elif plan is not None:
                 emit("route", kind=plan.kind, label=plan.label)
                 monitor = arm_hooks(ctl)
                 try:
@@ -1842,8 +1983,13 @@ def main() -> int:
                     emit("log", msg=f"router done ({res.get('summary')}); planner continues: {plan.then}")
                     wait_settled()
                     host = plan.url.split("/")[2]
-                    res = asyncio.run(run_drive(args, cfg, ctl, preopened={host: res.get("summary", "")},
-                                                first_hints=[f"Already done: {plan.then}"]))
+                    if args.cloud_provider:
+                        args.cloud_apps = [*args.cloud_apps, *([front.exe] if (front := wu.foreground()) else [])]
+                        args.memo = json.dumps(dict(story=[f"open {host}: it is in front"]))
+                        res = by_agent(args, ctl)
+                    else:
+                        res = asyncio.run(run_drive(args, cfg, ctl, preopened={host: res.get("summary", "")},
+                                                    first_hints=[f"Already done: {plan.then}"]))
                     res["routed"] = "then-planner"
             elif args.mode == "route":
                 res = {"status": "failed", "summary": "not a direct command"}
@@ -1851,7 +1997,8 @@ def main() -> int:
                 # A greeting or a stray word: answer it instead of letting the planner guess an action.
                 res = {"status": unclear[0], "summary": unclear[1], "routed": "clarify"}
             else:
-                res = asyncio.run(run_drive(args, cfg, ctl))
+                res = (by_agent(args, ctl) if args.cloud_provider and not args.no_router
+                       else asyncio.run(run_drive(args, cfg, ctl)))
     except KeyboardInterrupt:
         res = {"status": "stopped", "summary": "stopped"}
     except Exception as e:
@@ -1865,7 +2012,7 @@ def main() -> int:
     res["total_ms"] = round((time.monotonic() - t0) * 1000)
     res.setdefault("reason", ctl.reason or (R.reason_code(res.get("summary","")) if res.get("status")
                                          in ("failed","unverified","blocked","error") else None))
-    res["calls"] = getattr(ctl.provider, "calls", 0)
+    res["calls"] = getattr(ctl.provider, "calls", 0) + ctl.listed
     if ctl.actions:
         res["actions"] = ctl.actions
     res["planned_by"] = ("mixed" if ctl.planned["model"] and (ctl.planned["rules"] or res.get("routed")) else

@@ -139,7 +139,10 @@ class Bench(unittest.TestCase):
             self.assertEqual(run([busy] * 5, go), ("overloaded", 3))
             self.assertEqual(run([("timeout", None)], go), ("timeout", 1))
             self.assertEqual(run([busy], lambda sent: True), ("stopped", 1))
-        self.assertEqual(bench.Ledger(self.path).status()["used"], 7)
+            # An answer without any words is asked for once more, and only once.
+            self.assertEqual(run([("empty_answer", 200)], go), ("wait", 2))
+            self.assertEqual(run([("empty_answer", 200)] * 3, go), ("empty_answer", 2))
+        self.assertEqual(bench.Ledger(self.path).status()["used"], 11)
 
     def test_quota_errors_are_explained(self):
         def body(quota, delay, value="20"):
@@ -200,10 +203,22 @@ class Bench(unittest.TestCase):
         env.write_text("AZURE_CLIENT_SECRET=hush=hush\n", "utf-8")
         with self.assertRaises(cloud.CloudError) as caught:
             foundry.config(env)
-        self.assertIn("AZURE_TENANT_ID", str(caught.exception))
-        self.assertNotIn("hush", str(caught.exception))
+        self.assertIn("AZURE_TENANT_ID", caught.exception.detail)
+        self.assertNotIn("hush", str(caught.exception) + caught.exception.detail)
         with self.assertRaises(cloud.CloudError):
             cloud.endpoint("foundry", "https://example.com/openai/v1")
+
+    def test_openai_terra_request(self):
+        sent = []
+
+        def transport(base, path, headers, body):
+            sent.append((base + path, body))
+            return {"status": "completed", "output": [{"type": "message", "content": [{"type": "output_text", "text": "wait"}]}]}
+        cloud.Client("openai", vault=lambda *a: "fixture", transport=transport).generate("gpt-6.1-terra", "s", "t", jpeg=b"\xff\xd8x")
+        url, body = sent[0]
+        self.assertEqual(url, "https://api.openai.com/v1/responses")
+        self.assertEqual((body["reasoning"], body["max_output_tokens"], body["store"]), ({"effort": "low"}, 2000, False))
+        self.assertEqual(cloud.coordinate_space("openai", "gpt-6.1-terra"), "pixels")
 
     def test_foundry_listening_sends_each_phrase_after_a_pause(self):
         from ffdrive import foundry_live as live
@@ -271,9 +286,9 @@ class Bench(unittest.TestCase):
 
     def test_card_wording(self):
         """Case 016: a coloured card on a board is not payment data."""
-        for text in ("Drag the orange card into Done", "Select the leftmost card"):
+        for text in ("Drag the orange card into Done", "Select the leftmost card", "my credit card is lost", "use the debit card", "bank details"):
             self.assertTrue(cloud.permits_text(text), text)
-        for text in ("my credit card is lost", "use the debit card", "enter my gift card", "bank details", "card 4111 1111 1111 1111"):
+        for text in ("card 4111 1111 1111 1111", "my card is 4111-1111-1111-1111"):
             self.assertFalse(cloud.permits_text(text), text)
 
     # -- planner replies

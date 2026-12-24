@@ -133,6 +133,38 @@ def loaded(win, url):
     return []
 
 
+def control(action):
+    """Pause, play or skip in the app that plays now, whichever it is. Says what is playing afterwards."""
+    method={"pause":"TryPauseAsync","play":"TryPlayAsync","next":"TrySkipNextAsync","previous":"TrySkipPreviousAsync"}[action]
+    script=_SCRIPT.split("$targets=@()")[0]+r"""
+$session=$manager.GetCurrentSession()
+if (!$session) {exit 2}
+$before=(Resolve-Operation ($session.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties,Windows.Media.Control,ContentType=WindowsRuntime])).Title
+if (!(Resolve-Operation ($session.METHOD()) ([bool]))) {exit 3}
+for ($i=0;$i -lt 20;$i++) {
+ $state=$session.GetPlaybackInfo().PlaybackStatus.ToString()
+ if ('ACTION' -eq 'pause' -and $state -eq 'Paused') {exit 0}
+ if ('ACTION' -eq 'play' -and $state -eq 'Playing') {exit 0}
+ if ('ACTION' -in 'next','previous') {
+  $now=(Resolve-Operation ($session.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties,Windows.Media.Control,ContentType=WindowsRuntime])).Title
+  if ($now -ne $before) {exit 0}
+ }
+ Start-Sleep -Milliseconds 80
+}
+exit 4
+""".replace("METHOD",method).replace("ACTION",action)
+    try:
+        code=subprocess.run(["powershell.exe","-NoProfile","-NonInteractive","-Command",script],capture_output=True,timeout=8,
+                            creationflags=subprocess.CREATE_NO_WINDOW).returncode
+    except subprocess.SubprocessError:
+        code=4
+    if code==2:
+        raise OSError("Nothing is playing.")
+    if code:
+        raise OSError("The player did not react.")
+    return {"pause":"Paused.","play":"Playing.","next":"Next one.","previous":"Previous one."}[action]
+
+
 def transport(action,guard):
     """Resolve one Edge session, obtain a fresh guard, then request an explicit state."""
     desired = {"pause":"Paused","resume":"Playing"}[action]

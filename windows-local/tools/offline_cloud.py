@@ -135,9 +135,10 @@ class CloudTests(unittest.TestCase):
                    transport=lambda *_: {"data": [{"id": "synthetic-secret"}]}).models()
 
     def test_protected_text_is_blocked_before_network(self):
-        for text in ("My api key is foo", "Use 123456 to continue", "Show the payment details"):
+        for text in ("My api key is foo", "Use 123456 to continue", "card 4111 1111 1111 1111"):
             self.assertFalse(permits_text(text))
-        self.assertTrue(permits_text("What is two plus two?"))
+        for text in ("What is two plus two?", "Show the payment details"):
+            self.assertTrue(permits_text(text))
         with patch("ffdrive.cloud_worker.Client.generate", side_effect=AssertionError("network reached")):
             with self.assertRaises(CloudError):
                 request({"kind": "answer", "provider": "gemini", "model": "example", "text": "My password is sample."})
@@ -185,7 +186,7 @@ class CloudTests(unittest.TestCase):
     def test_incomplete_response_is_rejected(self):
         client = Client("openai", transport=lambda *_: {"status": "incomplete", "output": []},
                         vault=lambda *_: "fixture-only")
-        with self.assertRaisesRegex(CloudError, "no complete"):
+        with self.assertRaisesRegex(CloudError, "no usable answer"):
             client.generate("example", "test", "test")
 
     def test_transport_status_and_redirect_on_loopback(self):
@@ -213,7 +214,7 @@ class CloudTests(unittest.TestCase):
                 base = f"http://127.0.0.1:{server.server_port}"
                 headers = {"Authorization": "Bearer synthetic-fixture"}
                 self.assertEqual(exchange(base, "/ok", headers), {"data": []})
-                for path, message in (("/redirect", "redirect blocked"), ("/401", "Credentials were rejected"),
+                for path, message in (("/redirect", "redirect blocked"), ("/401", "access to the planner is gone"),
                                       ("/429", "rate limit")):
                     with self.subTest(path=path), self.assertRaisesRegex(CloudError, message):
                         exchange(base, path, headers)

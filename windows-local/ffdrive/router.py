@@ -51,6 +51,28 @@ def download_prompts(win):
 
 
 _CALC_QUESTION = "Which two numbers and operation should I calculate?"
+_NUMBER = r"(-?[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]{1,6})?|-?[0-9]{1,9}(?:\.[0-9]{1,6})?)"
+_SIGNS = {"+": "+", "plus": "+", "-": "-", "−": "-", "–": "-", "minus": "-", "*": "*", "x": "*", "×": "*", "times": "*", "multiplied by": "*", "into": "*",
+          "/": "/", "÷": "/", "divided by": "/"}
+_SUM = re.compile(r"(?:open (?:the )?calculator (?:and|to) |use (?:the )?calculator to )?(?:calculate|compute|evaluate|work out)\s+(?:(?:what|how much) is )?" + _NUMBER +
+                  r"\s*(" + "|".join(map(re.escape, sorted(_SIGNS, key=len, reverse=True))) + r")\s*" + _NUMBER +
+                  r"(?: (?:in|on|with|using) (?:the )?calculator)?(?:,? and (?:show|tell|give) me the (?:result|answer)|,? and show the (?:result|answer))?", re.I)
+
+
+def shows(title, text):
+    """The calculator's display holds the result of a sum such as 348*27."""
+    found = re.fullmatch(r"Display is ([-−]?[\d,]+(?:\.\d+)?(?:e[+-]\d+)?)", title or "", re.I)
+    a, sign, b = re.fullmatch(r"(-?[\d.]+)([+*/-])(-?[\d.]+)", text).groups()
+    a, b = float(a), float(b)
+    wanted = a + b if sign == "+" else a - b if sign == "-" else a * b if sign == "*" else a / b
+    return bool(found) and abs(float(found[1].replace(",", "").replace("−", "-")) - wanted) <= 1e-9 * max(1, abs(wanted))
+
+
+def web_search(plan):
+    """A search of the whole web, not of a site or app that was named."""
+    return bool(plan and plan.kind == "search" and "context_search" in plan.steps)
+
+
 _CALC_REQUEST = r"(?:open calculator and )?(?:calculate|compute|evaluate)(?: in calculator)?"
 _SEARCH_REQUEST = r"search (?:on )?(" + "|".join(map(re.escape, L.SEARCH)) + r")(?: for)?"
 
@@ -140,9 +162,11 @@ def parse(task: str) -> Plan | None:
     if download and L.valid_https(download[1]):
         return Plan("open_site",app="edge",url=download[1],label="Open download URL in Edge",text="download")
 
-    arithmetic = re.fullmatch(r"(?:open calculator and )?(?:calculate|compute|evaluate)\s+([0-9]{1,6})\s*([+*-])\s*([0-9]{1,6})(?: in calculator)?",low)
+    arithmetic = _SUM.fullmatch(low)
     if arithmetic:
-        return Plan("calculate",app="calculator",text="".join(arithmetic.groups()),label="Calculate in Windows Calculator")
+        a, sign, b = arithmetic[1].replace(",", ""), _SIGNS[arithmetic[2]], arithmetic[3].replace(",", "")
+        if sign != "/" or float(b):
+            return Plan("calculate",app="calculator",text=a+sign+b,label="Calculate in Windows Calculator")
 
 
     # "open notepad and type hello world"
@@ -246,6 +270,10 @@ def parse(task: str) -> Plan | None:
     return None
 
 
+# Sites a person keeps one tab of. WhatsApp even refuses to run in two.
+ONE_COPY = {"web.whatsapp.com", "mail.google.com", "calendar.google.com", "outlook.live.com", "chatgpt.com"}
+
+
 class Router:
     """Runs a Plan. `emit(ev, **kw)` streams progress; `stopped()` is checked between steps;
     `drive` = visible keyboard steps allowed (Drive); otherwise launch-only (Background)."""
@@ -292,7 +320,7 @@ class Router:
             raise _Unexpected("secure desktop")
         fg = wu.foreground()
         if not fg or fg.hwnd != expect_hwnd:
-            raise _Unexpected(f"the window in front changed to {fg.app if fg else 'nothing'}; stopped before typing")
+            raise _Unexpected("the window in front changed, so I stopped")
         if (why := wu.protected_reason(fg)):
             raise _Unexpected(why)
         if wu.AUTH_TITLE.search(fg.title):
@@ -391,6 +419,8 @@ class Router:
                         result=self._site_result(p,candidate,True,host,reused=True)
                         if result["status"]=="done":
                             return result
+            if host in ONE_COPY and p.kind=="open_site" and (tab := self._other_tab(p,wins,host)):
+                return tab
             self._check()
             self.step(f"Open {host} in Edge")
             from . import bench
@@ -536,6 +566,27 @@ class Router:
             return self._site_result(p, got, ok, host)
         return self._launch_site(p, exe, host)
 
+    def _other_tab(self, p: Plan, wins, host: str) -> dict | None:
+        """The site in a tab that is open but not in front. Opening it twice would sign the first one out of the chat."""
+        from . import browser_actions
+        from .media import address
+        from .window_actions import Runner
+        for win in wins:
+            try:
+                tabs = [t for t in browser_actions.tabs(win) or [] if re.search(rf"\b{re.escape(p.keywords[0])}\b", t[0], re.I)]
+            except (OSError,ValueError,TimeoutError):
+                continue
+            if not tabs or not wu.focus(win.hwnd, timeout=2.0):
+                continue
+            self.step(f"switch to the open {host} tab")
+            hands = Runner(self.emit, self.stopped, ui_pid=getattr(self,"ui_pid",0))
+            def guard():
+                self._check()
+                self._guard_fg(win.hwnd)
+            if hands.select_tab(win, tabs[0], guard) and host in (address(win) or ""):
+                return dict(status="done", summary=f"{L.normalize(p.keywords[0]).title()} was already open; switched to its tab.")
+        return None
+
     def _launch_site(self, p: Plan, exe: str, host: str, note: str = "") -> dict:
         self.step(f"launch {exe[:-4]} with {host}")
         if not wu.shell_open(exe, p.url):
@@ -673,17 +724,18 @@ class Router:
             if not guard():
                 raise _Unexpected("Calculator changed")
             return {e["id"]:e for e in uia.inspect(app,table=True)[1] if e["id"]}
-        a,op,b = re.split(r"([+*-])",p.text)
-        a,b = int(a),int(b)
-        expected = {"+":a+b,"-":a-b,"*":a*b}[op]
-        ids = {"+":"plus","-":"minus","*":"multiply","=":"equal"}
+        ids = {"+":"plus","-":"minus","*":"multiply","/":"divide","=":"equal","C":"clear",".":"decimalSeparator","n":"negate"}
+        a,op,b = re.fullmatch(r"(-?[\d.]+)([+*/-])(-?[\d.]+)",p.text).groups()
+        presses = "".join(n.lstrip("-")+("n" if n.startswith("-") else "")+after for n,after in ((a,op),(b,"=")))
         try:
-            initial = controls()
-            if (initial.get("Header",{}).get("title")!="Standard Calculator mode"
-                    or initial.get("CalculatorResults",{}).get("title")!="Display is 0"
-                    or initial.get("CalculatorExpression",{}).get("title")):
-                return self.fail("Start with a clear Standard Calculator.")
-            for char in p.text+"=":
+            end = time.monotonic()+2
+            while "CalculatorResults" not in (initial := controls()) and time.monotonic()<end:
+                time.sleep(.05)         # it is still being drawn
+            if initial.get("Header",{}).get("title") not in ("Standard Calculator mode","Scientific Calculator mode"):
+                return self.fail("Please switch the calculator to Standard first.")
+            if initial.get("CalculatorResults",{}).get("title")!="Display is 0" or initial.get("CalculatorExpression",{}).get("title"):
+                presses = "C"+presses
+            for char in presses:
                 name = ids.get(char,"num"+char)+"Button"
                 button = controls().get(name)
                 if not button or uia.perform(app,button,"el_press","",guard)!="ok":
@@ -693,8 +745,9 @@ class Router:
             deadline = time.monotonic()+1
             while time.monotonic()<deadline:
                 value = controls().get("CalculatorResults",{}).get("title","")
-                if value.replace(",","").replace("−","-")==f"Display is {expected}":
-                    return dict(status="done",summary=f"{p.text} = {expected} (verified Calculator display)")
+                if shows(value,p.text):
+                    sign = {"*":"×","/":"÷","-":"−"}.get(op,op)
+                    return dict(status="done",summary=f"{a} {sign} {b} = {value.removeprefix('Display is ')}.")
                 time.sleep(.06)
         except (OSError,_Unexpected) as exc:
             return self.fail(str(exc))
@@ -752,10 +805,9 @@ class Router:
                  and ((owner and w.exe == owner) or (not owner and name in w.title.lower()))]
         if not cands:
             return self.fail(f"{name} is not open (say \"open {name}\" to start it)")
-        if len(cands)>1:
-            return dict(status="asked",summary="Which window do you mean? Please name the page or document.")
-        self.step(f"switch to {cands[0].app}")
-        if not wu.focus(cands[0].hwnd):
+        chosen = wu.last_used(cands)
+        self.step(f"switch to {chosen.app}")
+        if not wu.focus(chosen.hwnd):
             return self.fail(f"{name} would not come to the front")
         return {"status": "done", "summary": f"{name.title()} is in front (verified foreground window)."}
 
@@ -769,7 +821,7 @@ class Router:
             wu.shell_open(exe)
             w = L.wait_window(exe, timeout=10)
             return {"status": "done" if w else "unverified", "summary": f"Started {exe[:-4]} with a new tab." if w else "Browser did not open."}
-        w = wins[0]
+        w = wu.last_used(wins)
         self.step(f"focus {w.app}")
         if not wu.focus(w.hwnd):
             return self.fail(f"{w.app} would not come forward")

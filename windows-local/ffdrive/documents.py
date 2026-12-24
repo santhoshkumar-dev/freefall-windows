@@ -133,3 +133,4 @@ def row_for(target,refs):
     hits=[(n,e) for n,e in refs.items() if e.get("enabled") and e.get("kind") in (50007,50029)
           and e["title"].casefold()==target.name.casefold()]
     return hits[0] if len(hits)==1 else None
+

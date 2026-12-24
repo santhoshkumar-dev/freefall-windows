@@ -42,7 +42,7 @@ def options():
     a.add_argument("--budget", type=int, default=0, help="most real calls this session may make")
     a.add_argument("--quiet", type=int, default=10, help="seconds without user input before starting")
     a.add_argument("--wait", type=int, default=75, help="longest wait for that quiet period")
-    a.add_argument("--provider", choices=("gemini", "groq", "foundry"), default="gemini", help="each has its own call ledger")
+    a.add_argument("--provider", choices=("gemini", "groq", "foundry", "openai"), default="gemini", help="each has its own call ledger")
     a.add_argument("--init-ledger", type=int, metavar="PRIOR")
     o = a.parse_args()
     if o.provider != "gemini":

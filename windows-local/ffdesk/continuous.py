@@ -1,114 +1,255 @@
-"""One user-started listening session, independent of task and window lifetimes."""
+"""One user-started listening session, independent of task and window lifetimes.
+
+The microphone stays open from the first moment to the last: while connecting, while a task runs and
+while Freefall talks. What is heard goes to the plan, which decides what to do with it.
+
+Nobody has to be able to press a button to be heard: when listening breaks off, it starts again by itself until the
+user turns it off (`wanted`). "Stop listening" only puts it to sleep, so that it can be woken by voice (`asleep`).
+"""
+import ctypes
 import json
+import os
 import re
 import time
+from collections import deque
 from PySide6.QtCore import QObject,QProcess,QTimer
 from PySide6.QtWidgets import QApplication
 from .runtime import ROOT,BRAIN_PY
 from .live_voice import Microphone
 from .speech import stop_phrase
-from .spoken import Spoken
-from ffdrive.cloud import permits_text
+from .spoken import Spoken,without_echo
+from . import own,signin
+from ffdrive import memory
+from ffdrive.cloud import permits_text,withheld
+from ffdrive.mind import STOP,agreed,bare,refused
+
+KEEP=960000         # 30 s of audio may wait for a worker that is starting
+WORKERS={"local":"ffdrive/local_ear.py","azure":"ffdrive/foundry_live.py","gemini":"ffdrive/live_session.py"}
+NAMES={"local":"This PC","azure":"Azure Whisper","gemini":"Gemini Live"}
+DEAF="I can't hear you right now. I keep trying."
+
+
+def stay_awake(on):
+    """Asleep or locked, the PC cannot hear the user, who could not wake it either. It ends with Freefall's own process."""
+    ctypes.windll.kernel32.SetThreadExecutionState(0x80000003 if on else 0x80000000)
 
 
 class Continuous(QObject):
     def __init__(self,desk):
         super().__init__(desk)
         self.d=desk
-        self.active=False
+        self.active=False               # the microphone is on
+        self.wanted=self.asleep=False
+        self.lost=0.0                   # since when it is on no more, although it is wanted
+        self.away=0.0                   # since when the PC is locked, or shows a prompt of Windows
         self.proc=self.mic=None
         self.pending=self.previous=""
-        self.partial=self.whisper=False
+        self.engine=self.chosen="local" # who listens: "local", "azure" or "gemini", and who it is by the settings
+        self.spare,self.keep=None,False # a local listener that is loaded before it is needed
+        self.small=False                # the small speech model, after the big one failed
+        self.paced=0                    # the pause that the listener was started with
+        self.muted=False
+        self.up=False
         self.provider=None
+        self.state=""
+        self.sound=bytearray()          # heard, not handed to the worker yet
+        self.talking_since=self.quiet_since=0.0
+        self.echoes=self.clean=self.garbled=0
+        self.faint=0.0
+        self.starts=deque(maxlen=20)    # per phrase: when it began, and how long after Freefall's last word
         self.voice=Spoken(self)
         self.retry=QTimer(self,singleShot=True,timeout=self.connect_live)
         self.poll=QTimer(self,interval=40,timeout=self.pump)
         self.watch=QTimer(self,singleShot=True,interval=25000,timeout=self.reconnect)
+        self.back_after=4000
+        self.began=0.0                  # when the phrase began that is being dealt with
+        self.unheard,self.unheard_told,self.late=[],0.0,0
+        self.announced=False            # that Windows shows a screen of its own
+        self.back=QTimer(self,singleShot=True,timeout=self.begin)
+
+    @property
+    def talking(self):
+        """The user is speaking right now."""
+        return bool(self.talking_since) and time.monotonic()-self.talking_since<60
+
+    @property
+    def writing(self):
+        """They have paused, and the words are on their way."""
+        return bool(self.quiet_since) and time.monotonic()-self.quiet_since<2.5
 
     def toggle(self):
-        if self.active:
+        """The microphone button and its shortcut."""
+        if self.wanted or self.active:
+            self.wanted=self.asleep=False
+            self.back.stop()
             self.end()
+            self.voice.stop()
+            stay_awake(False)
             return
+        self.wanted,self.lost=True,0.0
+        self.begin()
+
+    @property
+    def first(self):
+        """The first start: only the set-up gets the words, they are understood on this PC, and nothing is sent."""
+        return bool(self.d.setup and self.d.setup.on)
+
+    def begin(self):
+        """Turn the microphone on, now or as soon as that is possible."""
         d=self.d
-        if (not d.gemini_voice_ready() or d.recording or d.task or d.preview or
-                QApplication.activeModalWidget() or not d.continuous_enabled()):
+        if self.active or not self.wanted or d.closing:
+            return
+        if not self.first and (not d.gemini_voice_ready() or d.recording or (d.task and not d.plan.enabled()) or d.preview or
+                               not d.continuous_enabled()):
+            self.back.start(self.back_after)
             return
         d.stop_gemini_audio()
-        self.active=True
+        try:
+            self.mic=Microphone()
+        except OSError:
+            self.missing("Microphone unavailable. Check Windows microphone access.")
+            return
+        self.chosen=d.live_engine()     # before active: every session starts with the listener of the settings
+        self.engine="local" if self.asleep or self.first else self.chosen
+        self.active,self.muted=True,False
+        stay_awake(True)
         self.provider=d.s.get("cloud_provider")
-        self.whisper=d.live_engine()=="whisper"
+        self.last_pcm=time.monotonic()
+        self.sound.clear()
+        self.poll.start()
         if d.s.get("voice_replies",True):
             self.voice.start()
+        if d.plan.enabled() and not self.first:
+            d.plan.model.warm()
         self.failures=0
         self.connect_live()
 
     def status(self,text):
         d=self.d
-        name="Foundry Whisper" if self.whisper else "Gemini Live"
+        name=NAMES[self.engine]
         self.state=text
+        if self.asleep and text!="Asleep":
+            text="Asleep"
+        if text=="Listening":
+            text=next((ear.title for ear in d.ears if getattr(ear,"on",False) and hasattr(ear,"title")),text)
         d.tray.setToolTip(f"Freefall · {name} · "+text)
         d.pill.text.setText(name+"   ·   "+text)
         if not d.pill.isVisible():
             from .theme import protect
             d.pill.place()
-            protect(d.pill)
-            d.pill.show()
+            try:
+                protect(d.pill)
+                d.pill.show()
+            except RuntimeError:
+                pass                    # Windows cannot hide it from screenshots: listen without it
         d.controls()
 
     def connect_live(self):
         if not self.active:
             return
-        self.status("Connecting…")
-        proc=self.proc=QProcess(self)
+        self.status("Getting ready…" if self.engine=="local" else "Connecting…")
+        self.up=False
+        self.watch.start()
+        if self.engine=="local" and self.spare:
+            self.proc,self.spare=self.spare,None
+            self.up=self.proc.state()==QProcess.Running
+            self.receive(self.proc)         # it may have been ready for a while
+        else:
+            self.proc=QProcess(self)
+            self.open(self.proc)
+
+    def open(self,proc):
+        proc.started.connect(lambda:self.running(proc))
         proc.readyReadStandardOutput.connect(lambda:self.receive(proc))
         proc.finished.connect(lambda *_:self.closed(proc))
         proc.errorOccurred.connect(lambda err:self.closed(proc) if err==QProcess.FailedToStart else None)
-        self.watch.start()
-        proc.start(str(BRAIN_PY),["-I","-B",str(ROOT/("ffdrive/foundry_live.py" if self.whisper else "ffdrive/live_session.py"))])
+        proc.start(str(BRAIN_PY),["-I","-B",str(ROOT/WORKERS[self.engine]),
+                                      *([str(os.getpid()),"--words",str(memory.WORDS),"--pause",str(self.pace())]+["--small"]*self.small if self.engine=="local" else [])])
+        if self.engine=="local":
+            self.paced=self.pace()
+
+    def pace(self):
+        """Seconds of silence that end a phrase, by the settings. 0: as Freefall thinks best."""
+        return self.d.s.get("pause") or 0
+
+    def prepare(self):
+        """Load the local listener, so the first word is understood at once. Without a microphone it hears nothing."""
+        d=self.d
+        if self.keep and not self.active and not self.spare and not d.closing and d.gemini_voice_ready() and d.live_engine()=="local":
+            self.engine="local"
+            self.spare=QProcess(self)
+            self.open(self.spare)
+
+    def again(self):
+        """The local listener starts anew, with other settings. The microphone goes on."""
+        spare,self.spare=self.spare,None
+        if spare:
+            spare.kill()
+        if self.active and self.engine=="local":
+            self.failures=0
+            self.release()
+            self.connect_live()
+
+    def shut(self):
+        """Freefall closes."""
+        self.keep=self.wanted=False
+        self.back.stop()
+        self.voice.stop()
+        self.end()
+        spare,self.spare=self.spare,None
+        if spare:
+            spare.kill()
+            spare.waitForFinished(500)
+
+    def running(self,proc):
+        if proc is self.proc:
+            self.up=True
 
     def closed(self,proc):
         if proc is self.proc:
             self.receive(proc)
             if proc is self.proc:
                 self.reconnect()
+        elif proc is self.spare:
+            self.spare=None                 # loaded again when the microphone is turned on
 
     def release(self):
+        """Let go of the worker. The microphone goes on, so nothing said meanwhile is lost."""
         self.watch.stop()
-        self.poll.stop()
-        self.partial=False
-        if self.mic:
-            self.mic.close()
-            self.mic=None
+        self.up=False
+        self.talking_since=self.quiet_since=0.0
+        self.starts.clear()
         p,self.proc=self.proc,None
         if p:
             p.closeWriteChannel()
             p.kill()
             p.waitForFinished(500)
             p.deleteLater()
+        if self.keep:
+            QTimer.singleShot(400,self.prepare)
 
-    def reconnect(self,rotate=False):
+    def reconnect(self):
         self.release()
-        self.pending=""
         if not self.active:
             return
-        self.failures=0 if rotate else self.failures+1
-        if self.failures>3 and self.use_whisper():
-            return
+        self.failures+=1
         if self.failures>3:
-            self.end("Voice disconnected. Check your network"+("" if self.whisper else " and Live access")+", then start the mic again.")
+            if not self.use_small():
+                self.end("Listening stopped working." if self.engine=="local" else
+                         "Voice disconnected. Check your network"+(" and Live access." if self.engine=="gemini" else "."))
             return
         self.status("Reconnecting…")
-        self.retry.start(100 if rotate else 800*self.failures)
+        self.retry.start(800*self.failures)
 
-    def use_whisper(self):
-        """Foundry only: carry on with slower speech recognition on Azure, and say so."""
-        if self.provider!="foundry" or self.whisper:
+    def use_small(self):
+        """The big speech model needs the graphics card. When it fails, the small one goes on with the processor alone.
+        A voice that is to stay on this PC is never sent anywhere instead."""
+        if self.engine!="local" or self.small:
             return False
+        self.small=True
         self.release()
-        self.pending=""
-        self.whisper=True
         self.failures=0
-        self.d.handsfree.panel.present("Gemini Live is unavailable. Listening with Azure Whisper, up to 3 phrases a minute.",True)
+        self.d.handsfree.panel.present("The fast speech model did not start. Using the small one, which makes more mistakes.",True)
         self.connect_live()
         return True
 
@@ -123,9 +264,14 @@ class Continuous(QObject):
             return
         self.active=False
         self.retry.stop()
+        self.poll.stop()
         self.pending=self.previous=""
+        self.small=False                # the next session tries the big model again
         self.release()
-        self.voice.stop()
+        if self.mic:
+            self.mic.close()
+            self.mic=None
+        self.sound.clear()
         d=self.d
         d.tray.setToolTip("Freefall")
         d.handsfree.panel.clear()
@@ -134,31 +280,93 @@ class Continuous(QObject):
         else:
             d.pill.text.setText("Drive active   ·   Esc twice to stop")
         d.controls()
-        if error:
+        if self.wanted:
+            self.missing(error)
+        elif error:
             d.note(error,"err")
             if not d.task:
                 d.show()
+
+    def missing(self,why):
+        """Listening broke off. Say so once, and try again until it works."""
+        if why and not self.lost:
+            self.d.note(why,"err",aloud=False)
+            self.tell(DEAF)
+        self.lost=self.lost or time.monotonic()
+        self.state="No microphone"
+        self.d.controls()
+        self.back.start(self.back_after)
+
+    def tell(self,text,limit=300):
+        """Show it and say it."""
+        self.d.handsfree.panel.present(text,True)
+        if self.d.s.get("voice_replies",True):
+            self.voice.say(text,limit)
+
+    def sleep(self):
+        self.asleep=True
+        self.pending=""
+        self.tell("Okay, I am asleep. Say “Freefall, wake up” when you need me.")
+        self.status("Asleep")
+        self.listen_with("local")       # nobody expects that a sleeping Freefall sends what is said in the room
+
+    def wake(self):
+        self.asleep=False
+        self.status("Listening")
+        self.listen_with(self.chosen)
+
+    def listen_with(self,engine):
+        """Go on with another ear. The microphone stays open meanwhile."""
+        if self.active and self.engine!=engine:
+            self.engine,self.failures=engine,0
+            self.release()
+            self.connect_live()
 
     def pump(self):
         if not self.active or not self.mic:
             return
         from ffdrive.winutil import input_desktop
         try:
-            if (not self.d.gemini_voice_ready() or self.provider!=self.d.s.get("cloud_provider") or
-                    input_desktop().lower()!="default"):
-                self.end()
+            if not self.first and (not self.d.gemini_voice_ready() or self.provider!=self.d.s.get("cloud_provider")):
+                self.end("The model settings changed, so listening starts again.")
                 return
             pcm=self.mic.read()
-            if self.voice.busy:
-                pcm=bytes(len(pcm))      # do not listen to our own reply
+            if input_desktop().lower()!="default":
+                if self.d.private and not self.away:
+                    self.d.private.end()
+                # Locked, or a prompt of Windows: nothing that is said there is listened to.
+                self.away=self.away or time.monotonic()
+                self.last_pcm=time.monotonic()
+                self.sound.clear()
+                if time.monotonic()-self.away>2 and not self.announced and not self.asleep:
+                    self.announced=True
+                    self.tell(signin.UAC if signin.prompted() else "Windows shows a screen that I can't touch: a question for permission, or the lock screen. I wait.",400)
+                return
+            if self.away:
+                gone,self.away,self.announced=time.monotonic()-self.away,0.0,False
+                if gone>5 and not self.asleep:
+                    self.tell("I am listening again.")
+            if self.engine=="local" and self.paced!=self.pace():
+                spare,self.spare=self.spare,None
+                if spare:
+                    spare.kill()
+                self.release()
+                self.connect_live()
+            if not self.asleep and self.muted!=(getattr(self.mic,"silent",0)>10):
+                self.muted=not self.muted
+                self.tell("Your microphone seems to be muted. There is no sound at all from it." if self.muted else "I hear you again.")
             if pcm:
-                if self.proc.bytesToWrite()>32000 or self.proc.write(bytes(pcm))<0:
-                    self.reconnect()
+                self.last_pcm=time.monotonic()
+                self.sound+=pcm
+                del self.sound[:-KEEP]
             elif time.monotonic()-self.last_pcm>4:
                 self.end("Microphone stopped delivering audio.")
                 return
-            if pcm:
-                self.last_pcm=time.monotonic()
+            if self.up and self.sound:
+                if self.proc.bytesToWrite()>KEEP or self.proc.write(bytes(self.sound))<0:
+                    self.reconnect()
+                    return
+                self.sound.clear()
         except (OSError,RuntimeError):
             self.end("Microphone unavailable. Check Windows microphone access.")
 
@@ -166,9 +374,15 @@ class Continuous(QObject):
         while proc is self.proc and proc.canReadLine():
             try:
                 event=json.loads(bytes(proc.readLine()))
+                if not isinstance(event,dict) or "event" not in event:
+                    raise ValueError
             except ValueError:
-                self.end("Unexpected live audio response.")
-                return
+                self.garbled+=1
+                if self.garbled>20:
+                    self.garbled=0
+                    self.reconnect()
+                    return
+                continue                # one broken line is no reason to go deaf
             self.handle(event)
 
     def handle(self,event):
@@ -178,69 +392,161 @@ class Continuous(QObject):
         kind=event["event"]
         text=event.get("text","").strip()
         if kind=="ready":
+            self.up=True
             self.watch.stop()
-            try:
-                self.mic=Microphone()
-            except OSError:
-                self.end("Microphone unavailable. Check Windows microphone access.")
-                return
-            self.last_pcm=time.monotonic()
-            self.poll.start()
             self.status("Listening")
+            if self.lost:
+                self.lost=0.0
+                if not self.asleep:
+                    self.tell("I am listening again.")
+        elif kind=="hearing":
+            self.watch.stop()
+            self.talking_since,self.quiet_since=time.monotonic(),0.0
+            self.starts.append((self.talking_since,0 if self.voice.busy else self.talking_since-self.voice.ended))
+            if self.asleep:
+                return
+            if self.voice.busy:
+                self.over_reply=True
+                if self.clean>1 and not self.echoes:
+                    self.voice.hush()       # a headset: this can only be the user
+            if d.plan.enabled():
+                d.plan.model.warm()
+        elif kind=="quiet":
+            self.talking_since,self.quiet_since=0.0,time.monotonic()
+            self.watch.start()          # a worker that hangs never says what it heard
+        elif kind=="nothing":
+            self.watch.stop()
+            self.quiet_since=0.0
+            began,gap=self.starts.popleft() if self.starts else (0.0,0.0)
+            now=time.monotonic()
+            if self.asleep or gap<.8 or d.private and d.private.on:
+                return
+            self.unheard=[at for at in self.unheard if now-at<15]+[now]
+            if len(self.unheard)>1 and not self.unheard_told:
+                self.unheard_told=now           # once, until something was understood: the television may be on
+                self.tell("I did not understand that. Please say it again.")
         elif kind=="state":
-            if not d.task:
+            if not d.task and not d.plan.busy:
                 self.status(text)
         elif kind=="notice":
-            d.handsfree.panel.present(text,True)
+            if self.asleep:
+                return
+            self.tell(text)
+            self.late=self.late+1 if "too long ago" in text else 0
+            if self.late>1:
+                self.late=0
+                self.use_small()        # the big model does not keep up on this PC
+        elif kind=="faint" and not self.asleep:
+            d.handsfree.panel.present("Ignored a quiet voice. If that was you, speak up or start with “Freefall”.",True)
+            now=time.monotonic()
+            if now-self.faint<12:
+                self.tell("I hear you only faintly. Please start with “Freefall”.")
+                now=0.0
+            self.faint=now
         elif kind=="usage":
             d.record_cloud_usage(event["meters"])
         elif kind=="error":
-            if not self.use_whisper():
-                self.end(text)
-        elif kind in ("retry","rotate"):
-            self.reconnect(kind=="rotate")
-        elif kind=="discard":
-            self.partial=False
-            d.handsfree.panel.clear()
-        elif kind in ("partial","final") and text:
-            self.failures=0
-            if not self.partial:
-                self.partial=True
-                self.pending=""
-                if d.task and not d.confirmation:
-                    d.stop_task(voice=True)
-            if kind=="partial":
-                d.handsfree.panel.present(text)
+            if not self.use_small():
+                self.end(text or "Listening stopped working.")
+        elif kind=="retry":
+            self.reconnect()
+        elif kind=="partial" and text:
+            if not self.voice.said and not self.asleep and not (d.private and d.private.on):
+                d.handsfree.panel.present(self.fit(text))
+        elif kind=="final" and text:
+            self.failures=self.late=0
+            self.unheard.clear()
+            if time.monotonic()-self.unheard_told>60:
+                self.unheard_told=0.0
+            self.quiet_since=0.0
+            self.watch.stop()
+            try:
+                self.heard(text)
+            finally:
+                self.began=0.0
+
+    def fit(self,text):
+        """What the panel may show of it. Somebody else may be looking."""
+        then,last=self.d.plan.heard
+        return "Something that sounds like a secret" if len(text)<4000 and withheld(text,last if time.monotonic()-then<30 else "") else text
+
+    def heard(self,text):
+        """One finished phrase."""
+        d=self.d
+        began,gap=self.starts.popleft() if self.starts else (0.0,0.0)
+        # Freefall's own words are in the phrase only when it talked then, or a moment before.
+        # An answer of a word or two may well repeat its question: "Do you mean Notepad?" - "Notepad."
+        self.began=began
+        near=gap<(.8 if len(text.split())>2 else .2) or any(at>began for at,_ in self.voice.said)
+        echo=self.voice.echo() if near else ""
+        if echo:
+            mine=without_echo(text,echo)
+            if mine!=text:
+                self.echoes+=1
+            elif not self.echoes:
+                self.clean+=1
+            text=mine
+            if not text:
+                d.plan.advance()
                 return
-            self.partial=False
-            d.handsfree.panel.present(text,True)
-            key=re.sub(r"[^\w ]","",text.casefold()).strip()
-            if key in ("stop listening","freefall stop listening","turn off the microphone","mute microphone"):
-                self.end()
+        if bare(text)=="emergency stop":       # asleep, in private mode, without a plan: it always works
+            d.mine(text) or d.plan.hear(text,spoken=True)
+            return
+        if self.asleep:
+            rest=own.called(text)
+            if rest is None:
+                if bare(text) in STOP and (d.task or d.plan.busy):
+                    d.plan.stop()
                 return
-            if stop_phrase(text) or key in ("pause","cancel task","stop the task","stop that","cancel it"):
-                if d.task and d.confirmation:
-                    d.stop_task(voice=True)
-                self.previous=""
-                d.pending_q=None
-                self.status("Listening")
+            self.wake()
+            if not rest or bare(rest) in own.WAKE:
+                self.tell("I am listening.")
                 return
-            if not key or d.confirmation or QApplication.activeModalWidget() or not permits_text(text):
-                d.handsfree.panel.present("Command skipped. Check the active window or request.",True)
+            text=rest
+        if d.private and d.private.on:
+            d.private.take(text)        # a password or a code: neither shown nor kept nor sent
+            return
+        self.voice.hush()               # the user talks: be quiet
+        d.handsfree.panel.present(self.fit(text),True)
+        if self.first:
+            if d.mine(text) or d.setup.hear(text) or self.first:
                 return
-            from ffdrive.intent import correct,sensitive
-            if self.previous and not sensitive(self.previous):
-                text=correct(text,self.previous)
-            if d.mode()=="drive" and not (d.automatic_drive() and d.s.get("gemini_auto_voice")):
-                d.entry.setPlainText(text)
-                d.show()
-                return
-            self.pending=text
-            self.dispatch()
+        if d.mine(text):
+            return
+        key=re.sub(r"[^\w ]","",text.casefold()).strip()
+        if d.confirmation and not d.plan.enabled() and (agreed(bare(text)) or refused(bare(text))):
+            d.decide(agreed(bare(text)) and time.monotonic()>=d.armed)
+            return
+        if d.plan.enabled():
+            d.plan.hear(text,spoken=True)
+            return
+        # Without a plan (questions, or Drive with a review step): one request at a time.
+        if stop_phrase(text) or key in ("pause","cancel task","stop the task","stop that","cancel it"):
+            if d.task:
+                d.stop_task(voice=True)
+            d.end_modes()
+            self.previous=self.pending=""
+            d.pending_q=None
+            self.status("Listening")
+            return
+        if not key or d.confirmation or QApplication.activeModalWidget() or not permits_text(text):
+            d.handsfree.panel.present("Command skipped. Check the active window or request.",True)
+            return
+        from ffdrive.intent import correct,sensitive
+        if self.previous and not sensitive(self.previous):
+            text=correct(text,self.previous)
+        if d.mode()=="drive" and not (d.automatic_drive() and d.s.get("gemini_auto_voice")):
+            d.entry.setPlainText(text)
+            d.show()
+            return
+        if d.task:
+            d.stop_task(voice=True)
+        self.pending=text
+        self.dispatch()
 
     def dispatch(self):
         d=self.d
-        if not self.active or d.task or not self.pending or self.partial:
+        if not self.active or d.task or not self.pending:
             return
         text,self.pending=self.pending,""
         if d.closing or not d.gemini_voice_ready() or not d.can_run():
@@ -254,10 +560,11 @@ class Continuous(QObject):
             self.reply()
 
     def finished(self):
+        """A request without a plan is over."""
         if not self.active:
             return
         self.status("Listening")
         if self.pending:
             QTimer.singleShot(0,self.dispatch)
-        elif not self.partial and self.d.result:
+        elif self.d.result:
             self.reply()

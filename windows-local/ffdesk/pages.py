@@ -3,6 +3,7 @@ import ctypes
 import io
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -15,20 +16,36 @@ from PySide6.QtGui import QPainter, QPen, QColor, QFontMetrics
 from PySide6.QtWidgets import (QApplication, QWidget, QComboBox, QStackedWidget, QFrame,
     QLineEdit, QCheckBox, QSpinBox, QListWidget, QButtonGroup, QPlainTextEdit,
     QSlider, QHBoxLayout, QVBoxLayout, QSizePolicy)
-from .common import (ROOT, Sheet, row, layout, label, btn, frame, clear, scroll,
+from .common import (BACK, CLOSE, NEXT, READ, ROOT, Sheet, row, layout, label, btn, frame, clear, scroll,
                      drop, runs)
+from ffdrive.mind import bare
 from .theme import OBControl, OBSegments, gradient, draw_text, box, protect
 from .runtime import user32
 
 START_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 
 
+def command():
+    """How Windows starts Freefall. That process watches the real one, and starts it again after a crash."""
+    return f'"{os.path.join(os.path.dirname(sys.executable),"pythonw.exe")}" "{ROOT / "FreefallDesk.pyw"}"'
+
+
+def starts():
+    """Whether Windows really starts Freefall after the sign-in. Its own list of startup apps can switch that off."""
+    def entry(path):
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path) as key:
+                return winreg.QueryValueEx(key, "FreefallDesk")[0]
+        except FileNotFoundError:
+            return None
+    switched = entry(r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run")
+    return entry(START_KEY) == command() and not (switched and switched[0] & 1)
+
+
 def startup(on):
-    exe = ROOT / "FreefallDesk.pyw"
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, START_KEY) as key:
         if on:
-            winreg.SetValueEx(key, "FreefallDesk", 0,
-                winreg.REG_SZ, f'"{os.path.join(os.path.dirname(sys.executable),"pythonw.exe")}" "{exe}"')
+            winreg.SetValueEx(key, "FreefallDesk", 0, winreg.REG_SZ, command())
         else:
             try:
                 winreg.DeleteValue(key, "FreefallDesk")
@@ -42,10 +59,10 @@ def update(d, key, value):
     if key == "startup":
         try:
             startup(value)
-        except OSError as e:
-            d.note(str(e), "err")
+        except OSError:
+            d.note("Windows did not let me change that.", "err")
             return
-    if key in ("private","private_app","allow_drive","gemini_auto_drive","gemini_direct_tasks","foundry_direct_tasks","redact_typing"):
+    if key in ("private","private_app","allow_drive","gemini_auto_drive","gemini_direct_tasks","foundry_direct_tasks","openai_direct_tasks","redact_typing"):
         d.drive_ok = False
         d.history = []
         d.document=""
@@ -62,14 +79,35 @@ def update(d, key, value):
         d.handsfree.cancel()
     d.s[key] = value
     d.save()
-    if key in ("private","private_app","allow_drive","gemini_auto_drive","gemini_direct_tasks","foundry_direct_tasks","redact_typing"):
+    if key in ("private","private_app","allow_drive","gemini_auto_drive","gemini_direct_tasks","foundry_direct_tasks","openai_direct_tasks","redact_typing"):
         d.mode_changed()
+
+
+SENDS = ("gemini_direct_tasks", "openai_direct_tasks", "foundry_direct_tasks", "gemini_auto_drive", "gemini_send_voice_on_finish", "gemini_auto_voice", "auto_verified")
+
+
+def warning(d, key, title, detail, on):
+    """What has to be asked before a switch is turned by voice: (question, what the answer has to name), or None."""
+    if key in SENDS and on:
+        return f"{title}. {detail}", "allow"
+    if key == "local_voice" and not on:
+        return "Then the sound of your voice leaves this PC.", "allow"
+    if key in ("private", "redact_typing") and on or key in ("gemini_continuous", "allow_drive") and not on:
+        return "After that I can't hear you or work for you, and somebody has to switch it back by hand.", ""
+    if key in ("gemini_direct_tasks", "openai_direct_tasks", "foundry_direct_tasks", "gemini_auto_drive") and not on:
+        return "Then I only write down what you say, and start nothing by myself.", ""
+    if key == "voice_replies" and not on:
+        return "Then I only show what I say, my questions too.", ""
+    if key in ("startup", "gemini_live_start") and not on:
+        return "Then somebody has to help you after a restart.", ""
+    return ("I would start by myself each time you sign in to Windows.", "") if key == "startup" else None
 
 
 def toggle(d, l, key, title, detail="", default=False):
     w = OBControl(d.theme, "switch", title, detail or title,
                   detail=detail, checked=d.s.get(key, default))
     w.toggled.connect(lambda on: update(d, key, on))
+    w.before = lambda on: warning(d, key, title, detail, on)
     l.addWidget(w)
     return w
 
@@ -96,6 +134,9 @@ def privacy(d, l):
         if d.s.get("cloud_provider")=="gemini":
             toggle(d,l,"gemini_direct_tasks","Send tasks directly to Gemini",
                    "Run sends text, attached images and Drive window context to Google. Multiple calls may be billed. Turn off to review each request.")
+        elif d.s.get("cloud_provider")=="openai":
+            toggle(d,l,"openai_direct_tasks","Send tasks directly to OpenAI",
+                   "Runs typed and spoken tasks without a review. Text, window images and control labels go to OpenAI, and every call is charged.")
         elif d.s.get("cloud_provider")=="foundry":
             toggle(d,l,"foundry_direct_tasks","Send tasks directly to Foundry",
                    "Runs typed and spoken tasks without a review. Text, window images and control labels go to the Azure account in your .env file, which is billed.")
@@ -106,6 +147,7 @@ def privacy(d, l):
     row(l, share, None)
     pick = QComboBox()
     pick.setPlaceholderText("Pick an app")
+    pick.setAccessibleName("App to share")
     pick.addItems(apps(d))
     pick.setCurrentIndex(pick.findText(d.s.get("private_app", "")))
     pick.setVisible(bool(share.group.checkedId()))
@@ -191,16 +233,20 @@ class Recorder(OBControl):
 def voice(d, l):
     if d.s.get("cloud_mode") == "Cloud":
         foundry = d.s.get("cloud_provider") == "foundry"
-        heading(l, "Gemini Live 1 with Foundry" if foundry else "Gemini Live 1",
-                "While the mic is on, audio streams to Google, which turns it into text. Foundry then does the task. Nearby speech can trigger actions, and both can incur charges."
+        local = d.s.get("local_voice", True)
+        heading(l, "Your voice stays on this PC" if local else "Azure Whisper" if foundry else "Gemini Live 1",
+                "Whisper writes down what you say, on your graphics card. Only the words go to the model that does the task. Nearby speech can trigger actions."
+                if local else "Azure receives each phrase after you pause. Nearby speech can trigger actions and listening can incur charges."
                 if foundry else "Google receives the audio. Live mode streams audio to Google until stopped. Nearby speech can trigger actions and listening can incur charges.")
         from .runtime import VOICE_PROVIDERS
         if d.s.get("cloud_provider") not in VOICE_PROVIDERS:
             l.addWidget(label("Select Google Gemini in Models to use voice.", "accent"))
             return
         if foundry:
-            l.addWidget(label("If Gemini Live is unavailable, Freefall tells you and uses Azure Whisper, up to 3 phrases a minute. "
-                              "To run spoken tasks without a review, turn on Send tasks directly to Foundry in Privacy.", "muted", True))
+            l.addWidget(label("To run spoken tasks without a review, turn on Send tasks directly to Foundry in Privacy.", "muted", True))
+        if d.s.get("cloud_provider") == "openai" and not local:
+            l.addWidget(label("Gemini Live turns your speech into text with your saved Gemini key. OpenAI then does the task. "
+                              "To run spoken tasks without a review, turn on Send tasks directly to OpenAI in Privacy.", "muted", True))
         key_label = label("", "headline")
         def show_shortcut():
             key = d.s.get("talk_key",32)
@@ -211,25 +257,27 @@ def voice(d, l):
         timer = QTimer(key_label, interval=350, timeout=show_shortcut)
         timer.start()
         l.addWidget(key_label)
+        toggle(d,l,"local_voice","Keep my voice on this PC",
+               "Uses about 1 GB of your graphics memory while Freefall is open. Turn off to use "+
+               ("Azure Whisper, up to 3 phrases a minute." if foundry else "Gemini Live, which streams the audio to Google."),True)
         if foundry:
             toggle(d,l,"gemini_continuous","Continuous listening",
-                   "Start once and speak naturally. Say “stop listening” or click the mic to end. Turn off to record one clip at a time.",True)
-            toggle(d,l,"gemini_send_voice_on_finish","Listen with Gemini Live",
-                   "Streams microphone audio to Google with your saved Gemini key. Turn off to use only Azure Whisper.")
-            toggle(d,l,"voice_replies","Speak short replies","Uses the Windows voice on this PC. The mic ignores you while it talks.",True)
+                   "Start once and speak naturally. Say “go to sleep” or click the mic to end. Turn off to record one clip at a time, which goes to Azure.",True)
+            toggle(d,l,"gemini_live_start","Start listening when Freefall opens","Nearby voices may control Drive.")
+            toggle(d,l,"voice_replies","Speak short replies","Uses the Windows voice on this PC. You can talk while it speaks.",True)
             toggle(d,l,"gemini_auto_voice","Run spoken Drive commands immediately",
                    "Automatic Drive and direct sending must be on. A misheard command can cause an unintended action.")
             l.addWidget(Recorder(d))
             return
         toggle(d,l,"gemini_continuous","Continuous listening",
-               "Start once and speak naturally. Say “stop listening” or click the mic to end. Requires direct audio below.",True)
-        toggle(d,l,"voice_replies","Speak short replies","In live listening. Uses the Windows voice on this PC. The mic ignores you while it talks.",True)
+               "Start once and speak naturally. Say “go to sleep” or click the mic to end. With your voice sent to Gemini, this needs direct audio below.",True)
+        toggle(d,l,"voice_replies","Speak short replies","In live listening. Uses the Windows voice on this PC. You can talk while it speaks.",True)
         toggle(d,l,"gemini_send_voice_on_finish","Send audio directly to Gemini",
                "Allow live streaming or send a finished clip immediately. Turn off for single clips with review.")
         toggle(d,l,"gemini_auto_voice","Run spoken Drive commands immediately",
                "Automatic Drive and direct sending must be on. A misheard command can cause an unintended action.")
         toggle(d,l,"gemini_live_start","Start listening when Freefall opens",
-               "With continuous listening on, audio streams to Google at launch. Nearby voices may control Drive.")
+               "Nearby voices may control Drive. With your voice sent to Gemini, audio streams to Google at launch.")
         l.addWidget(Recorder(d))
         return
     heading(l, "Local Whisper", "Speak to interrupt a task. Replies appear in a temporary caption. Say Stop listening to turn the microphone off.")
@@ -292,8 +340,10 @@ class Practice(QWidget):
         heading(q, "Practice directory", "Try finding Jev. Only this sample list changes.")
         self.field = QLineEdit()
         self.field.setPlaceholderText("Search people")
+        self.field.setAccessibleName("Search people")
         row(q, (self.field,1), btn("Search", self.search, "run"))
         self.people = QListWidget()
+        self.people.setAccessibleName("People")
         self.people.setFixedHeight(117)
         self.people.addItems(["Jev Lindqvist", "Mira Chen", "Sam Miller"])
         q.addWidget(self.people)
@@ -310,6 +360,9 @@ class Practice(QWidget):
             item = self.people.item(i)
             item.setHidden(self.field.text().lower() not in item.text().lower())
         self.caption.setText("Search complete. No other app was touched.")
+
+    def found(self):
+        return [self.people.item(i).text() for i in range(self.people.count()) if not self.people.item(i).isHidden()]
 
     def demo(self):
         self.stage = 0
@@ -332,6 +385,40 @@ class Practice(QWidget):
             self.timer.stop()
 
 
+class Tutor(Sheet):
+    """“Show me how it works”: something to try that can go wrong nowhere."""
+    def __init__(self, d):
+        super().__init__(d, "Practice", 520, 420)
+        self.practice = Practice(d)
+        self.lay.addWidget(self.practice)
+
+    def main(self):
+        return None
+
+    def intro(self):
+        return ("This is a page to practice on. Nothing here leaves the PC or changes anything. There is a list of three people. "
+                "Say: search for Jev. Or “show me”, and I do it. Say “close” when you have seen enough.")
+
+    def answer(self, text):
+        return searched(self.practice, self, text) or super().answer(text)
+
+
+def searched(practice, sheet, text):
+    """“Search for Mira” and “show me” on the practice page."""
+    if bare(text) in ("show me", "show me how", "show me how it works", "watch") and practice.isVisibleTo(sheet):
+        practice.demo()
+        sheet.tell("I click the search field, type Jev, and find one person.")
+        return True
+    m = re.fullmatch(r"(?:please )?(?:search|look|find|type)(?: for)? (?!me\b)(.{2,40})", bare(text))
+    if not m or not practice.isVisibleTo(sheet):
+        return False
+    practice.field.setText(next((n.split()[0] for n in ("Jev Lindqvist", "Mira Chen", "Sam Miller") if m[1].split()[0] in n.lower()), m[1]))
+    practice.search()
+    found = practice.found()
+    sheet.tell(f"I typed that and pressed Search. Found: {', '.join(found)}." if found else "I typed that and pressed Search. Nobody has that name. Try “search for Mira”.")
+    return True
+
+
 class Onboarding(Sheet):
     def __init__(self, d):
         super().__init__(d, "Freefall", 564, min(566, d.screen().availableGeometry().height()-24))
@@ -352,6 +439,32 @@ class Onboarding(Sheet):
             self.forward()
         else:
             super().keyPressEvent(e)
+
+    # ---- by voice
+    def intro(self):
+        lines = self.texts()
+        return f"Page {self.i + 1} of 5. " + " ".join(line.rstrip(".") + "." for line in lines if not re.match(r"\d  /", line))[:400].rsplit(". ", 1)[0] + ". Say “next”, “back” or “close”."
+
+    def answer(self, text):
+        asked = self.d.setup.question and bare(text) not in CLOSE | NEXT | BACK | READ
+        return bool(asked) and self.d.setup.hear(text) or self.i == 4 and searched(self.practice, self, text) or super().answer(text)
+
+    def turn(self, step):
+        if self.i + step < 0:
+            self.tell("This is the first page.")
+        elif self.i == 4 and step > 0:
+            self.forward()
+        else:
+            self.page(self.i + step)
+            self.tell(self.intro())
+        return True
+
+    def leave(self):
+        """Closed by voice, Freefall stays: whoever cannot use a hand could not start it again."""
+        self.d.setup.hands, self.d.setup.question = True, None
+        self.accept()
+        if not self.d.setup.allowed():
+            self.tell("The window is closed, and I still listen. Say “set up hands-free” to go on.")
 
     def forward(self):
         if self.i == 4:
@@ -380,7 +493,9 @@ class Onboarding(Sheet):
         if i==0:
             l.addWidget(Sky(d.theme))
             copy("Meet Freefall","Ask about a window or let Freefall use your mouse and keyboard to get something done.")
+            item("Without your hands","Answer the question that you hear, or say “set up hands-free”.")
             item("Ctrl + Alt + F","Bring up the command bar from any app. Press it again to hide.")
+            row(l,btn("Set up hands-free", d.setup.begin, "secondary"),None)
         elif i==1:
             copy("Choose your model","Use Gemini for desktop tasks and voice, or choose a different provider. You can change this later.")
             from .cloud_settings import controls
@@ -390,7 +505,7 @@ class Onboarding(Sheet):
             copy("Choose how to work","Switch modes from the command bar whenever you need to.")
             item("View", "Ask a text question, or attach one window for an answer about what you see." if cloud else "Ask questions without giving Freefall control.")
             item("Drive","The provider can see task windows, visible documents and control labels. Automatic Drive starts immediately. Multiple calls may be billed." if cloud else "Freefall uses your mouse and keyboard. The local model plans each step.")
-            item("Stop anytime","Press Esc twice or Ctrl + Alt + X. Moving the pointer interrupts Drive.")
+            item("Stop anytime","Say “stop”, or press Esc twice or Ctrl + Alt + X. Moving the pointer interrupts Drive.")
         elif i==3:
             copy("Use your voice","You can always type instead. This step does not record audio.")
             voice(d,l)
@@ -403,6 +518,7 @@ class Onboarding(Sheet):
 
 class SelfTest(QWidget):
     report = Signal(str)
+    over = Signal(str)
 
     def __init__(self, d):
         super().__init__()
@@ -411,6 +527,8 @@ class SelfTest(QWidget):
         heading(l, "Self-test", "Checks desktop access, capture protection and model setup without sending input or recording audio.")
         self.results = QPlainTextEdit()
         self.results.setReadOnly(True)
+        self.results.setAccessibleName("Results of the self-test")
+        self.over.connect(lambda text: self.window().tell(text))
         self.report.connect(self.results.appendPlainText)
         l.addWidget(self.results)
         row(l, btn("Run checks", self.run, "run"), None)
@@ -460,16 +578,20 @@ class SelfTest(QWidget):
                            ("Saved API key",lambda:bool(credential(code,endpoint(code,self.d.s.get("cloud_endpoints",{}).get(code,"")))))]
             else:
                 checks += [("Capture API",grab),("Model health",health),("Whisper · silent WAV",whisper)]
+            failed = []
             for name, fn in checks:
                 start = time.monotonic()
                 try:
                     ok = fn()
                 except Exception:
                     ok = False
+                if not ok:
+                    failed.append(name)
                 try:
                     self.report.emit(f"{'PASS' if ok else 'FAIL'}   {name}   {time.monotonic()-start:.2f} s")
                 except RuntimeError:
-                    break
+                    return
+            self.over.emit("These checks failed: " + ", ".join(failed) + "." if failed else "All checks passed.")
         threading.Thread(target=check,daemon=True).start()
 
 
@@ -483,11 +605,29 @@ class Settings(Sheet):
         self.nav.addItems(self.names)
         self.nav.setFixedWidth(158)
         self.nav.setObjectName("navigation")
+        self.nav.setAccessibleName("Pages of the settings")
         body = QWidget()
         self.content = scroll(layout(body))
         row(self.lay,self.nav,(body,1),gap=20)
         self.nav.currentRowChanged.connect(self.page)
         self.nav.setCurrentRow(0)
+
+    # ---- by voice
+    def main(self):
+        return None             # no button here is an answer to a question
+
+    def intro(self):
+        return (f"My settings, page {self.names[self.nav.currentRow()]}. The pages are: {', '.join(self.names)}. Say the name of a page, “read it”, or “close”. "
+                "For the settings of Windows say “close”, and then “open settings”.")
+
+    def read(self):
+        switches = [f"{w.title}: {'on' if w.isChecked() else 'off'}." for w in self.shown(OBControl) if w.kind == "switch"]
+        rest = [name for name, _, w in self.choices() if not isinstance(w, tuple) and getattr(w, "kind", "") != "switch"]
+        return (f"{self.names[self.nav.currentRow()]}. " + " ".join(switches or [line.rstrip(".:") + "." for line in self.texts() if line not in self.names]) +
+                (" Buttons: " + ", ".join(rest) + "." if rest else "") + (" Say, for example: turn off " + switches[0].split(":")[0] + "." if switches else ""))
+
+    def chosen(self, name):
+        QTimer.singleShot(0, self, lambda: self.tell(self.read(), 500))      # a new page is only there a moment later
 
     def page(self, i):
         d,l = self.d,self.content
@@ -497,6 +637,7 @@ class Settings(Sheet):
             heading(l,"Pointer movement")
             pace = QSlider(Qt.Horizontal)
             pace.setRange(0,2)
+            pace.setAccessibleName("Pointer movement, from careful to fast")
             pace.setValue(d.s.get("speed",1))
             pace.valueChanged.connect(lambda v:update(d,"speed",v))
             row(l,label("Careful","muted"),(pace,1),label("Fast","muted"))
@@ -509,8 +650,13 @@ class Settings(Sheet):
             heading(l,"Drawing on screen")
             toggle(d,l,"drawing","Let Freefall draw on my screen","Esc clears drawings. Click one to dismiss it.",True)
             heading(l,"Startup")
+            if not d.preview:
+                try:
+                    d.s["startup"] = starts()       # Windows decides, not what was chosen here once
+                except OSError:
+                    pass
             toggle(d,l,"startup","Open Freefall at login")
-            row(l,btn("Run onboarding again", lambda: Onboarding(d).exec(),"secondary"),None)
+            row(l,btn("Set up hands-free", self.set_up,"secondary"),btn("Run onboarding again", lambda: Onboarding(d).exec(),"secondary"),None)
         elif i==1:
             voice(d,l)
             if d.s.get("cloud_mode") != "Cloud":
@@ -544,19 +690,20 @@ class Settings(Sheet):
             l.addWidget(label(d.gpu.text(),"muted",True))
         elif i==3:
             heading(l,"Safety","Passwords, sign-ins and UAC are blocked. Payments and unverified sensitive actions still require review.")
-            if d.s.get("cloud_mode")=="Cloud" and d.s.get("cloud_provider") in ("gemini","foundry"):
+            if d.s.get("cloud_mode")=="Cloud" and d.s.get("cloud_provider") in ("gemini","foundry","openai"):
                 toggle(d,l,"gemini_auto_drive","Automatic Drive",
-                       "Start cloud tasks without session approval when direct sending is on in Privacy. Press Ctrl+Alt+X to interrupt.")
+                       "Start cloud tasks without session approval when direct sending is on in Privacy. Say “stop” or press Ctrl+Alt+X to interrupt.")
             toggle(d,l,"auto_verified","Auto for verified actions","Send verified plain-text Gmail drafts to yourself and save requested downloads without another prompt. Drive consent still applies.")
             seconds = QSpinBox()
             seconds.setRange(3,55)
             seconds.setSuffix(" s")
+            seconds.setAccessibleName("Confirmation countdown in seconds")
             seconds.setValue(d.s.get("countdown",15))
             seconds.valueChanged.connect(lambda n:update(d,"countdown",n))
             row(l,label("Confirmation countdown"),None,seconds)
             l.addWidget(label("If you do not choose Now, the action is denied.","muted"))
             toggle(d,l,"allow_drive","Allow Drive mode","Turn off to keep Freefall in View mode.",True)
-            heading(l,"Esc twice, always on","Ctrl+Alt+X ends Drive immediately. Clicking or typing takes over.")
+            heading(l,"Esc twice, always on","Say “stop”, or press Ctrl+Alt+X: that ends Drive immediately. Clicking or typing takes over.")
             move = OBSegments(d.theme,"Pointer movement",["Pause","Stop"],int(d.s["takeover"]=="stop"))
             move.selected.connect(lambda n:update(d,"takeover",["pause","stop"][n]))
             row(l,label("When I move the mouse"),None,move)
@@ -565,6 +712,7 @@ class Settings(Sheet):
             row(l,label("Toggle live microphone" if d.continuous_enabled() else "Push to talk"),None,label("Ctrl + Alt + "+("Space" if key==32 else chr(key)),"headline"))
             for title,key in [("Open command box","Ctrl + Alt + F"),("Stop everything","Esc  Esc"),("Emergency stop","Ctrl + Alt + X")]:
                 row(l,label(title),None,OBControl(d.theme,"keycap",key,small=True))
+            heading(l,"By voice","Say “what can I say” for the list. “Stop” ends a task, “go to sleep” rests the microphone, “Freefall settings” brings you here.")
         elif i==5:
             privacy(d,l)
             if d.s.get("cloud_mode")=="Cloud":
@@ -579,10 +727,16 @@ class Settings(Sheet):
             heading(l,"Freefall for Windows",d.s.get("cloud_mode","Local")+" · Desktop assistant")
             logs = QPlainTextEdit(d.logs.toPlainText())
             logs.setReadOnly(True)
+            logs.setAccessibleName("Diagnostics")
             l.addWidget(logs)
             row(l,btn("Copy diagnostics",lambda: QApplication.clipboard().setText(
                 f"Freefall Windows · Python {sys.version.split()[0]} · preferred {d.s['model']} · loaded {d.loaded_model} · ready={d.ready}"),"secondary"),None)
         l.addStretch()
+
+
+    def set_up(self):
+        self.accept()
+        self.d.setup.begin()
 
 
 class History(Sheet):
@@ -591,9 +745,11 @@ class History(Sheet):
         self.items = d.samples if d.preview else list(runs())
         self.find = QLineEdit()
         self.find.setPlaceholderText("Search tasks or models")
+        self.find.setAccessibleName("Search tasks or models")
         self.lay.addWidget(self.find)
         self.list = QListWidget()
         self.list.setFixedWidth(265)
+        self.list.setAccessibleName("Tasks")
         body = QWidget()
         self.detail = scroll(layout(body))
         row(self.lay,self.list,(body,1),gap=16)
@@ -602,6 +758,30 @@ class History(Sheet):
         self.filter("")
         if selected in self.items:
             self.list.setCurrentRow(self.items.index(selected))
+
+    # ---- by voice
+    def summary(self):
+        i = self.list.currentRow()
+        if not 0 <= i < len(self.matches):
+            return "There is no task."
+        first, last = self.matches[i][0], self.matches[i][-1]
+        name = str(first.get("task") or first.get("model") or "Task")[:80].rstrip(".")
+        return f"Task {i+1} of {len(self.matches)}: {name}. {str(last.get('status') or 'no result').capitalize()}. {str(last.get('summary') or '')[:200]}"
+
+    def intro(self):
+        return f"History. {self.summary()} Say “next”, “back”, “read it” or “close”."
+
+    def read(self):
+        return self.summary()
+
+    def turn(self, step):
+        i = self.list.currentRow() + step
+        if 0 <= i < self.list.count():
+            self.list.setCurrentRow(i)
+            self.tell(self.summary())
+        else:
+            self.tell("There is no other task in that direction.")
+        return True
 
     def filter(self,text):
         self.list.clear()

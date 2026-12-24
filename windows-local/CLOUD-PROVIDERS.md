@@ -25,7 +25,7 @@ These picks were checked against provider documentation for interactive assistan
 | Provider | Suggested model |
 |---|---|
 | Gemini | Gemini Helium with low thinking for everyday requests. [Google choosing guide](https://aistudio.google.com/docs/choosing-a-model) |
-| OpenAI | GPT-6.2 Sol for a balance of reasoning and cost. [OpenAI models](https://developers.openai.com/api/docs/models) |
+| OpenAI | GPT-6.1 Terra, described by OpenAI as suited to precise computer use. Not yet tested live in Freefall. [OpenAI models](https://developers.openai.com/api/docs/models) |
 | Claude | Haiku 5.5 for interactive latency and routing. [Claude models](https://platform.claude.com/docs/en/models/overview) |
 | xAI | Grok 4.7, xAI's current chat recommendation. [Grok models](https://docs.grok.com/developers/models) |
 | OpenRouter | Gemini Helium using the explicit Google model ID. [OpenRouter model](https://openrouter.ai/google/gemini-helium) |
@@ -37,7 +37,7 @@ These picks were checked against provider documentation for interactive assistan
 | Moonshot, Z.ai and Alibaba | Kimi K3.1 Pro, GLM 5.4 and Qwen Flash, respectively. [Kimi](https://www.kimi.ai/resources/model-api) · [Z.ai](https://docs.z.ai/guides/overview/quick-start) · [Alibaba](https://www.alibabacloud.com/help/en/model-studio/text-generation-model) |
 | Perplexity | GPT-6 Luna through the Agent API. [Perplexity pricing](https://docs.perplexity.ai/docs/getting-started/pricing) |
 
-Azure, Bedrock, Vertex Express and custom endpoints use a model or deployment ID confirmed for the configured account or endpoint. Voice works with Gemini and with the Foundry testing option below. [Google Live model guide](https://aistudio.google.com/docs/models/gemini-live-1)
+Azure, Bedrock, Vertex Express and custom endpoints use a model or deployment ID confirmed for the configured account or endpoint. Voice works with Gemini, OpenAI and the Foundry testing option below. Gemini Live does the listening. [Google Live model guide](https://aistudio.google.com/docs/models/gemini-live-1)
 
 ## Microsoft Foundry, for temporary testing
 

@@ -1,4 +1,22 @@
-# Cloud privacy
+# Privacy
+
+## Using Freefall by voice
+
+| What | Where it goes |
+|---|---|
+| Your voice | Stays on this PC when "Keep my voice on this PC" is on. A first start by voice sets it like that. It is not saved. |
+| What you asked for, as text | To the provider that plans your tasks. Fixed commands such as "stop", "scroll down", "show numbers" and dictation do not go there. |
+| A task inside an app | The names of what is on the screen of that app, and sometimes a picture of the window. Recognised secrets are removed first. That can miss something. |
+| Passwords, user names and codes that you say after "save a login" or "log me in" | Stay on this PC. They are not shown, not logged and not sent. |
+| Saved logins | In a file in your Windows profile, encrypted for your Windows account. Other programs that run under your account could open it unless you set a passphrase. |
+| "Remember that …", own words and own commands | In plain files in your Windows profile. A fact is sent along only when your request has to do with it. Freefall refuses what sounds like a password. |
+| Logs | Actions and results, for finding mistakes. They can contain names of windows and the words of your requests. |
+
+Do not say a password outside of the sign-in commands. Freefall recognises many of them by the words around them, not all.
+
+---
+
+## Cloud privacy
 
 Local is the default. Cloud mode blocks private and redacted-input tasks and hides Background. Provider checks in Models are explicit. Discovery sends a key and a catalog request. Generation checks send a synthetic prompt with separate approval.
 

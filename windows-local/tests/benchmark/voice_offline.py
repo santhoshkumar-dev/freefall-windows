@@ -12,6 +12,7 @@ import json
 import runpy
 import sys
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -20,7 +21,7 @@ sys.path.insert(0, str(ROOT))
 ui = runpy.run_path(str(ROOT / "FreefallDesk.pyw"))
 from ffdesk import common, continuous, runtime
 from ffdrive import cloud, winutil
-from ffdrive.live_session import session as live_session
+from ffdrive.live_session import Ear, FRAME, session as live_session
 from PySide6.QtCore import QObject, QProcess, Signal
 from PySide6.QtWidgets import QApplication, QSystemTrayIcon
 
@@ -39,10 +40,12 @@ v = d.listener
 class Worker(QObject):
     """The Live child process: started, fed audio, killed. Events are injected."""
     FailedToStart = QProcess.FailedToStart
-    readyReadStandardOutput, finished, errorOccurred = Signal(), Signal(int), Signal(int)
-    started = []
+    started, readyReadStandardOutput, finished, errorOccurred = Signal(), Signal(), Signal(int), Signal(int)
+    starts = []
 
-    def start(self, *a): Worker.started.append(self)
+    def start(self, *a):
+        Worker.starts.append(self)
+        self.started.emit()
     def canReadLine(self): return False
     def bytesToWrite(self): return 0
     def write(self, data): return len(data)
@@ -53,7 +56,7 @@ class Worker(QObject):
 
 class Bench:
     def __init__(self, drive, mic):
-        self.drive, self.mic, self.stops = drive, mic, 0
+        self.drive, self.mic, self.stops, self.plan = drive, mic, 0, "none"
 
     def pump(self, seconds):
         end = time.monotonic() + seconds
@@ -71,9 +74,11 @@ class Bench:
         if final:
             v.handle(dict(event="final", text=text))
         self.pump(.03)
+        while d.plan.thinking:
+            self.pump(.01)
 
     def finish(self, status="done", note="Done"):
-        d.result = (status, note)
+        d.on_event(dict(ev="result", status=status, summary=note, generation=d.generation))
         d.task = None
         d.on_task_done(1)
         self.pump(.05)
@@ -96,6 +101,7 @@ def case_091(b):
 
 
 def case_092(b):
+    b.plan = "drop\napp Calculator"
     b.say("Open Paint"); b.say("Actually open Calculator instead")
     assert b.stops == 1 and b.commands() == ["open paint"], "the correction must wait for the old task to end"
     b.finish("stopped", "Stopped"); b.pump(.1)
@@ -128,33 +134,42 @@ def case_096(b):
 
 
 def case_097(b):
-    """The transport drops the interrupted transcript; the desk never sees it as final."""
-    heard = []
+    """Two commands in quick succession: the second interrupts Google's reply to the first. Neither is lost."""
+    heard, words = [], ["Open Paint", "Open Calculator"]
+
+    class Loud:
+        def speech(self, frame, talking): return frame[0] == 1
+        def reset(self): pass
 
     async def talk():
         q = asyncio.Queue()
+        q.put_nowait({"setupComplete": {}})
 
         class Socket:
-            async def send(self, data): pass
+            async def send(self, data):
+                if "activityEnd" in json.loads(data).get("realtimeInput", {}):
+                    text = words.pop(0)
+                    q.put_nowait({"serverContent": {"interrupted": True, "turnComplete": True}})
+                    q.put_nowait({"serverContent": {"inputTranscription": {"text": text}}})
+                    if not words:
+                        q.put_nowait({"goAway": {}})
             async def recv(self): return json.dumps(await q.get())
-        never = asyncio.Event()
-        for m in ({"setupComplete": {}}, {"serverContent": {"inputTranscription": {"text": "Open Pai"}}},
-                  {"serverContent": {"interrupted": True, "turnComplete": True}},
-                  {"serverContent": {"inputTranscription": {"text": "Open Calculator"}, "turnComplete": True}}, {"goAway": {}}):
-            q.put_nowait(m)
-        await asyncio.wait_for(live_session(Socket(), never.wait, lambda e, **k: heard.append(dict(event=e, **k))), 3)
+        ear = Ear(Loud(), lambda e, **k: heard.append(dict(event=e, **k)))
+        for frame in ([b"\1" * FRAME] * 5 + [b"\0" * FRAME] * 6) * 2:
+            ear.feed(frame)
+        await asyncio.wait_for(live_session(Socket(), ear, lambda e, **k: heard.append(dict(event=e, **k))), 3)
     asyncio.run(talk())
     for event in heard:
-        if event["event"] in ("partial", "final", "discard"):
-            v.handle(event)
-    assert b.commands() == ["open calculator"], b.commands()
+        v.handle(event)
+    b.pump(.03); b.finish()
+    assert b.commands() == ["open paint", "open calculator"], b.commands()
 
 
 def case_098(b):
-    b.say("Open Paint"); b.finish(); first = len(Worker.started)
+    b.say("Open Paint"); b.finish(); first = len(Worker.starts)
     b.say("Open Calc", final=False)
     v.handle(dict(event="retry")); b.pump(1.0)
-    assert len(Worker.started) == first + 1 and v.active
+    assert len(Worker.starts) == first + 1 and v.active
     v.handle(dict(event="ready")); b.pump(.05)
     assert b.commands() == ["open paint"], b.commands()
     b.say("Open Calculator")
@@ -162,8 +177,8 @@ def case_098(b):
 
 
 def case_099(b):
-    b.say("Open Paint"); d.result = ("asked", "Which window?"); d.task = None; d.on_task_done(1); b.pump(.05)
-    d.pending_q = ("Open Paint", "Which window?", time.monotonic())
+    b.say("Open Paint"); b.finish("asked", "Which window?")
+    assert d.pending_q and d.pending_q[1] == "Which window?"
     b.say("The second one")
     assert len(b.commands()) == 2, b.commands()
     sent = b.commands()[1]
@@ -171,9 +186,28 @@ def case_099(b):
 
 
 def case_100(b):
-    b.say("Open Paint"); v.handle(dict(event="retry")); count = len(Worker.started)
+    b.say("Open Paint"); v.handle(dict(event="retry")); count = len(Worker.starts)
     d.emergency_stop(); b.pump(1.2)
-    assert not v.active and len(Worker.started) == count and b.commands() == ["open paint"]
+    assert not v.active and len(Worker.starts) == count and b.commands() == ["open paint"]
+
+
+@contextmanager
+def fixtures():
+    """Everything the cases have in common. No real window, key, microphone, sound or network."""
+    parts = [patch.object(runtime.user32, "IsWindow", return_value=True), patch.object(winutil, "info", return_value=window),
+             patch.object(winutil, "foreground", return_value=window), patch.object(winutil, "protected_reason", return_value=None),
+             patch.object(winutil, "input_desktop", return_value="Default"), patch.object(cloud, "credential", return_value="fixture"),
+             patch.object(continuous, "QProcess", Worker), patch.object(d, "show"), patch.object(d.pill, "show"),
+             patch.object(d.handsfree.panel, "present"), patch.object(runtime.DriveConsent, "exec", return_value=1),
+             patch.object(common.Sheet, "exec", return_value=0), patch.object(d.plan.model, "warm"),
+             patch("ffdesk.plan.surroundings", return_value=("Notepad", [])), patch.object(v.voice, "start")]
+    for part in parts:
+        part.start()
+    try:
+        yield
+    finally:
+        for part in parts:
+            part.stop()
 
 
 def main():
@@ -182,13 +216,9 @@ def main():
         if wanted and name not in wanted:
             continue
         d.task, d.task_kind, d.result, d.pending_q = None, "", None, None
-        with (patch.object(runtime.user32, "IsWindow", return_value=True), patch.object(winutil, "info", return_value=window),
-              patch.object(winutil, "foreground", return_value=window), patch.object(winutil, "protected_reason", return_value=None),
-              patch.object(winutil, "input_desktop", return_value="Default"), patch.object(cloud, "credential", return_value="fixture"),
-              patch.object(d, "run_host", side_effect=run_host) as drive, patch.object(continuous, "Microphone") as mic,
-              patch.object(continuous, "QProcess", Worker), patch.object(d, "stop_task") as stop, patch.object(d, "show"),
-              patch.object(d.pill, "show"), patch.object(d.handsfree.panel, "present"), patch.object(runtime.DriveConsent, "exec", return_value=1),
-              patch.object(common.Sheet, "exec", return_value=0)):
+        d.plan.halt()
+        with (fixtures(), patch.object(d, "run_host", side_effect=run_host) as drive, patch.object(continuous, "Microphone") as mic,
+              patch.object(d, "stop_task") as stop, patch.object(d.plan.model, "ask", side_effect=lambda *a: (b.plan, {}))):
             b = Bench(drive, mic)
             stop.side_effect = lambda *a, **k: setattr(b, "stops", b.stops + 1)
             mic.return_value.read.return_value = b""

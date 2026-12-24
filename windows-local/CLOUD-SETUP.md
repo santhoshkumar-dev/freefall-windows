@@ -10,6 +10,15 @@
 
 If discovery succeeds and generation fails, confirm the selected model supports that API and check the provider's access or billing settings. If your network requires an HTTP proxy, this build uses direct connections and may fail to reach the provider.
 
+## Voice only
+
+1. Start Freefall with `Start.bat`. At the first start it asks everything aloud. Answer aloud.
+2. A key or a settings file has to be entered once with keyboard or mouse. Freefall opens the page, waits, and goes on by itself when it is there. Never read a key aloud.
+3. Speech is recognised on this PC. Only the text of your request, the names of what is on the screen of the app, and sometimes a picture of the window go to the provider.
+4. "Freefall settings" opens the settings later. "Set up hands-free" goes through the set-up again.
+
+[HANDS-FREE.md](HANDS-FREE.md) has everything you can say. [CLOUD-PROVIDERS.md](CLOUD-PROVIDERS.md) lists the providers, also Microsoft Foundry.
+
 ## Rollback
 
 Exit Freefall after removing saved keys in Models for each provider and endpoint you configured. Open PowerShell in the installed FreefallLocal folder. Review the manifest first if you have edited these files since installation. Restore the originals in both source trees and remove files that this change created.
