@@ -138,6 +138,7 @@ class Agent(Hands):
         self.here_now = self.left = None                # (window, title, name, text) of this page; name and text of the one before
         self.secure = None, 0.0, False                  # which list was looked at for a password field, when, and the answer
         self.pages = {}                                 # name and text of every page of this task, as it was last seen
+        self.clicked = {}                               # what came of the last click: whether it was done, and why not
 
     def work(self, seconds=600):
         from .router import _Stopped, _Unexpected
@@ -946,9 +947,9 @@ class Agent(Hands):
             self.progress()
         else:
             content = frozenset(self.typed.items())
-            if refusal := self.decide(doing, how, place[:60], row, bool(self.given[doing, content]) or place[:60] in self.sent, "Okay, I did not send it."):
+            if refusal := self.decide(doing, how, place[:60], row, bool(self.given[doing, None, content]) or place[:60] in self.sent, "Okay, I did not send it."):
                 return refusal
-            self.given[doing, content] += 1
+            self.given[doing, None, content] += 1
         if place and self.focused(1.0 if kind == "field" else 0) != (kind, place):
             self.story.pop()
             self.tell(f"{doing}: not done, the cursor is somewhere else now", False)
@@ -1195,7 +1196,10 @@ class Agent(Hands):
         ground.flight = self.flight
         result = ground.grounded_click(self.emit, self.stopped, url="", model="", target="that place", expect_exe=win.exe, max_edge=0, ui_pid=self.ui_pid,
                                        stale_diff=self.stale_diff, point=point, validate=lambda now: now.hwnd == win.hwnd, how=how)
+        self.clicked = result
         self._check()
+        if not result["ok"]:
+            self.emit("log", msg=f"Looking again: {result['why']}")
         return result["ok"]
 
     def pull(self, win, start, end):
@@ -1221,6 +1225,7 @@ class Agent(Hands):
                 return bool(now and max(abs(p - q) for p, q in zip(now["rect"], row["rect"])) <= 3)
             result = ground.grounded_click(self.emit, self.stopped, url="", model="", target="the control", expect_exe=win.exe, max_edge=0,
                                            ui_pid=self.ui_pid, stale_diff=self.stale_diff, point=((l + r) // 2, (t + b) // 2), validate=still, how=how)
+            self.clicked = result
             self._check()
             if result["ok"]:
                 return True

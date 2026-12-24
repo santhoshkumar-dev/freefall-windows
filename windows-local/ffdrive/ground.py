@@ -130,8 +130,14 @@ def grounded_click(emit, stopped, *, url: str, model: str, target: str, expect_e
         return {"ok": False, "why": "stopped"}
     # The same pre-click checks as Drive: right window under the point, screen unchanged there.
     under = wu.window_at(x, y)
+    if ui_pid and under and under.pid == ui_pid:
+        emit("aside")           # Freefall's own status bar lies over this place, such as a tab of the browser: it steps aside
+        end = time.monotonic() + .8
+        while under and under.pid == ui_pid and time.monotonic() < end:
+            time.sleep(.02)
+            under = wu.window_at(x, y)
     if not wu.part_of(under, fg) or (ui_pid and under.pid == ui_pid):
-        return {"ok": False, "why": f"the point ({x}, {y}) is not inside the {fg.app} window"}
+        return {"ok": False, "why": f"the point ({x}, {y}) is not inside the {fg.app} window", "over": under.app if under else ""}
     now = grab(rect)
     d = _patch_diff(img, now, x - rect[0], y - rect[1])
     if d > stale_diff:

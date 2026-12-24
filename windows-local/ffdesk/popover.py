@@ -641,6 +641,9 @@ class Desk(Runtime):
         if ev == "free":
             self.plan.aside(e)
             return
+        if ev == "aside":
+            self.pill.dodge()
+            return
         if ev == "told":
             self.handsfree.panel.present(str(e.get("text") or ""), True)
             self.plan.brief(str(e.get("text") or ""))

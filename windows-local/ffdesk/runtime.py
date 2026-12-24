@@ -119,6 +119,19 @@ class Pill(QWidget):
             g = screen.availableGeometry()
             self.move(g.center().x() - self.width() // 2, g.top() + 10)
 
+    def dodge(self):
+        """Out of the way for a moment: something that lies under it is to be clicked. Then it comes back."""
+        def back():
+            if (self.desk.listener.active or self.desk.task) and not self.isVisible() and not self.desk.closing:
+                try:
+                    exclude_from_capture(self)
+                    self.show()
+                except RuntimeError:
+                    pass                    # Windows cannot hide it from pictures: work without it
+        if self.isVisible():
+            self.hide()
+            QTimer.singleShot(2500, back)
+
 
 # --------------------------------------------------------------------------- dialogs
 CLOSE = {"close", "close it", "close this", "close that", "close the window", "close this window", "close the dialog", "leave", "leave it", "exit",

@@ -29,6 +29,10 @@ PLAIN = re.compile(r"(?:up|down|left|right|space|[a-z0-9])(?: x\d+)?")        # 
 CLOSES = re.compile(r"\b(?:close|quit|exit|shut|get rid of)\b", re.I)
 MOVED = "something on it moved"         # what agent.py says when no control tells what changed
 # What works when nothing that may be used is in front.
+# How a line of the story ends, in one word for the log. No name and no text of the user is in it.
+CODES = [(re.compile(words), code) for words, code in ((r"lies over", "covered"), (r"moved just then", "moved"), (r"nothing in the list has that name", "unlisted"), (r"not there any more", "gone"),
+                                                       (r"another window had come up", "window"), (r"outside the picture", "outside"), (r"looks different there", "differs"), (r"\brefused\b", "refused"),
+                                                       (r"nothing on the screen changed|nothing changed", "nothing"), (r"the picture (?:changed|moves)", "picture"), (r"not done", "undone"), (r"did not work", "failed"))]
 AWAY = {"now", "open", "search", "note", "say", "ask", "done", "stuck", "volume", "media", "keep", "more", "none", "wait"}
 WEIGHS = {"ctrl+s", "ctrl+v", "ctrl+x", "delete", "ctrl+enter", "alt+s"}        # keys that change something of the user's
 NOTHING = SimpleNamespace(hwnd=0, pid=0, exe="", title="", app="nothing", rect=(0, 0, 0, 0))
@@ -455,7 +459,7 @@ class Eyes(Agent):
             if self.bare and order.verb not in AWAY:
                 self.tell(f"{order.verb}: not done, because {self.bare}. Open what the task needs", False)
                 return None
-            count, sure = self.count, self.t.sure
+            count, sure, began, told = self.count, self.t.sure, time.monotonic(), len(self.story)
             try:
                 outcome = getattr(self, "on_" + order.verb)(order)
             except _Unexpected as problem:
@@ -464,6 +468,9 @@ class Eyes(Agent):
                 wu.release_modifiers()
                 self.tell(f"{order.verb}: not done, {problem}", False)
                 return None             # it looks again, and finds another way
+            if order.verb not in ("now", "keep", "say", "done"):
+                line = self.story[-1] if len(self.story) > told else ""
+                self.emit("trace", stage="step", verb=order.verb, ms=round((time.monotonic() - began) * 1000), code=next((code for words, code in CODES if words.search(line)), "ok"))
             if order.verb == "click":
                 self.cursor = order.name
             if self.count > count:
@@ -807,8 +814,13 @@ class Eyes(Agent):
         return ImageStat.Stat(ImageChops.difference(old, now)).mean[0] < 45
 
     def on_click(self, order):
-        self.t.agreed = ""
-        return super().on_click(order)
+        self.t.agreed, self.clicked = "", {}
+        result = super().on_click(order)
+        if self.story and self.story[-1].endswith(": that did not work") and self.clicked.get("ok") is False:       # the reason shows the way around it
+            over = self.clicked.get("over")
+            self.story[-1] += (f", another window lies over that place: {over}. Move that one away, close it if it came up by itself, or take another way" if over else
+                               ", it moved just then. Look where it is now" if self.clicked.get("stale") else "")
+        return result
 
     on_double = on_right = on_click
 
