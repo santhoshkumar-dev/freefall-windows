@@ -397,7 +397,7 @@ class Overlay:
         if kind in ("line", "arrow") and len(points) < 2 or kind not in ("line", "arrow") and at is None:
             return None
         k = ratio(at or points[0])
-        made = Thing(kind, str(e.get("name") or kind), at=at, points=points, text=str(e.get("text") or ""), size=max(9.0, min(220.0, float(e.get("size") or 30) / k)), ink=glass.colour(e.get("color"), "#ffffff" if e.get("capsule") else "#0b0b0c"),
+        made = Thing(kind, str(e.get("name") or kind), at=at, points=points, text=str(e.get("text") or ""), size=max(9.0, min(220.0, float(e.get("size") or 30) / k)), ink=glass.colour(e.get("color"), glass.PAPER if e.get("capsule") else "#0b0b0c"),
                      width=max(1.0, float(e.get("width") or 3) / k), filled=bool(e.get("filled")), capsule=bool(e.get("capsule")), radius=float(e.get("radius") or 0) / k, wide=float(e.get("w") or 0) / k, high=float(e.get("h") or 0) / k,
                      bold=bool(e.get("bold")), italic=bool(e.get("italic")), font=str(e.get("font") or "")[:40])
         if kind == "text":                      # all of it stays on the screen
@@ -561,10 +561,10 @@ class Overlay:
 
     def badge(self):
         """The capsule with the ring: above the button, a little to the right."""
-        at, font = self.count["at"], glass.face(17, 600)
-        wide = QFontMetricsF(font).horizontalAdvance(self.count["text"]) + 46 + 20
+        at, font = self.count["at"], glass.face(14, 600)
+        wide = QFontMetricsF(font).horizontalAdvance(self.count["text"]) + 35 + 15
         g = QRectF((QApplication.screenAt(at.toPoint()) or QApplication.primaryScreen()).geometry())
-        r = QRectF(at.x() + 8, at.y() - 62, wide, 40)
+        r = QRectF(at.x() + 8, at.y() - 52, wide, 32)
         r.moveLeft(min(max(g.left() + 6, r.left()), g.right() - wide - 6))
         if r.top() < g.top() + 6:
             r.moveTop(at.y() + 26)
@@ -579,15 +579,15 @@ class Overlay:
         if self.count:
             r, share = self.badge(), (now - self.count["since"]) / self.count["long"]
             glass.capsule(p, r)
-            glass.ring(p, QPointF(r.left() + 23, r.center().y()), 20, share)
-            p.setPen(QPen(QColor("white")))
-            font = glass.face(17, 600)
+            glass.ring(p, QPointF(r.left() + 18, r.center().y()), 15, share, 2.6)
+            p.setPen(QPen(QColor(glass.PAPER)))
+            font = glass.face(14, 600)
             p.setFont(font)
-            p.drawText(QPointF(r.left() + 45, r.center().y() + QFontMetricsF(font).capHeight() / 2), self.count["text"])
+            p.drawText(QPointF(r.left() + 34, r.center().y() + QFontMetricsF(font).capHeight() / 2), self.count["text"])
         for at, since in self.ripples:
             u = (now - since) / .34
             if u > 0:
-                for ink, width in (("#050506", 3.6), ("#ffffff", 1.8)):
+                for ink, width in ((glass.INK, 3.6), (glass.PAPER, 1.8)):
                     shade = QColor(ink)
                     shade.setAlphaF(.75 * (1 - u))
                     p.setPen(QPen(shade, width))

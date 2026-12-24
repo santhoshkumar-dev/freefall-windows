@@ -44,7 +44,7 @@ class Stop(QWidget):
         p = QPainter(self)
         # So much colour that a click counts everywhere on it, and so little that nobody sees it
         p.fillRect(self.rect(), QColor(0, 0, 0, 1))
-        glass.stop_sign(p, QPointF(self.width() / 2, self.height() / 2), 20 * self.owner.k, self.hot)
+        glass.stop_sign(p, QPointF(self.width() / 2, self.height() / 2), self.owner.KNOB * self.owner.k, self.hot)
         p.end()
 
 
@@ -62,7 +62,9 @@ class Words:
 
 
 class Status(QWidget):
-    WIDE, HIGH = 720, 170
+    WIDE, HIGH = 460, 120
+    # Sizes as in Windows itself, for a screen of 1080 lines: the blossom and its middle, the pill, its words, its button, the space between them
+    FLOWER, MIDDLE, TOP, TALL, LETTER, KNOB, LEFT, GAP, RIGHT, MOST = 50, 30, 52, 28, 13, 17, 12, 8, 6, 230
 
     def __init__(self, desk):
         super().__init__(None, FLAGS | Qt.WindowTransparentForInput)
@@ -121,7 +123,7 @@ class Status(QWidget):
     # ---- where it is
     def scale(self):
         screen = self.screen_()
-        self.k = min(2.0, max(1.0, 1.16 * screen.geometry().height() / 1080)) if screen else 1.16
+        self.k = min(1.7, max(.9, screen.geometry().height() / 1080)) if screen else 1.0
         self.resize(round(self.WIDE * self.k), round(self.HIGH * self.k))
         self.measure()
         self.wide = self.aim
@@ -140,30 +142,34 @@ class Status(QWidget):
 
     def centre(self):
         """The middle of the blossom on the screen: the pointer lives there."""
-        return QPointF(self.x() + self.width() / 2, self.y() + 38 * self.k)
+        return QPointF(self.x() + self.width() / 2, self.y() + self.MIDDLE * self.k)
 
     def cover(self):
         """What the blossom and the pill cover on the screen."""
         r = self.pill().translated(self.x(), self.y())
-        return r.united(QRectF(self.centre().x() - 44 * self.k, self.y(), 88 * self.k, 80 * self.k))
+        return r.united(QRectF(self.centre().x() - 34 * self.k, self.y(), 68 * self.k, self.TOP * self.k))
 
     def font_(self):
-        return glass.face(14 * self.k, 580)
+        return glass.face(self.LETTER * self.k, 580)
 
     def measure(self):
         room = QFontMetricsF(self.font_()).horizontalAdvance(self.words)
-        self.aim, self.moved = min(room, 400 * self.k), time.monotonic()
+        self.aim, self.moved = min(room, self.MOST * self.k), time.monotonic()
 
     def pill(self):
         """The pill in this window, as wide as it is at the moment."""
         k = self.k
-        wide = self.wide + (14 + 9 + 20 + 7) * k
-        return QRectF(self.width() / 2 - wide / 2, 69 * k, wide, 34 * k)
+        wide = self.wide + (self.LEFT + self.GAP + self.KNOB + self.RIGHT) * k
+        return QRectF(self.width() / 2 - wide / 2, self.TOP * k, wide, self.TALL * k)
+
+    def knob(self, r):
+        """The middle of the button in the pill."""
+        return QPointF(r.right() - (self.RIGHT + self.KNOB / 2) * self.k, r.center().y())
 
     def fit(self):
         """The button goes with the end of the pill."""
-        r, side = self.pill(), round(26 * self.k)
-        self.button.setGeometry(QRect(round(self.x() + r.right() - 17 * self.k - side / 2), round(self.y() + r.center().y() - side / 2), side, side))
+        at, side = self.knob(self.pill()), round((self.KNOB + 6) * self.k)
+        self.button.setGeometry(QRect(round(self.x() + at.x() - side / 2), round(self.y() + at.y() - side / 2), side, side))
 
     def dodge(self):
         """The button lies over something that is to be clicked: it steps aside for a moment."""
@@ -240,7 +246,7 @@ class Status(QWidget):
         busy = now - self.since < CHANGE or now - self.told < WIPE + .1 or self.wide != self.aim or self.level > .04
         # A sleeping blossom hardly moves, and costs nothing
         self.clock.setInterval(16 if busy else 200 if self.look == "asleep" else 40 if self.look in ("working", "hearing") else 66)
-        self.update(self.rect() if busy else QRectF(self.width() / 2 - 56 * self.k, 0, 112 * self.k, 84 * self.k).toAlignedRect())
+        self.update(self.rect() if busy else QRectF(self.width() / 2 - 44 * self.k, 0, 88 * self.k, 64 * self.k).toAlignedRect())
 
     def paintEvent(self, event):
         p = QPainter(self)
@@ -251,16 +257,19 @@ class Status(QWidget):
         k, r = self.k, self.pill()
         p.setRenderHint(QPainter.Antialiasing)
         glass.frosted(p, r, behind=self.behind)
-        room = QRectF(r.left() + 14 * k, r.top(), max(1.0, r.width() - (14 + 9 + 20 + 7) * k), r.height())
-        ink, came = QColor("#14212a"), now - self.told
+        room = QRectF(r.left() + self.LEFT * k, r.top(), max(1.0, self.wide), r.height())
+        ink, came = QColor("#17171b"), now - self.told
         if self.old and came < .13:
             p.save()
             p.setOpacity(1 - came / .13)
             glass.faded(p, room, self.old, self.font_(), ink, 1.0, 30 * k, cut=True)
             p.restore()
         full = QFontMetricsF(self.font_()).horizontalAdvance(self.words)
-        glass.faded(p, room, self.words, self.font_(), ink, glass.out(max(0.0, came - (.08 if self.old else 0)) / WIPE), 34 * k, cut=full > self.aim + 1)
+        if self.look == "hearing" and full > self.aim + 1:
+            glass.ending(p, room, self.words, self.font_(), ink, 26 * k)        # what is being said right now
+        else:
+            glass.faded(p, room, self.words, self.font_(), ink, glass.out(max(0.0, came - (.08 if self.old else 0)) / WIPE), 34 * k, cut=full > self.aim + 1)
         if not self.button.isVisible():
-            glass.stop_sign(p, QPointF(r.right() - 17 * k, r.center().y()), 20 * k)
+            glass.stop_sign(p, self.knob(r), self.KNOB * k)
         glow = 1 + (.03 * math.sin(now * 3.2) if self.look == "working" else 0)
-        glass.blossom(p, QPointF(self.width() / 2, 38 * k), 66 * k * glow, self.look, now, self.before, min(1.0, (now - self.since) / CHANGE), self.level, self.desk.theme.reduce, away=self.desk.overlay.away)
+        glass.blossom(p, QPointF(self.width() / 2, self.MIDDLE * k), self.FLOWER * k * glow, self.look, now, self.before, min(1.0, (now - self.since) / CHANGE), self.level, self.desk.theme.reduce, away=self.desk.overlay.away)

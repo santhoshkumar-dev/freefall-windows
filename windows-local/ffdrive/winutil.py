@@ -379,6 +379,21 @@ def trace(points, should_stop=None) -> bool:
         _button(0x0004)
 
 
+class _Bar(ctypes.Structure):
+    _fields_ = [("size", wintypes.DWORD), ("hwnd", wintypes.HWND), ("message", wintypes.UINT), ("edge", wintypes.UINT), ("rect", wintypes.RECT), ("param", wintypes.LPARAM)]
+
+
+def taskbar() -> tuple[Window | None, int, bool]:
+    """(the taskbar, its edge of the screen: 0 left, 1 top, 2 right, 3 bottom, whether it hides itself)"""
+    one = _Bar()
+    one.size = ctypes.sizeof(one)
+    ask = ctypes.windll.shell32.SHAppBarMessage
+    ask.restype = ctypes.c_size_t
+    hides = bool(ask(4, ctypes.byref(one)) & 1)         # ABM_GETSTATE
+    edge = one.edge if ask(5, ctypes.byref(one)) else 3      # ABM_GETTASKBARPOS
+    return info(user32.FindWindowW("Shell_TrayWnd", None)), edge, hides
+
+
 def dialog_folder(front: Window) -> str:
     """The folder that an open or save dialog of Windows shows, "" without one. It stands behind "Address: "."""
     found: list[str] = []

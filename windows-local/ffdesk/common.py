@@ -134,8 +134,10 @@ def stylesheet(t):
     p, o = t.p, t.ob
     base, low, ink, sub, accent, line = [c.name() for c in
         (p.surface, p.surfaceSunken, p.ink, p.ink2, o.accentText, o.line)]
+    from .theme import family as own
+    family = ",".join(f"'{name}'" for name in (own(), "Segoe UI Variable", "Segoe UI") if name)
     return f"""
-    * {{font-family:'Segoe UI Variable','Segoe UI'; font-size:13px; color:{ink};}}
+    * {{font-family:{family}; font-size:13px; color:{ink};}}
     QWidget#root, QDialog, QScrollArea, QScrollArea>QWidget>QWidget, QLabel {{background:transparent}}
     QFrame#panel {{background:{base};border:1px solid {line};border-radius:20px}}
     QFrame#card, QFrame#segments, QFrame#ask {{background:{low}; border-radius:10px}}

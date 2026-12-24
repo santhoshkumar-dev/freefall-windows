@@ -4,48 +4,63 @@ import math
 import os
 import sys
 import winreg
+from functools import lru_cache
+from pathlib import Path
 from types import SimpleNamespace as NS
 
 from PySide6.QtCore import QObject, QPointF, QRectF, Qt, QTimer, Signal, QSize
-from PySide6.QtGui import QColor, QFont, QGuiApplication, QLinearGradient, QPainter, QPen, QPolygonF
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QGuiApplication, QLinearGradient, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QAbstractButton, QButtonGroup, QHBoxLayout, QWidget
 
-PALETTE = {
-    "canopy": ("#FF6233", "#FF7246"),
-    "canopyHi": ("#FF8F61", "#FF9C73"),
-    "canopyDeep": ("#E34A1C", "#F0582B"),
-    "canopySoft": ("#FF6233", "#FF7246", 0.12, 0.16),
-    "sky": ("#5E9BFF", "#7EAFFF"),
-    "hold": ("#F2A600", "#FFBB2E"),
-    "holdDeep": ("#D48A00", "#E8A010"),
-    "cutaway": ("#E3365A", "#FF5577"),
-    "landed": ("#1FA971", "#38C98B"),
-    "ink": ("#15171C", "#F3F4F7"),
-    "ink2": ("#5A606C", "#A4A9B5"),
-    "ink3": ("#8C919C", "#6D7380"),
-    "hairline": ("#15171C", "#FFFFFF", 0.10, 0.09),
-    "hairlineStrong": ("#15171C", "#FFFFFF", 0.16, 0.16),
-    "surface": ("#FFFFFF", "#1D1F26"),
-    "surfaceSunken": ("#F2F3F5", "#15171C"),
-    "materialTint": ("#FFFFFF", "#1E2028", 0.72, 0.78),
-    "stratos": ("#0E1222", "#0E1222"),
-}
-OB = {
-    "ink": ("#15171C", "#F3F4F7"),
-    "ink2": ("#50555F", "#B4B9C4"),
-    "surface": ("#FFFFFF", "#17191F"),
-    "card": ("#F6F7F9", "#22252D"),
-    "cardOn": ("#FFF3EE", "#3A2620"),
-    "action": ("#C93C12", "#C93C12"),
-    "actionText": ("#FFFFFF", "#FFFFFF"),
-    "accentText": ("#B33A10", "#FF9A78"),
-    "ok": ("#137A50", "#4FD39A"),
-    "line": ("#D5D8DE", "#3A3E48"),
-    "heroInk": ("#15171C", "#FFFFFF"),
-}
-SKY = (("#A9C6F2", "#D3DCEF", "#F8D9C2", "#F6BE9E"),
-       ("#121A33", "#1E2747", "#3B2E4A", "#5A3542"))
-ALTITUDE = ("#8DB3EC", "#C9D3EA", "#F6C9A8", "#F4A27C")
+from . import colours
+
+
+
+def tables(one):
+    """The colours of the panel for one set of colours.py, light and dark: names of the design, names of the choices, and the sky of the welcome page."""
+    def mix(a, b, share):
+        a, b = QColor(a), QColor(b)
+        return QColor(*(round(p + (q - p) * share) for p, q in zip(a.getRgb()[:3], b.getRgb()[:3]))).name()
+    paper, night = "#fafafc", mix(one.ink, "#000000", .38)
+    light, bright, strong = one.work
+    palette = {
+        "canopy": (one.main, bright),
+        "canopyHi": (bright, light),
+        "canopyDeep": (one.deep, strong),
+        "canopySoft": (one.main, bright, 0.12, 0.16),
+        "sky": (bright, light),
+        "hold": ("#C98A00", "#F0B84A"),
+        "holdDeep": ("#A87200", "#D49A22"),
+        "cutaway": ("#C93A4C", "#F2727F"),
+        "landed": ("#1F7A4D", "#57CAA0"),
+        "ink": (one.ink, paper),
+        "ink2": (mix(one.ink, one.tint, .3), mix(paper, night, .3)),
+        "ink3": (mix(one.ink, one.tint, .5), mix(paper, night, .52)),
+        "hairline": (one.ink, "#FFFFFF", 0.10, 0.09),
+        "hairlineStrong": (one.ink, "#FFFFFF", 0.16, 0.16),
+        "surface": (one.tint, night),
+        "surfaceSunken": (mix(one.tint, one.main, .06), mix(night, "#000000", .3)),
+        "materialTint": (one.tint, night, 0.72, 0.78),
+        "stratos": (night, night),
+    }
+    choices = {
+        "ink": (one.ink, paper),
+        "ink2": (mix(one.ink, one.tint, .24), mix(paper, night, .24)),
+        "surface": (one.tint, night),
+        "card": (mix(one.tint, one.main, .05), mix(night, "#FFFFFF", .06)),
+        "cardOn": (mix(one.tint, one.main, .13), mix(night, one.main, .45)),
+        "action": (one.main, one.main),
+        "actionText": ("#FFFFFF", "#FFFFFF"),
+        "accentText": (one.main, light),
+        "ok": ("#1F7A4D", "#57CAA0"),
+        "line": (mix(one.tint, one.ink, .14), mix(night, "#FFFFFF", .16)),
+        "heroInk": (one.ink, "#FFFFFF"),
+    }
+    sky = (light, one.rest[0], one.tint, "#ffffff"), (night, one.ink, one.deep, one.main)
+    return palette, choices, sky
+
+
+PALETTE, OB, SKY = tables(colours.get(colours.DEFAULT))
 TYPE = dict(display=(26, 600), title=(15, 600), headline=(13, 600), body=(13, 400),
             bubble=(13.5, 500), label=(12, 600), callout=(12, 400), caption=(11, 500),
             mono=(11, 400), monoStrong=(11, 600))
@@ -79,11 +94,19 @@ def spring(name, seconds, reduced=False):
     return 1 - math.exp(-z*w*t) * (math.cos(wd*t) + z*w/wd * math.sin(wd*t))
 
 
+@lru_cache(maxsize=1)
+def family():
+    """The typeface of Xenode, when its file lies in fonts/. It is a bought one, so it is not part of the source. "" without it."""
+    file = Path(__file__).resolve().parents[1] / "fonts" / "SuisseIntl-Regular.ttf"
+    number = QFontDatabase.addApplicationFont(str(file)) if file.is_file() else -1
+    return next(iter(QFontDatabase.applicationFontFamilies(number)), "") if number >= 0 else ""
+
+
 def font(role, weight=None):
     size, default = TYPE[role]
     f = QFont()
     f.setFamilies(["Cascadia Mono", "Consolas"] if role.startswith("mono") else
-                  ["Segoe UI Variable", "Segoe UI Variable Text", "Segoe UI"])
+                  [*filter(None, [family()]), "Segoe UI Variable", "Segoe UI Variable Text", "Segoe UI"])
     f.setWeight(QFont.Weight(weight or default))
     if size == int(size):
         f.setPixelSize(int(size))
@@ -146,6 +169,14 @@ def preferences():
 
 class Theme(QObject):
     changed = Signal()
+    scheme = colours.DEFAULT
+
+    def wear(self, name):
+        """Take another colour set of colours.py, at once and everywhere."""
+        from . import glass
+        self.scheme = name if name in colours.SETS else colours.DEFAULT
+        glass.wear(self.scheme)
+        self.refresh()
 
     def __init__(self, dark=None, parent=None):
         super().__init__(parent)
@@ -160,14 +191,15 @@ class Theme(QObject):
 
     def refresh(self, *_):
         dark, high, reduce, solid = preferences()
-        state = (dark if self.override is None else self.override, high, reduce, solid or high)
+        state = (dark if self.override is None else self.override, high, reduce, solid or high, self.scheme)
         if state == self._state:
             return
         self._state = state
-        self.dark, self.high, self.reduce, self.solid = state
-        self.p = colors(PALETTE, self.dark)
-        self.ob = colors(OB, self.dark)
-        self.sky = SKY[self.dark]
+        self.dark, self.high, self.reduce, self.solid, _ = state
+        palette, choices, sky = tables(colours.get(self.scheme))
+        self.p = colors(palette, self.dark)
+        self.ob = colors(choices, self.dark)
+        self.sky = sky[self.dark]
         self.changed.emit()
 
     def ink(self, role, background):

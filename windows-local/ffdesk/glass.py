@@ -4,13 +4,18 @@ Only shapes and colours, no windows. overlay.py, status.py and caption.py put th
 """
 import math
 import time
+from functools import lru_cache
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QLinearGradient, QPainter, QPainterPath, QPainterPathStroker, QPen, QRadialGradient
 
+from . import colours
+
 COLOURS = dict(red="#f0143c", green="#1fa84a", blue="#1467d8", yellow="#ffd21f", orange="#ff8a1f", purple="#8a3ffc", pink="#ff4fa3", white="#ffffff", black="#0b0b0c", gray="#8a8f98", grey="#8a8f98",
                cyan="#19c3e6", teal="#12a594", brown="#8b5a2b", gold="#e0a526", silver="#c8ccd2", navy="#12305c", lime="#8fdc2b", turquoise="#2fd3d8", violet="#7a4dff", magenta="#e5209b", beige="#e8dcc4")
 PETALS = 7
+PAPER, INK = "#ffffff", "#17171b"         # answers and the pointer: light words on a dark ground, whatever colours are worn
+worn = colours.DEFAULT                  # the set that everything without an own one takes
 
 
 def colour(name, otherwise="#ffffff"):
@@ -37,7 +42,8 @@ def out(u):
 
 
 def face(size, weight=400, italic=False, family=""):
-    font = QFont(family or ("Segoe UI Variable Display" if size >= 20 else "Segoe UI Variable Text"))
+    from . import theme
+    font = QFont(family or theme.family() or ("Segoe UI Variable Display" if size >= 20 else "Segoe UI Variable Text"))
     font.setPixelSize(max(6, round(size)))
     font.setWeight(QFont.Weight(weight))
     font.setItalic(italic)
@@ -85,9 +91,9 @@ def pointer(p, at, size=22.0, scale=1.0, turn=0.0, alpha=1.0):
         p.translate(.4, 1.6)
         p.strokePath(shape, QPen(QColor(0, 0, 0, shade), grow, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         p.restore()
-    p.strokePath(shape, QPen(QColor("white"), size * .27, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-    p.strokePath(shape, QPen(QColor("#050506"), size * .11, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-    p.fillPath(shape, QColor("#050506"))
+    p.strokePath(shape, QPen(QColor(PAPER), size * .27, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    p.strokePath(shape, QPen(QColor(INK), size * .11, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    p.fillPath(shape, QColor(INK))
     p.restore()
 
 
@@ -110,13 +116,18 @@ def yours(p, at, alpha=1.0):
 # ---- the blossom
 
 # state: (top, middle, bottom, how solid, the arrow, how strongly it glows)
-LOOKS = dict(
-    working=("#43dde2", "#22b2ec", "#1078ec", .97, "#0d2c39", 1.0),
-    hearing=("#55e6ea", "#2fc2f2", "#1a88f4", .97, "#0f7a94", 1.0),
-    waiting=("#6fdde6", "#43b6ee", "#2f84ee", .95, "#0f4a60", .85),
-    listening=("#9fdaee", "#66b1e0", "#3f7fc8", .86, "#12323f", .5),
-    asleep=("#d3dade", "#aab6bf", "#7f8d99", .55, "#46525b", .1),
-    error=("#ffc2b0", "#ff8f87", "#e8496a", .92, "#4a1020", .7))
+@lru_cache(maxsize=32)
+def looks(name):
+    """All looks of one colour set."""
+    one = colours.get(name)
+    calm = tuple(between(QColor(a), QColor(b), .35).name() for a, b in zip(one.work, one.rest))
+    return dict(working=(*one.work, .97, PAPER, 1.0), hearing=(one.rest[0], *one.work[:2], .97, PAPER, 1.0), waiting=(*calm, .95, PAPER, .85), listening=(*one.rest, .9, PAPER, .5),
+                asleep=("#dddde1", "#b7b8be", "#8c8e96", .55, "#4c4d54", .1), error=("#ffc6b3", "#f08a7f", "#c23b50", .92, "#4a1020", .7))
+
+
+def wear(name):
+    global worn
+    worn = name if name in colours.SETS else colours.DEFAULT
 
 
 def petals(radius, turn, wobble=0.0, now=0.0):
@@ -141,18 +152,22 @@ def petals(radius, turn, wobble=0.0, now=0.0):
     return shape
 
 
-def mixed(a, b, share):
-    """Between two looks."""
-    a, b = LOOKS[a], LOOKS[b]
+def mixed(a, b, share, name):
+    """Between two looks of a set."""
+    a, b = looks(name)[a], looks(name)[b]
     return tuple(between(QColor(x), QColor(y), share) if isinstance(x, str) else x + (y - x) * share for x, y in zip(a, b))
 
 
-def blossom(p, centre, size, look="listening", now=None, before=None, share=1.0, level=0.0, still=False, away=False):
-    """`before` and `share`: on the way from another look. `level`: how loud the user speaks, 0 to 1. `away`: the pointer that lives in it is out."""
+def blossom(p, centre, size, look="listening", now=None, before=None, share=1.0, level=0.0, still=False, away=False, name=""):
+    """`before` and `share`: on the way from another look. `level`: how loud the user speaks, 0 to 1. `away`: the pointer that lives in it is out.
+    `name`: another colour set than the one that is worn."""
     now = time.monotonic() if now is None else now
-    top, middle, bottom, solid, inner, glow = mixed(before or look, look, ease(share))
+    name = name or worn
+    one = colours.get(name)
+    main = QColor(one.main)
+    top, middle, bottom, solid, inner, glow = mixed(before or look, look, ease(share), name)
     if away:
-        inner = between(middle, QColor("#0a5468"), .62)
+        inner = between(middle, QColor(one.deep), .5)
     radius = size / 2 * (1 + .05 * level)
     turn = -math.pi / 2 + .12 + (0 if still else math.sin(now * .55) * .16)
     shape = petals(radius, turn, 0 if still else .012 + .03 * level, now)
@@ -176,7 +191,7 @@ def blossom(p, centre, size, look="listening", now=None, before=None, share=1.0,
     p.fillRect(QRectF(-size, -size, 2 * size, 2 * size), fill)
     # Deeper towards the lower middle, lighter towards the upper left
     deep = QRadialGradient(QPointF(radius * .08, radius * .42), radius * .86)
-    dark = between(bottom, QColor("#0b57d6"), .35 * glow)
+    dark = between(bottom, main, .35 * glow)
     dark.setAlphaF(.85 * min(1.0, .35 + glow * .65))
     deep.setColorAt(0, dark)
     dark = QColor(dark)
@@ -191,8 +206,8 @@ def blossom(p, centre, size, look="listening", now=None, before=None, share=1.0,
     for n in range(PETALS):
         a = turn + math.tau * (n + .5) / PETALS
         spot = QRadialGradient(QPointF(math.cos(a) * radius * .82, math.sin(a) * radius * .82), radius * .34)
-        spot.setColorAt(0, QColor(12, 74, 160, round(30 + 22 * glow)))
-        spot.setColorAt(1, QColor(12, 74, 160, 0))
+        spot.setColorAt(0, QColor(main.red(), main.green(), main.blue(), round(30 + 22 * glow)))
+        spot.setColorAt(1, QColor(main.red(), main.green(), main.blue(), 0))
         p.fillRect(QRectF(-size, -size, 2 * size, 2 * size), spot)
     # The bright rim, from inside
     rim = between(top, QColor("white"), .62)
@@ -219,11 +234,11 @@ def frosted(p, rect, alpha=1.0, behind=None):
     r = rect.height() / 2
     p.setPen(Qt.NoPen)
     for grow, shade in ((5, 7), (3.4, 10), (1.8, 14)):
-        p.setBrush(QColor(18, 40, 60, shade))
+        p.setBrush(QColor(24, 24, 34, shade))
         p.drawRoundedRect(rect.adjusted(-grow, -grow + 2, grow, grow + 2), r + grow, r + grow)
     fill = QLinearGradient(rect.topLeft(), rect.bottomLeft())
-    fill.setColorAt(0, QColor(233, 240, 245, 236))
-    fill.setColorAt(1, QColor(214, 226, 235, 230))
+    fill.setColorAt(0, QColor(252, 252, 254, 238))
+    fill.setColorAt(1, QColor(238, 238, 243, 232))
     if behind is not None and not behind.isNull():
         path = QPainterPath()
         path.addRoundedRect(rect, r, r)
@@ -232,8 +247,8 @@ def frosted(p, rect, alpha=1.0, behind=None):
         p.setRenderHint(QPainter.SmoothPixmapTransform)
         p.drawImage(rect.adjusted(-4, -4, 4, 4), behind)
         veil = QLinearGradient(rect.topLeft(), rect.bottomLeft())
-        veil.setColorAt(0, QColor(250, 252, 254, 172))
-        veil.setColorAt(1, QColor(236, 243, 248, 150))
+        veil.setColorAt(0, QColor(253, 253, 255, 192))
+        veil.setColorAt(1, QColor(246, 246, 250, 170))
         p.fillRect(rect, veil)
         p.restore()
     else:
@@ -249,9 +264,9 @@ def stop_sign(p, centre, size=20.0, hot=False):
     p.save()
     p.setRenderHint(QPainter.Antialiasing)
     p.setPen(Qt.NoPen)
-    p.setBrush(QColor("#c4163a" if hot else "#08090b"))
+    p.setBrush(QColor("#b5303f" if hot else colours.get(worn).main))
     p.drawEllipse(centre, size / 2, size / 2)
-    p.setBrush(QColor("white"))
+    p.setBrush(QColor(PAPER))
     k = size * .19
     p.drawRoundedRect(QRectF(centre.x() - k, centre.y() - k, 2 * k, 2 * k), k * .35, k * .35)
     p.restore()
@@ -281,6 +296,21 @@ def faded(p, rect, text, font, ink, shown=1.0, soft=34.0, cut=False):
     p.restore()
 
 
+def ending(p, rect, text, font, ink, soft=26.0):
+    """One line that is too long, from behind: the last words count, and the first ones fade away."""
+    brush = QLinearGradient(rect.left(), 0, rect.left() + soft, 0)
+    clear = QColor(ink)
+    clear.setAlpha(0)
+    brush.setColorAt(0, clear)
+    brush.setColorAt(1, ink)
+    p.save()
+    p.setPen(QPen(brush, 1))
+    p.setFont(font)
+    p.setClipRect(rect)
+    p.drawText(QPointF(rect.right() - QFontMetricsF(font).horizontalAdvance(text), rect.center().y() + QFontMetricsF(font).capHeight() / 2), text)
+    p.restore()
+
+
 def capsule(p, rect, radius=None, alpha=1.0):
     """The black shape behind words."""
     p.save()
@@ -293,7 +323,7 @@ def capsule(p, rect, radius=None, alpha=1.0):
         p.drawRoundedRect(rect.adjusted(-grow, -grow + 3, grow, grow + 3), r + grow, r + grow)
     p.setBrush(QColor(255, 255, 255, 40))           # a hair of light around it: on a dark app it would be lost
     p.drawRoundedRect(rect.adjusted(-1, -1, 1, 1), r + 1, r + 1)
-    p.setBrush(QColor("#050506"))
+    p.setBrush(QColor(INK))
     p.drawRoundedRect(rect, r, r)
     p.restore()
 
@@ -323,7 +353,7 @@ def drip(p, rect, at, radius):
     path.closeSubpath()
     p.save()
     p.setRenderHint(QPainter.Antialiasing)
-    p.fillPath(path, QColor("#050506"))
+    p.fillPath(path, QColor(INK))
     p.restore()
 
 
@@ -341,10 +371,11 @@ def ring(p, centre, size, share, width=3.4):
     """A ring that fills."""
     p.save()
     p.setRenderHint(QPainter.Antialiasing)
+    p.setBrush(Qt.NoBrush)
     box = QRectF(centre.x() - size / 2, centre.y() - size / 2, size, size)
     p.setPen(QPen(QColor(255, 255, 255, 62), width))
     p.drawEllipse(box)
-    p.setPen(QPen(QColor("white"), width, Qt.SolidLine, Qt.RoundCap))
+    p.setPen(QPen(QColor(PAPER), width, Qt.SolidLine, Qt.RoundCap))
     p.drawArc(box, 90 * 16, round(-360 * 16 * min(1.0, max(0.0, share))))
     p.restore()
 

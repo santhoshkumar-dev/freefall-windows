@@ -36,6 +36,7 @@ Say what you want in your own words, also several things at once:
 - "Add milk and bread to the shopping list."
 - "No, not milk, oat milk." You can correct it while it works.
 - "Then write that down in a note."
+- "What apps are in the tray?" "Which programs are open in my taskbar?" That works too when the taskbar hides itself.
 
 Freefall sees the window in front of you, so you can speak about what is there: "the second one", "what does this say", "close that message".
 You can also give it a job: "play this game by yourself", "go through all of them". It goes on until the job is done or you say stop.
@@ -45,10 +46,12 @@ When something can be meant in two ways, Freefall asks. The question stays on th
 
 ## What you see
 
-- **The blossom at the top.** Bright blue means it works, paler blue means it listens, grey means it sleeps. The words below it say what it is doing, or what it hears you say. The round black button stops everything.
-- **Black capsules with white words** are its answers. A question stays until you answer.
-- **The black pointer** belongs to Freefall. Yours is drawn in white where you left it, and you get it back there.
+- **The blossom at the top.** Strong colour means it works, soft colour means it listens, grey means it sleeps. The words below it say what it is doing, or what it hears you say. The round button beside them stops everything.
+- **Dark capsules with light words** are its answers. A question stays until you answer. "Larger captions" and "smaller captions" change their size.
+- **The dark pointer** belongs to Freefall. Yours is drawn in white where you left it, and you get it back there.
 - **A ring beside a button** runs for about a second before something is sent, bought or deleted. It goes out by itself. "Stop" or "wait" within that second keeps it back.
+
+- **Its colours are yours to choose**, in the settings under General or by voice: "change your colour to mint", "next theme". There are Lavender, Candy, Berry, Rose, Sunset, Sunrise, Honey, Aurora, Mint, Xenode, Twilight and Graphite.
 
 ## Drawing on the screen
 

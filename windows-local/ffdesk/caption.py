@@ -70,7 +70,7 @@ class Caption(QWidget):
             return None
         from .overlay import Thing
         r = self.capsule().translated(self.x(), self.y())
-        return Thing("text", "answer", at=r.center(), text=self.lines[0], size=self.size_, ink=QColor("white"), capsule=True)
+        return Thing("text", "answer", at=r.center(), text=self.lines[0], size=self.size_, ink=QColor(glass.PAPER), capsule=True)
 
     def stay(self, question):
         """An open question stays on the screen until it is answered. Something else may take its place for a moment."""
@@ -97,10 +97,11 @@ class Caption(QWidget):
         area, k = screen.availableGeometry(), min(1.7, max(.9, screen.geometry().height() / 1080))
         self.text, self.left, self.many, self.gone = "\n".join(texts), "", many, 0.0
         letters = len(self.text)
-        self.size_ = (15.5 if many else 30 if letters <= 40 and len(texts) == 1 else 25 if letters <= 84 else 20 if letters <= 220 else 17) * k * self.larger
+        # As large as text in Windows. “Larger captions” makes it larger
+        self.size_ = (13.5 if many else 17 if letters <= 84 else 15.5 if letters <= 220 else 14.5) * k * self.larger
         font = glass.face(self.size_, 430)
         metrics, line = QFontMetricsF(font), self.size_ * 1.38
-        widest = min(area.width() - 120, (560 if many else 760 if letters > 220 else 680) * k * max(1.0, self.larger * .8))
+        widest = min(area.width() - 120, (480 if many or letters > 220 else 440) * k * max(1.0, self.larger * .8))
         most = max(1, int((area.height() * .72) / line))
         self.lines = []
         for one in texts:
@@ -142,7 +143,7 @@ class Caption(QWidget):
             x, y = at.x() + 6 - AIR, at.y() + 26 - AIR
         else:
             x = area.center().x() - wide // 2
-            y = area.bottom() - high - 10 if self.place == "bottom" else area.top() + round(158 * k) - AIR
+            y = area.bottom() - high - 10 if self.place == "bottom" else area.top() + round(97 * k) - AIR
         return max(area.left() + 6 - AIR, min(x, area.right() - wide - 6 + AIR)), max(area.top() + 6 - AIR, min(y, area.bottom() - high - 6 + AIR)), wide, high
 
     def capsule(self):
@@ -195,9 +196,9 @@ class Caption(QWidget):
         glass.capsule(p, r, None if single else self.size_ * 1.25)
         if writes:
             glass.drip(p, r, end, dot * (1 - max(0.0, came - long) / .16) + .01)
-        p.setPen(QPen(QColor("white")))
+        p.setPen(QPen(QColor(glass.PAPER)))
         p.setFont(font)
         for n, one in enumerate(shown):
             p.drawText(QPointF(left, r.top() + y + line * (n + .5) + metrics.capHeight() / 2), one)
         if writing:
-            glass.pen(p, end, dot if single else dot * .8, QColor("white"), 1 - max(0.0, came - long) / .16)
+            glass.pen(p, end, dot if single else dot * .8, QColor(glass.PAPER), 1 - max(0.0, came - long) / .16)

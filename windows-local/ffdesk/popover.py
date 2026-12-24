@@ -2,7 +2,7 @@
 import time
 from datetime import datetime
 from PySide6.QtCore import QEvent, QTimer, Qt, QRectF, QSize
-from PySide6.QtGui import QCursor, QPainter, QPen, QColor
+from PySide6.QtGui import QCursor, QPainter, QPalette, QPen, QColor
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QComboBox, QLineEdit,
     QPlainTextEdit, QWidget, QFrame, QSizePolicy)
 from .runtime import Runtime
@@ -183,7 +183,15 @@ class Desk(Runtime):
 
     def restyle(self):
         t = self.theme
-        QApplication.instance().setStyleSheet(stylesheet(t))
+        app = QApplication.instance()
+        app.setStyleSheet(stylesheet(t))
+        shades = app.palette()              # sliders and marked text take the accent colour of Windows otherwise
+        for role, color in ((QPalette.Accent, t.p.canopy), (QPalette.Highlight, t.p.canopy), (QPalette.HighlightedText, t.p.surface)):
+            shades.setColor(role, color)
+        app.setPalette(shades)
+        app.setWindowIcon(icon(t))
+        self.tray.setIcon(icon(t, "working" if self.drive_ok else "idle"))
+        self.pill.hasten()
         self.mark.setPixmap(icon(t).pixmap(19, 19))
         self.panel.setStyleSheet("")
         self.controls()

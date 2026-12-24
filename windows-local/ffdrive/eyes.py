@@ -39,10 +39,15 @@ CODES = [(re.compile(words), code) for words, code in ((r"lies over", "covered")
                                                        (r"another window had come up", "window"), (r"outside the picture", "outside"), (r"looks different there", "differs"), (r"\brefused\b", "refused"),
                                                        (r"nothing on the screen changed|nothing changed", "nothing"), (r"the picture (?:changed|moves)", "picture"), (r"not done", "undone"), (r"did not work", "failed"))]
 INKS = {"write", "draw", "change", "erase"}          # what is done with the pen, on the glass over the apps
+# The taskbar of Windows and the hidden icons at its end. They are looked at only when a task has opened them.
+BARS = {"Shell_TrayWnd", "Shell_SecondaryTrayWnd"}
+TRAYS = "TopLevelWindowForOverflowXamlIsland", "NotifyIconOverflowWindow"
+SHELL = re.compile(r"(?:the |windows'? |my )*(?:(task ?bar|start ?bar)|(?:(?:system|hidden|background) )*(?:tray|icons|notification area)(?: (?:icons|apps))?)", re.I)
+HIDDEN_ICONS = re.compile(r"hidden icons|ausgeblendete symbole|ic[oô]nes masqu|iconos ocultos|icone nascoste|[íi]cones ocultos|verborgen pictogrammen", re.I)
 SENDING = .9                # seconds that the ring runs before something is sent. Nobody is asked: it goes out by itself
 AWAY = {*INKS, "watch", "now", "open", "search", "note", "noteadd", "say", "ask", "done", "stuck", "volume", "media", "keep", "more", "none", "wait"}
 WEIGHS = {"ctrl+s", "ctrl+v", "ctrl+x", "delete", "ctrl+enter", "alt+s"}        # keys that change something of the user's
-NOTHING = SimpleNamespace(hwnd=0, pid=0, exe="", title="", app="nothing", rect=(0, 0, 0, 0))
+NOTHING = SimpleNamespace(hwnd=0, pid=0, exe="", title="", cls="", app="nothing", rect=(0, 0, 0, 0))
 # Words that addresses are built with. They tell nobody anything.
 FORM = set("search results result query index html htm php aspx wiki page pages title place places watch list home game games play online new http https www com org net web "
            "route directions map maps dir from for the and category tag view item items store shop product products news article articles topic topics help docs".split())
@@ -127,6 +132,7 @@ class Eyes(Agent):
         self.board = 0, 0, 1.0          # how a place of the picture becomes one of the screen: left, top, scale
         self.holding = []               # keys that are held down for the click that is on its way
         self.wheel = None               # (place, notches) of the scrolling that is on its way
+        self.bar = 0                    # the taskbar was opened: the window that was in front before, or -1
         self.following = False          # something goes on by itself, and is watched
         self.watched = 0
         self.differed = []              # places that looked different once already
@@ -135,10 +141,15 @@ class Eyes(Agent):
         self.good = 0                   # actions of this answer that did something
         self.first = {}                 # the tabs of each browser window, when it was seen first
         self.start_windows = self.windows()
+        if self.hides():
+            self.context = (self.context + "\nThe taskbar of Windows hides itself on this PC. “open taskbar” brings it up").strip()
 
     # ---- the task
     def work(self, seconds=LONG):
-        result = super().work(seconds)
+        try:
+            result = super().work(seconds)
+        finally:
+            self.leave()
         result["heard"] = self.ear.heard
         if self.noted:
             result["note"] = self.noted
@@ -408,8 +419,94 @@ class Eyes(Agent):
         return good
 
     # ---- looking
+    # ---- the taskbar and the tray
+    @staticmethod
+    def hides():
+        from . import winutil as wu
+        try:
+            return wu.taskbar()[2]
+        except OSError:
+            return False
+
+    def shell(self):
+        """The taskbar or the hidden icons, while a task works there. None as soon as something else is in front."""
+        from . import winutil as wu
+        if not self.bar:
+            return None
+        for kind in TRAYS:
+            hwnd = wu.user32.FindWindowW(kind, None)
+            if hwnd and wu.user32.IsWindowVisible(hwnd) and (win := wu.info(hwnd)) and win.rect[2] - win.rect[0] > 30:
+                front = wu.foreground()
+                return win if front and front.hwnd == win.hwnd or wu.focus(win.hwnd, timeout=.6) else None
+        front = wu.foreground()
+        return front if front and front.cls in BARS else None
+
+    def taskbar(self, tray=False):
+        """Bring it up as a person does: the pointer goes to its edge of the screen, and it slides out. For the tray to its right end."""
+        from . import winutil as wu
+        bar, edge, hides = wu.taskbar()
+        front = wu.foreground()
+        if not bar:
+            return "", False
+        l, t, r, b = wu.monitor_rect_for(bar.hwnd)
+
+        def away(win):              # only a line of it is left on the screen
+            return win.rect[1] > b - 12 or win.rect[3] < t + 12 or win.rect[0] > r - 12 or win.rect[2] < l + 12
+        along = (r - 150 if tray else (l + r) // 2) if edge in (1, 3) else (b - 150 if tray else (t + b) // 2)
+        point = {0: (l, along), 1: (along, t), 2: (r - 1, along)}.get(edge, (along, b - 1))
+        if not self.held(lambda: self.hand(point, "hover")):
+            return "", False
+        end = time.monotonic() + 1.6
+        while (now := wu.info(bar.hwnd)) and away(now) and time.monotonic() < end:
+            self._check()
+            time.sleep(.03)
+        if not wu.focus(bar.hwnd, timeout=1.2):         # it stays while it has the keyboard, wherever the pointer goes
+            return "", False
+        if not self.bar or front and front.cls not in BARS and front.cls not in TRAYS:
+            self.bar = front.hwnd if front and front.cls not in BARS and front.cls not in TRAYS else -1
+        last, end = None, time.monotonic() + .8
+        while (now := wu.info(bar.hwnd)) and (away(now) or now.rect != last) and time.monotonic() < end:
+            last = now.rect
+            time.sleep(.05)
+        if not tray:
+            return "the taskbar is in front", True
+        rows = self.read(now or bar)
+        if one := next((row for row in rows if HIDDEN_ICONS.search(row["title"])), None):
+            x, y, w, h = one["rect"]
+            self.held(lambda: self.tap(now, (x + w // 2, y + h // 2))["ok"])
+        else:                       # in a language that is not known here: the key of Windows for its first icon, then enter
+            self._chord(0x5B, ord("B"))
+            time.sleep(.15)
+            wu.key_tap(0x0D)
+        end = time.monotonic() + 1.5
+        while time.monotonic() < end:
+            self._check()
+            if (seen := self.shell()) and seen.cls in TRAYS:
+                time.sleep(.15)
+                return "the hidden icons of the tray are in front", True
+            time.sleep(.05)
+        return "the taskbar is in front, with the icons of the tray at its right end", True
+
+    def leave(self):
+        """The task is over: the taskbar goes, and the window from before is in front again."""
+        from . import winutil as wu
+        if self.shell() and not self.real():
+            if self.shell().cls in TRAYS:
+                wu.key_tap(0x1B)
+            from .window_actions import app_windows
+            back = self.bar if self.bar > 0 and wu.user32.IsWindow(self.bar) else next((w.hwnd for w in app_windows(self.ui_pid) if not wu.user32.IsIconic(w.hwnd)), 0)
+            if back:
+                wu.focus(back, timeout=.8)
+        self.bar = 0
+
+    def name(self, win):
+        return "the taskbar of Windows" if win.cls in BARS else "the hidden icons of the tray" if win.cls in TRAYS else super().name(win)
+
     def window(self, tries=5):
         from . import winutil as wu
+        if win := self.shell():
+            return win
+        self.bar = 0
         if tries == 5 and (win := wu.foreground()) and win.pid != self.ui_pid and (
                 win.exe in wu.AI_CHAT_EXES and win.exe not in self.named_apps or win.cls in ("Progman", "WorkerW", "Shell_TrayWnd")):
             tries = 1 if self.count else 0          # it stays like that: no use in waiting long
@@ -430,7 +527,8 @@ class Eyes(Agent):
                 except (OSError, ValueError):
                     pass
             return []
-        rows = together(controls(win, win.exe in BROWSERS), [r for small in wu.popups(win) for r in controls(small, False)])
+        small = [w for w in wu.popups(win) if w.cls not in BARS]           # the taskbar belongs to the same program as the tray
+        rows = together(controls(win, win.exe in BROWSERS), [r for one in small for r in controls(one, False)])
         return [dict(r, locked=True) for r in rows] if self.secured(win, rows) else rows
 
     def look(self, first=False):
@@ -503,7 +601,7 @@ class Eyes(Agent):
 
     def belongs(self, win):
         """Whatever is in front is looked at. That it came by itself is told, so that nobody takes it for a result."""
-        if not win.hwnd:
+        if not win.hwnd or win.cls in BARS or win.cls in TRAYS:
             return True
         name = self.name(win)
         if self.ahead and win.hwnd != self.ahead and self.count == self.counted:
@@ -737,7 +835,7 @@ class Eyes(Agent):
             one = some[0]
             if one["kind"] == "text":
                 words = one["text"].replace("\n", "\\n")
-                out.append(f'{name}: "{words[:120]}" at {back(one["x"], one["y"])}, size {round(one["size"] * k)}, {one["color"]}' + "".join(f", {key}" for key in ("bold", "italic") if one.get(key)) + (f', font {one["font"]}' if one.get("font") else "") + (", on a black capsule" if one.get("capsule") else ""))
+                out.append(f'{name}: "{words[:120]}" at {back(one["x"], one["y"])}, size {round(one["size"] * k)}, {one["color"]}' + "".join(f", {key}" for key in ("bold", "italic") if one.get(key)) + (f', font {one["font"]}' if one.get("font") else "") + (", on a dark capsule" if one.get("capsule") else ""))
                 continue
             points = [q for s in some for q in (s.get("points") or [(s["x"] - (s.get("w") or 2 * s.get("radius", 0)) / 2, s["y"] - (s.get("h") or 2 * s.get("radius", 0)) / 2),
                                                                      (s["x"] + (s.get("w") or 2 * s.get("radius", 0)) / 2, s["y"] + (s.get("h") or 2 * s.get("radius", 0)) / 2)])]
@@ -789,7 +887,7 @@ class Eyes(Agent):
             spec["color"] = look["color"]
         elif not old or order.at and spec.get("chosen"):
             lines = spec["text"].split("\n")
-            spec["color"] = "white" if spec["capsule"] else self.contrast(spec["x"], spec["y"], max(map(len, lines)) * spec["size"] * .5 + 8, len(lines) * spec["size"] * 1.3)
+            spec["color"] = "#ffffff" if spec["capsule"] else self.contrast(spec["x"], spec["y"], max(map(len, lines)) * spec["size"] * .5 + 8, len(lines) * spec["size"] * 1.3)
             spec["chosen"] = True
         self.draws(name, spec)
 
@@ -1064,6 +1162,9 @@ class Eyes(Agent):
         from .router import Plan, Router
         if self.t.moved:
             self.turned(*self.look())           # how this page looks when it is left
+        if bar := SHELL.fullmatch(name.strip()):
+            self.why = "the taskbar did not come up"
+            return self.taskbar(tray=not bar[1])
         if (kept := re.fullmatch(r"\[?link (\d+)\]?", name.strip(), re.I)) and int(kept[1]) in self.links:
             return self.visit(self.links[int(kept[1])][1])          # the page itself gave this address
         url, self.why = self.address(name), "that did not work"

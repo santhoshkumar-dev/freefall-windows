@@ -15,3 +15,4 @@ whisper-vulkan/
 *.lnk
 *.msi
 *.zip
+fonts/

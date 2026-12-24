@@ -13,12 +13,13 @@ import winreg
 from datetime import datetime
 from PySide6.QtCore import Qt, QPointF, QTimer, QRectF, Signal
 from PySide6.QtGui import QPainter, QPen, QColor, QFontMetrics
-from PySide6.QtWidgets import (QApplication, QWidget, QComboBox, QStackedWidget, QFrame,
+from PySide6.QtWidgets import (QAbstractButton, QApplication, QWidget, QComboBox, QStackedWidget, QFrame,
     QLineEdit, QCheckBox, QSpinBox, QListWidget, QButtonGroup, QPlainTextEdit,
     QSlider, QHBoxLayout, QVBoxLayout, QSizePolicy)
 from .common import (BACK, CLOSE, NEXT, READ, ROOT, Sheet, row, layout, label, btn, frame, clear, scroll,
                      drop, runs)
 from ffdrive.mind import bare
+from . import colours
 from .theme import OBControl, OBSegments, gradient, draw_text, box, protect
 from .runtime import user32
 
@@ -79,6 +80,8 @@ def update(d, key, value):
         d.handsfree.cancel()
     d.s[key] = value
     d.save()
+    if key == "colors":
+        d.theme.wear(value)
     if key == "voice_replies" and d.setup:
         d.setup.wear()
     if key in ("private","private_app","allow_drive","gemini_auto_drive","gemini_direct_tasks","foundry_direct_tasks","openai_direct_tasks","redact_typing"):
@@ -321,7 +324,7 @@ class Sky(QWidget):
         for r, a in [(85,26),(65,44),(44,205)]:
             p.setBrush(QColor(255,248,226,a))
             p.drawEllipse(QRectF(w*.5-r,92-r,r*2,r*2))
-        for y, color in [(88,"#9e99bd"),(109,"#747ba8"),(128,"#424e80")]:
+        for y, color in [(88,self.t.p.canopyHi),(109,self.t.p.canopy),(128,self.t.p.canopyDeep)]:
             hills = QPainterPath()
             hills.moveTo(0, y-18)
             hills.cubicTo(w*.35, y-55 if y==109 else y+60, w*.65, y+50, w, y-32)
@@ -331,6 +334,47 @@ class Sky(QWidget):
         from .glass import blossom
         blossom(p,QPointF(w*.5,73),72,"working",1.0,still=True)
         p.end()
+
+
+class Swatch(QAbstractButton):
+    """One colour set: the blossom as it looks with it, and its name."""
+
+    def __init__(self, d, name):
+        super().__init__()
+        self.d, self.name = d, name
+        self.setText(colours.get(name).label)
+        self.setAccessibleName(f"{colours.get(name).label} colours")
+        self.setCheckable(True)
+        self.setAutoExclusive(True)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setFixedHeight(78)
+        self.setMinimumWidth(74)
+        self.setChecked(d.theme.scheme == name)
+        self.clicked.connect(lambda: update(d, "colors", name))
+        d.theme.changed.connect(self.worn)
+
+    def worn(self):
+        self.setChecked(self.d.theme.scheme == self.name)
+        self.update()
+
+    def paintEvent(self, event):
+        from .glass import blossom
+        p, t = QPainter(self), self.d.theme
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect()).adjusted(2, 2, -2, -2)
+        if self.isChecked() or self.underMouse() or self.hasFocus():
+            box(p, r, 12, t.ob.cardOn if self.isChecked() else t.ob.card, t.p.canopy if self.isChecked() or self.hasFocus() else t.ob.line, 1.6 if self.isChecked() else 1)
+        blossom(p, QPointF(r.center().x(), r.top() + 29), 42, "working", 1.0, still=True, name=self.name)
+        draw_text(p, QRectF(r.left(), r.bottom() - 21, r.width(), 17), self.text(), t.ob.ink, "label" if self.isChecked() else "callout")
+        p.end()
+
+
+def swatches(d, l):
+    """All colour sets, six in a row."""
+    names = list(colours.SETS)
+    for start in range(0, len(names), 6):
+        row(l, *[(Swatch(d, name), 1) for name in names[start:start + 6]])
 
 
 class Practice(QWidget):
@@ -636,6 +680,8 @@ class Settings(Sheet):
         clear(l)
         l.addWidget(label(self.names[i],"display"))
         if i==0:
+            heading(l,"Colours","The blossom and the panel. Answers and the pointer stay dark. Or say “change your colour to mint”.")
+            swatches(d,l)
             heading(l,"Pointer movement")
             pace = QSlider(Qt.Horizontal)
             pace.setRange(0,2)
@@ -643,7 +689,7 @@ class Settings(Sheet):
             pace.setValue(d.s.get("speed",1))
             pace.valueChanged.connect(lambda v:update(d,"speed",v))
             row(l,label("Careful","muted"),(pace,1),label("Fast","muted"))
-            toggle(d,l,"buddy","Show Freefall's own pointer","It is black. Yours stays where you left it.",default=True)
+            toggle(d,l,"buddy","Show Freefall's own pointer","It is dark. Yours stays where you left it.",default=True)
             speed = OBSegments(d.theme, "Pointer speed", ["Slow","Normal","Fast"],
                                ["slow","normal","fast"].index(d.s.get("pointer_speed","normal")))
             speed.selected.connect(lambda n:update(d,"pointer_speed",["slow","normal","fast"][n]))
@@ -831,8 +877,8 @@ class History(Sheet):
                 bar = frame()
                 bar.setFixedHeight(5)
                 stack = layout(bar,True,gap=0)
-                for color,ms in [("#5E9BFF",e.get("prompt_ms",0) or 0),
-                                 ("#1FA971" if kind=="verify" else "#FF6233",e["ms"]-(e.get("prompt_ms",0) or 0))]:
+                for color,ms in [(d.theme.p.canopyHi.name(),e.get("prompt_ms",0) or 0),
+                                 ((d.theme.p.landed if kind=="verify" else d.theme.p.canopy).name(),e["ms"]-(e.get("prompt_ms",0) or 0))]:
                     if ms>0:
                         part = QFrame()
                         part.setStyleSheet(f"background:{color};border-radius:2px;")

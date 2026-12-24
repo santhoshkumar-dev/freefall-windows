@@ -43,6 +43,7 @@ DEFAULTS = {
     "voice_autorun": False, "redact_typing": False, "log_runs": False, "auto_background": True,
     "max_edge_fast": 1024, "max_edge_smart": 1024, "max_turns": 14, "seconds": 240, "router": True,
     "voice_replies": False,     # answers are read, not heard
+    "colors": "lavender",       # the colour set, see colours.py
     "ask_first": False,         # a question before everything that sends, pays or deletes. Off: what the user asked for is done at once
     "computer_tool": True,      # the model may also answer with its own computer tool. What it does with that goes through the same checks
     "eyes": True,               # the AI sees the screen and decides what is meant. False: the planner that knows words only, and its fixed rules
@@ -229,6 +230,7 @@ class Runtime(QWidget):
         super().__init__(None, Qt.FramelessWindowHint | Qt.Window)
         self.theme, self.tray, self.preview = theme, tray, preview
         self.s = load_settings()
+        self.theme.wear(self.s.get("colors"))
         self.setObjectName("root")
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setWindowTitle("Freefall")

@@ -10,7 +10,7 @@ from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 
 from ffdrive.mind import STOP, agreed, bare, nod, refused
-from . import signin
+from . import colours, signin
 from .common import SETTLE, Voiced, verdict
 from .own import exact
 
@@ -402,7 +402,13 @@ class Setup:
             self.d.listener.again()
 
     def tuned(self, key):
-        """One of the phrases that change how Freefall talks, listens or writes."""
+        """One of the phrases that change how Freefall talks, listens, writes or looks."""
+        wanted = colours.asked(key, self.d.theme.scheme)
+        if wanted is not None:
+            if wanted:
+                self.put("colors", wanted)
+            self.tell(f"My colour is {colours.get(wanted).label} now." if wanted else "I have these colours: " + ", ".join(one.label for one in colours.SETS.values()) + ".")
+            return True
         name, step = next(((name, step) for pattern, name, step in TUNE if pattern.fullmatch(key)), ("", 0))
         if not name:
             return False
