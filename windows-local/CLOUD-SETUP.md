@@ -18,6 +18,8 @@ When Codex is installed on this PC (`npm install -g @openai/codex`), it is the a
 
 Skills can be put into the folder `skills`, each in a folder with a file `SKILL.md` that begins with a name and a description, as Codex knows them. Freefall reads one when a task fits.
 
+Reading long pages costs the most. With `"reader": "NAME"` in `desk-settings.json`, another model of the same provider does only that, such as a smaller one. Everything on the screen is still done by the model that you chose. If the reader does not answer, the usual model reads.
+
 ## A model on this PC
 
 Start a model server first, for example Ollama or LM Studio, with a model that sees pictures, such as qwen3-vl. Give it 32,000 tokens of context: the guide of Freefall alone has about 6,000, and Ollama silently cuts off what does not fit. Freefall finds Ollama, LM Studio, llama.cpp, Jan, KoboldCpp, GPT4All and vLLM by itself. For a server on another PC at home enter its address.

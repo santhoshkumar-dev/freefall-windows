@@ -29,6 +29,7 @@ import asyncio
 import io
 import json
 import os
+import queue
 import sys
 import threading
 import time
@@ -1845,19 +1846,44 @@ def standby():
     """Started ahead of time: everything is loaded, and the task comes over the pipe. Until then nothing is done. When the user begins
     to speak it looks at the window in front, and keeps that to itself until they have said what they want."""
     from freefall.config import load_config  # noqa: F401
-    from ffdrive import browser_actions, cloud, cloud_drive, consent, ground, media, nowplaying, onpage, sequence, steps, window_actions  # noqa: F401
+    from ffdrive import browser_actions, cloud, cloud_drive, consent, ground, media, mind, nowplaying, onpage, sequence, steps, window_actions  # noqa: F401
     import mss  # noqa: F401
     from PIL import Image, ImageChops, ImageDraw, ImageStat  # noqa: F401
     Image.preinit()
     eyes.warm()
-    while True:
-        line = sys.stdin.readline()
-        if not line.strip():
-            sys.exit(0)         # Freefall was closed
-        order = json.loads(line)
-        if "prepare" not in order:
+    orders = queue.Queue()
+
+    def read():
+        """Up to the task. What comes after that is for Control."""
+        while True:
+            line = sys.stdin.readline()
+            order = json.loads(line) if line.strip() else None      # None: Freefall was closed
+            orders.put(order)
+            if not order or "args" in order:
+                return
+    reader = threading.Thread(target=read, daemon=True)
+    reader.start()
+
+    def waiting():
+        """The task that has come meanwhile, None when there is none yet."""
+        return next((order or dict(args=[]) for order in list(orders.queue) if not order or "args" in order), None)
+
+    def hurried():
+        """Whether that task has more to do than only to open something."""
+        task = waiting()
+        return bool(task and not mind.only_opens(dict(zip(task["args"], task["args"][1:])).get("--text", "")))
+    while order := orders.get():
+        if "start" in order:                # they are still speaking, and it is clear already what is to be opened
+            eyes.begin(order["own"], order["start"], order["said"], hurried)
+            if not waiting():
+                eyes.prepare(order["own"])
+        elif "prepare" in order:
+            eyes.prepare(order["prepare"])  # somebody begins to speak
+        else:
             break
-        eyes.prepare(order["prepare"])      # somebody begins to speak
+    if not order:
+        sys.exit(0)
+    reader.join()
     os.environ.clear()
     os.environ.update(order["env"])
     sys.argv[1:] = order["args"]
@@ -1995,7 +2021,9 @@ def main() -> int:
             # We only asked what a stray phrase meant: the answer is the request.
             args.text = args.text.split("\nThe user answered: ", 1)[1].strip()
         chain, override, res = None, "", None
-        if args.see and args.mode == "drive" and args.cloud_provider and not args.target:
+        if args.see or args.eyes:
+            res = eyes.only_that(args.text)
+        if res is None and args.see and args.mode == "drive" and args.cloud_provider and not args.target:
             res = by_agent(args, ctl)
         readonly=args.mode=="view" or (args.mode=="drive" and intent.read_only(args.text) and not args.cloud_provider)
         from ffdrive.sequence import Sequence

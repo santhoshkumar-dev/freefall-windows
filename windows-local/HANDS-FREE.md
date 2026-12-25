@@ -46,6 +46,8 @@ Freefall sees the window in front of you, so you can speak about what is there: 
 
 "Write these points on my screen" works in every window, also in a chat with another assistant. A long text gets a dark card of its own. "Erase that" takes it away.
 You can also give it a job: "play this game by yourself", "go through all of them". It goes on until the job is done or you say stop.
+When a sentence begins with "open YouTube Music and …", that opens while you are still saying the rest. You can switch this off in Settings → Voice → "Begin while I am still speaking".
+
 While it works you can go on talking. It holds still while you speak, and does what you said last.
 
 When something can be meant in two ways, Freefall asks. The question stays on the screen until you answer.

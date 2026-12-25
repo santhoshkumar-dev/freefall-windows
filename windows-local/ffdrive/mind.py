@@ -492,6 +492,31 @@ def obvious(text):
     return None
 
 
+_OPENS = re.compile(r"(?:open|opens|launch|start|go to|switch to|bring up)(?: up)? +(.+)", re.I | re.S)
+_GOES_ON = re.compile(r"(.+?)(?:\s*[,;.]?\s+(?:and|then)\b|[,;]\s+\w).*", re.I | re.S)
+
+
+def opening(text, over=False, paused=False):
+    """The app or website that a sentence begins with, while the rest of it is still being said: "open YouTube Music and" -> "youtube music".
+    Only names that are known exactly, and only when the name is over: "open YouTube" may go on with "Music", and "open paint" with "ing".
+    `paused`: they have stopped for a moment. `over`: this is all of the sentence. "" when there is nothing to open yet."""
+    from . import launcher as L
+    if not (m := _OPENS.fullmatch(tidy(text))):
+        return ""
+    ends = _GOES_ON.fullmatch(m[1])
+    name = L.normalize(ends[1] if ends else m[1])
+    known = {*L.SITES, *L.APPS, *L.known_apps()}
+    if name not in known or name in ("files", "browser", "calc") or L.DENY_APPS.search(name):
+        return ""
+    return name if ends or over or paused and not any(one.startswith(name) and one != name for one in known) else ""
+
+
+def only_opens(text):
+    """Whether opening that is all that the sentence asks for."""
+    m = _OPENS.fullmatch(tidy(text))
+    return bool(m and not _GOES_ON.fullmatch(m[1]) and opening(text, True))
+
+
 def context(said, *, plan=(), before=(), front="", others=(), notes="", asked="", problem="", unseen="", now="", facts=()):
     """What the model is told. Every line is short and holds no page or window content."""
     lines = [f"Time: {now}"] if now else []

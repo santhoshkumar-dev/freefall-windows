@@ -635,7 +635,7 @@ class Client:
                       if part.get("type") == "output_text"] if result.get("status") == "completed" else []
         elif protocol == "messages":
             messages = [*before, *messages]
-            guide = {"type": "text", "text": instruction, **({"cache_control": {"type": "ephemeral"}} if len(instruction) > 8000 else {})}       # the guide is the same each time
+            guide = {"type": "text", "text": instruction, **({"cache_control": {"type": "ephemeral"}} if len(instruction) > 4000 else {})}       # the guide is the same each time
             result = self.request("/messages", {"model": model, "system": [guide], "messages": messages, "max_tokens": 2000})
             output = [part["text"] for part in result.get("content", []) if part.get("type") == "text"
                       ] if result.get("stop_reason") == "end_turn" else []

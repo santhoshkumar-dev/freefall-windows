@@ -416,6 +416,7 @@ class Continuous(QObject):
             d.pill.say(d.pill.words,"hearing")
             d.handsfree.panel.linger()
             d.plan.heed(True)
+            d.plan.opening=""
             if self.voice.busy:
                 self.over_reply=True
                 if self.clean>1 and not self.echoes:
@@ -477,6 +478,8 @@ class Continuous(QObject):
                 self.voice.hush()           # somebody talks into it: no need to wait until they have finished
             if not self.voice.said and not self.asleep and not (d.private and d.private.on):
                 d.pill.say(self.fit(text),"hearing")
+                if not self.first:
+                    d.plan.begin(text,paused=event.get("paused") is True)
         elif kind=="final" and text:
             self.failures=self.late=0
             self.unheard.clear()

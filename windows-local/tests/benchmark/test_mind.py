@@ -155,6 +155,28 @@ class Bare(unittest.TestCase):
             self.assertEqual(mind.bare(said), words)
 
 
+class Openings(unittest.TestCase):
+    """What is opened while the rest of the sentence is still being said."""
+
+    def setUp(self):
+        from ffdrive import launcher
+        old, launcher._start_apps = launcher._start_apps, {"settings": "x", "paint 3d": "x"}
+        self.addCleanup(setattr, launcher, "_start_apps", old)
+
+    def test_a_name_counts_once_it_cannot_become_another_one(self):
+        for said, paused, over, want in (("Open YouTube", False, False, ""), ("Open YouTube", True, False, ""), ("Open YouTube", False, True, "youtube"), ("Open YouTube Music and.", False, False, "youtube music"),
+                                         ("Open Excel", False, False, ""), ("Open Excel", True, False, "excel"), ("Open Paint", True, False, ""), ("Can you open Notepad, write", False, False, "notepad")):
+            self.assertEqual(mind.opening(said, over, paused), want, (said, paused, over))
+
+    def test_nothing_else_opens_anything(self):
+        for said in ("Don't open YouTube and", "I will open YouTube and then", "Open the chat with Asha and", "Open PowerShell and", "Open the browser and", "Open YouTube on my phone and", ""):
+            self.assertEqual(mind.opening(said, True, True), "", said)
+
+    def test_whether_that_is_all(self):
+        self.assertTrue(mind.only_opens("open YouTube please"))
+        self.assertFalse(mind.only_opens("Open YouTube and play a song"))
+
+
 class Commands(unittest.TestCase):
     def test_steps_as_ordinary_requests(self):
         for step, want in ((("app", "Notepad"), "Open Notepad"), (("search", "youtube: lofi beats"), "Search youtube for lofi beats"),

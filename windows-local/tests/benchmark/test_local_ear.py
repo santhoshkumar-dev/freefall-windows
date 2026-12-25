@@ -202,7 +202,8 @@ class Ears(unittest.TestCase):
 
     def test_a_look_at_half_a_sentence_does_not_take_time_for_names(self):
         self.run_ear([VOICE] * (L.PEEK * 2 + 3) + [QUIET] * L.PAUSE, names=lambda: ["Asha Rao"])
-        self.assertEqual([list(names) for _, names in self.jobs], [[], [], ["Asha Rao"]])
+        *half, whole = [list(names) for _, names in self.jobs]
+        self.assertEqual((set(map(tuple, half)), whole), ({()}, ["Asha Rao"]))
 
     def test_a_closed_microphone_drops_the_phrase(self):
         self.assertEqual(self.finals(self.run_ear([VOICE] * 6)), [])

@@ -230,6 +230,7 @@ class Settings(Sheet):
         d, s, t = self.d, self.d.s, self.theme
         put(Group(t, Row("Microphone on and off", "", Recorder(d)),
                   Row("How long I may pause", "Freefall waits this long before it answers.", Pick(t, "How long I may pause", ["Short", "Normal", "Long"], nearest(PAUSES, s.get("pause")), lambda n: update(d, "pause", PAUSES[n]))),
+                  switch(d, "head_start", "Begin while I am still speaking", "“Open YouTube and …”: it opens before you have finished.", True),
                   switch(d, "voice_replies", "Read the answers aloud", "Otherwise they are only shown.")))
         put(words("Your voice stays on this PC. A speech model on your graphics card writes down what you say, and only the words go on.", "small"))
 

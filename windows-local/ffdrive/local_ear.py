@@ -16,7 +16,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from ffdrive.mind import HOLD, QUIET, STOP, bare, quick
+from ffdrive.mind import HOLD, QUIET, STOP, bare, quick, tidy
 from ffdrive.qwen_ear import Qwen, own_words
 
 FRAME = 3200        # 100 ms of 16 kHz mono PCM
@@ -30,6 +30,7 @@ LONG = 200          # 20 s, after which a phrase ends where somebody breathes, a
 LONGEST = 400       # 40 s, after which it ends anywhere
 PEEK = 5            # frames between two looks at the words while somebody talks on, or
 EASE = 30           # so many for each second that the last look took: the end of the phrase must not wait for one
+HURRY = 3, 12       # the same two numbers while somebody says what to open: that is opened before they have finished
 LATE = 25.0         # seconds after which a phrase is too old to act on
 FAR = .2            # a phrase this much quieter than the user is a radio, or somebody across the room
 FADES = 20.0        # seconds of silence after which it counts all the same: maybe the loud one was the helper
@@ -54,6 +55,11 @@ def unfinished(text):
         return False
     return text.endswith((",", "...", "…", "-", ":")) or bool(re.search(
         r"\b(?:and|then|also|the|a|an|to|of|with|for|or|but|about|from|my|your|into|because|that|is|are|called|named|saying)$", text, re.I))
+
+
+def hurries(phrase):
+    """They begin with "open …": what that is should be known as soon as possible."""
+    return len(phrase.frames) < 40 and bool(re.match(r"(?:opens?|launch|start|go to|switch to|bring up)\b(?!.*\b(?:and|then)\b)", tidy(phrase.text), re.I))
 
 
 def meant(text, sure):
@@ -191,8 +197,9 @@ class Ear:
         for phrase in self.todo:
             if phrase.ended:
                 return phrase
+            peek, ease = HURRY if hurries(phrase) else (PEEK, EASE)
             if phrase.voiced > phrase.seen and phrase.voiced >= SHORTEST and (
-                    phrase.quiet >= LOOK or len(phrase.frames) - phrase.looked >= max(PEEK, self.took * EASE)):
+                    phrase.quiet >= LOOK or len(phrase.frames) - phrase.looked >= max(peek, self.took * ease)):
                 return phrase
         return None
 
@@ -225,7 +232,7 @@ class Ear:
                     self.finish(phrase)         # "stop": now
                     self.notify("quiet")
                 elif meant(phrase.text, sure) and not self.faint(phrase):
-                    self.notify("partial", text=phrase.text)
+                    self.notify("partial", text=phrase.text, paused=paused)
                 self.busy = False
                 self.news.notify_all()
 

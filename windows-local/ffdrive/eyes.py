@@ -243,8 +243,42 @@ class Eyes(Agent):
             result["chess"] = game
         return result
 
+    def headstart(self):
+        """What was opened while the user was still speaking belongs to this task. When they want something played or looked for there, the search
+        of that site comes up at once as well. What to take from it is decided by who sees it."""
+        global STARTED
+        from . import launcher as L, onpage, winutil as wu
+        from .media import address
+        from .router import _Unexpected
+        started, STARTED = STARTED, None
+        if not started or time.monotonic() - started[0] > 20:
+            return
+        _, name, what, _ = started
+        self.patient, self.good = True, 1
+        self.emit("trace", stage="headstart", code="opened")
+        self.story.append(f"open {name}: {what}. That was done while the user was still speaking. Do not open it again")
+        words = self.task.partition("\n")[0]
+        song = onpage.wish(words)
+        looks = LOOKS_FOR.search(words)
+        wanted = song.title if song and song.title and not song.here else looks[1] if looks and not re.search(r"\b(?:and|then)\b", looks[1], re.I) else ""
+        url, win = L.search_url(name, wanted) if wanted else None, wu.foreground()
+        if not url or tells(wanted) or not win or win.exe not in BROWSERS or not self.at_home(address(win), self.host(url)):
+            return
+        self.t.win = win
+        try:
+            came, _ = self.visit(url)
+        except _Unexpected as problem:
+            came, self.why = "", str(problem)
+        self.patient = True
+        self.emit("trace", stage="headstart", code="searched" if came else "nothing")
+        self.story.append(f'search on {name} for "{wanted[:80]}": {came or self.why}')
+
     def _work(self, end):
         seen = {}
+        try:
+            self.headstart()
+        except Heard:
+            self.listen()
         while self.turns - self.watched < TURNS and time.monotonic() < end:
             try:
                 result = self.turn(seen)
@@ -2329,6 +2363,9 @@ class Eyes(Agent):
 
 
 READY = None        # what was seen when the user began to speak
+STARTED = None      # what was opened while they were still speaking: (when, name, what came of it, whether that is sure)
+HASTE = 1.5         # seconds that such an opening may take once the task itself is there. Then the task looks for itself
+LOOKS_FOR = re.compile(r"\b(?:and|then)\s+(?:search(?:\s+for)?|look\s+(?:for|up))\s+(.+?)[.!?\s]*$", re.I)
 
 
 class Quiet:
@@ -2356,10 +2393,49 @@ def prepare(own):
         READY = None                    # the task looks for itself
 
 
+def begin(own, name, said, hurried):
+    """The user is still speaking, and has already said what to open. `hurried()`: whether the task itself has come, and has more to do. Then it
+    does not wait long any more. What came of it is told to that task."""
+    global READY, STARTED
+    from . import launcher as L, winutil as wu
+    ready, READY, STARTED = READY, None, None
+    if ready and name not in {*L.SITES, *L.APPS} and any(r["kind"] in PRESS and r["title"].strip().casefold() == name for r in ready[2]):
+        READY = ready
+        return False                    # “open settings”: there is a button with this name in front of them
+    began = time.monotonic()
+    one = Eyes(lambda *_, **more: None, lambda: hurried() and time.monotonic() - began > HASTE, ear=Quiet(), ask=None, confirm=lambda *_: False, apps=(), task=said, ui_pid=own)
+    from .router import _Stopped
+    try:
+        what, sure = one.go(name)
+    except _Stopped:
+        what, sure = "it was started, and is still on its way", False
+    except Exception:
+        what, sure = "", False
+    if what:
+        STARTED = time.monotonic(), name, what, sure
+    wu.release_modifiers()
+    return bool(what)
+
+
+def only_that(task):
+    """The result when the user wanted nothing but what was opened while they spoke, and it is there."""
+    global STARTED
+    from . import launcher as L, mind
+    if not STARTED or time.monotonic() - STARTED[0] > 20 or not mind.only_opens(task) or mind.opening(task, True) != STARTED[1]:
+        return None
+    _, name, _, sure = STARTED
+    if not sure and L.resolve_url(name):
+        return None                     # a page that led somewhere else: somebody has to look at it
+    STARTED = None
+    name = found[0] if (found := re.search(re.escape(name), task, re.I)) else name.title()
+    return dict(status="done", summary=f"{name} is open.") if sure else dict(status="unverified", summary=f"{name} was started.")
+
+
 def warm():
     """Load and try everything once, so that the first look of a task is as fast as the next ones. Only the bar at the bottom of the screen
     is looked at, and what is on it is forgotten at once."""
-    from . import uia, winutil as wu
+    from . import launcher, uia, winutil as wu
+    launcher.known_apps()
     try:
         bar = wu.info(wu.user32.FindWindowW("Shell_TrayWnd", None))
         differs(glance(bar.rect), glance(bar.rect))

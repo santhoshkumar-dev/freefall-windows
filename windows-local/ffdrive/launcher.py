@@ -14,6 +14,7 @@ import json
 import os
 import re
 import subprocess
+import threading
 import time
 from pathlib import Path
 from urllib.parse import quote, quote_plus, urlsplit
@@ -124,6 +125,16 @@ def start_apps(refresh: bool = False) -> dict[str, str]:
     _closed_apps.update((k, v) for k, v in data.items() if DENY_APPS.search(k))
     return _start_apps
 
+
+def known_apps() -> dict[str, str]:
+    """The same as far as it is known already. Asking Windows takes seconds, and the first time nobody waits for that."""
+    if _start_apps is None and not _asked:
+        _asked.append(1)
+        threading.Thread(target=start_apps, daemon=True).start()
+    return _start_apps or {}
+
+
+_asked: list[int] = []
 
 # Programs that are opened only after a yes: a command line, the registry, what guards the safety of the PC.
 _closed_apps: dict[str, str] = {}

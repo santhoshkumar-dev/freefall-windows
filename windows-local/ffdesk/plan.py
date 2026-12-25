@@ -17,6 +17,7 @@ from http.client import HTTPSConnection
 from queue import Empty, Queue
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
+from PySide6.QtWidgets import QApplication
 
 from ffdrive import chessboard, intent, listed, memory, mind, research
 from ffdrive.cloud import PROVIDERS, Client, CloudError, Kept, withheld
@@ -68,6 +69,7 @@ class Model:
         self.d = desk
         self.lines = {use: [] for use in ("plan", "read", "act")}
         self.sent = 0           # requests that are not in the usage yet: also those that failed cost something
+        self.unread = 0.0       # until when the model for reading is left alone after a failure
         self.plain = False      # this deployment does not know the computer tool
 
     def wired(self, use):
@@ -124,6 +126,18 @@ class Model:
                 pass        # the request itself will report it
         threading.Thread(target=work, daemon=True).start()
 
+    def read(self, guide, text, effort=""):
+        """A long page is read by somebody who sees nothing else. A cheaper model does that as well as the big one: 38 of 38 right for a tenth of the price."""
+        reader = str(self.d.s.get("reader") or "")
+        if reader and reader != self.settings()[1] and time.monotonic() > self.unread:
+            try:
+                return self.counted(self.question(guide, text, "read", None, effort, model=reader))
+            except CloudError as error:
+                if error.code in ("network", "dns"):
+                    raise
+                self.unread = time.monotonic() + 600        # the usual one does it for a while
+        return self.ask(guide, text, "read", **(dict(effort=effort) if effort else {}))
+
     def ask(self, guide, text, use="plan", jpeg=None, effort="", hands=False, part=None, history=()):
         """One question to the model, asked once more when that can help. Runs in a worker thread. -> (answer, usage)
         `hands`: it sees the screen and acts on it, so it may use its own computer tool as well. `part` is told the answer so far.
@@ -154,8 +168,9 @@ class Model:
         """Whether the model gets its own computer tool beside the lines."""
         return hands and not self.plain and self.settings()[0] in ("foundry", "openai") and self.d.s.get("computer_tool", True)
 
-    def question(self, guide, text, use, jpeg, effort, hands=False, part=None, history=()):
-        provider, model, custom = self.settings()
+    def question(self, guide, text, use, jpeg, effort, hands=False, part=None, history=(), model=""):
+        provider, usual, custom = self.settings()
+        model = model or usual
         computer, wired = self.tool(hands), self.wired(use)
         if computer:
             guide += listed.TOOL
@@ -267,6 +282,7 @@ class Plan(QObject):
         self.early, self.lost = False, ""       # “wait” was said while planning; a request that no answer came for
         self.told, self.spoken, self.parts, self.better = "", False, set(), ""
         self.handed = None                  # the task process that already got an answer
+        self.opening = ""                   # what was opened already while the user is still speaking
         self.half = ""                      # a sentence that stopped in the middle
         self.noisy = False                  # this PC made a sound itself when the voice began
         self.heard = 0.0, ""                # when something was heard last, and what: kept here for 30 s, never sent or written down
@@ -288,6 +304,17 @@ class Plan(QObject):
     def eyes(self):
         """The model that sees the screen gets the user's own words. Off: the planner that only knows words, and its fixed rules."""
         return bool(self.d.s.get("eyes", True))
+
+    def begin(self, text, over=False, paused=False):
+        """The first words of a sentence are there. When they say what to open, that is not put off until the last one. `over`: the sentence is complete."""
+        d = self.d
+        if self.opening or not (d.s.get("head_start", True) and self.eyes and self.enabled()) or not (name := mind.opening(text, over, paused)):
+            return
+        if self.more or self.ignored > 3 or not self.idle() or d.task or d.preview or d.own.question or any(getattr(ear, "on", False) for ear in d.ears) or d.private and d.private.about_to() \
+                or d.sheet and d.in_front(d.sheet) or QApplication.activeModalWidget():
+            return                          # the words may be for something else than a new task
+        if d.begin_host(name, text):
+            self.opening = name
 
     def seeing(self):
         """A task that sees the screen is at work, and is told what is said."""
@@ -402,6 +429,8 @@ class Plan(QObject):
             return self.show()
         if self.eyes:
             steps = mind.obvious(text)
+            if not steps:
+                self.begin(text, True)
             if self.seeing():           # it is at work, and hears everything but what needs no window
                 return self.instant(steps[0]) if steps and steps[0].kind in INSTANT else self.see(text)
             if steps:
@@ -1054,6 +1083,9 @@ class Plan(QObject):
                 self.d.record_cloud_usage(result[1])
             self.hand(task, dict(cmd="reply", id=e.get("id"), text=result[0] if result else "", tool=result[1].get("tool_calls", 0) if result else 0,
                                  error=str(error) if isinstance(error, CloudError) else ""), time.monotonic())
+        if use in ("read", "page"):
+            return self.job(lambda: self.model.read(self.GUIDES[use], str(e.get("text"))[:40000], e.get("effort") or ""), then)
+
         def own(): return self.model.ask(self.GUIDES[use], str(e.get("text"))[:40000], "act", jpeg, e.get("effort") or "", use == "see", part if use == "see" else None)
 
         def through():
@@ -1269,7 +1301,7 @@ class Plan(QObject):
             raise CloudError("I could not read any text there.", "no_text")
         # One of several sources cannot answer the whole request: it is asked for its own topic.
         wanted = step.arg if self.sources(step) else f"{step.said} ({step.arg})"
-        answer, meters = self.model.ask(research.DIGEST, research.material(text, wanted, source), "read")
+        answer, meters = self.model.read(research.DIGEST, research.material(text, wanted, source))
         return *research.digest(answer), source, meters
 
     def sources(self, step):

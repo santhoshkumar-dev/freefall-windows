@@ -38,6 +38,8 @@ DEFAULTS = {
     "ask_first": False,         # a question before everything that sends, pays or deletes. Off: what the user asked for is done at once
     "computer_tool": True,      # the model may also answer with its own computer tool. What it does with that goes through the same checks
     "open_line": True,          # questions go over a line that stays open, and the answer comes word by word. False: one HTTPS request for each
+    "head_start": True,         # “open YouTube and …”: it is opened while the rest of the sentence is still being said
+    "reader": "",               # another model of the same provider that reads long pages, such as a cheaper one. "": the same one does it
     "picture_always": False,    # the picture of the window goes along when the list of its controls says too little, or the model asks for it. True: each time
     "eyes": True,               # the AI sees the screen and decides what is meant. False: the planner that knows words only, and its fixed rules
 }
@@ -411,6 +413,8 @@ class Runtime(QWidget):
 
     def ready_host(self):
         """Keep one task process loaded, so that a task starts at once. It does nothing until it is given one."""
+        from ffdrive import launcher
+        launcher.known_apps()           # for the names that somebody may say
         if self.keep_spare and not self.closing and not (self.spare and self.spare.poll() is None):
             try:
                 self.spare = self.open_host(["--standby"], self.host_env())
@@ -421,6 +425,13 @@ class Runtime(QWidget):
         """The user begins to speak: the waiting task process looks at the screen already."""
         if self.spare and self.spare.poll() is None and not self.task:
             self.spare.orders.put(dict(prepare=os.getpid()))
+
+    def begin_host(self, name, said):
+        """The user is still speaking, and has already said what to open: the waiting task process does that, and gets the task afterwards."""
+        if not (self.spare and self.spare.poll() is None and not self.task):
+            return False
+        self.spare.orders.put(dict(start=name, said=said, own=os.getpid()))
+        return True
 
     def take_host(self, args, env):
         """The waiting task process with this task, or a new one."""
