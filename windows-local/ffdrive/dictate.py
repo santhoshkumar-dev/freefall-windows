@@ -8,16 +8,18 @@ from __future__ import annotations
 import hashlib
 import re
 import time
+import unicodedata
 from difflib import SequenceMatcher
 from types import SimpleNamespace
 
-from . import steps, winutil as wu
+from . import steps, tamil, winutil as wu
 from .listed import BROWSERS
 from .mind import NUMBERS
 from .router import VK_CONTROL, VK_RETURN, _Unexpected
 
 LIMIT = 200_000         # characters of a text that is searched. A longer one is written to, but not changed
 PATIENCE = 1.5          # seconds until a field shows what was typed
+SILENT = 15.0           # seconds without a word from the ear, in the middle of a phrase. Then what stands there is all
 SECRET = "secret"
 PAGES = {"notepad.exe", "winword.exe", "wordpad.exe", "soffice.bin"}        # Enter is a new line there. Elsewhere it may send
 
@@ -108,7 +110,7 @@ def _first(words, before, names):
 
 def written(heard, before="", names=(), typed=False):
     """What to write for a phrase when `before` stands left of the cursor. `typed`: these very words, without a sentence made of them."""
-    heard = _figures(" ".join(heard.split()))
+    heard = _figures(" ".join(tamil.signs(heard).split()))
     heard = re.sub(r"\ball caps (\w+)", lambda m: m[1].upper(), heard, flags=re.I)
     heard = re.sub(r"\b(\w+ )?(?:capital|cap) (?!(?:of|city|cities|gains?|letters?|punishment|market|is|was)\b)(\w)",
                    lambda m: m[0] if m[1] and _ARTICLE.search(m[1]) else (m[1] or "") + AS_IS + m[2].upper(), heard, flags=re.I)
@@ -140,6 +142,19 @@ def written(heard, before="", names=(), typed=False):
     return out.replace(AS_IS, "").replace(NAMED, "")
 
 
+# The first words of what is no text when more follows: “new line”, “scratch that”. They wait for the next word.
+_BEGINS = {name.split()[0] for name in MARKS if " " in name} | {"stop", "end", "finish", "quit", "scratch", "all", "capital", "cap", "caps", "numeral", "literal"}
+
+
+def steady(heard, paused=False):
+    """The part of an unfinished phrase that will hardly change any more. The last word may be only half of one, unless they pause."""
+    words = heard.split()
+    words = words if paused else words[:-1]
+    while words and re.sub(r"\W", "", words[-1]).lower() in _BEGINS:
+        words.pop()
+    return " ".join(words).rstrip(" .,;:!?…-")
+
+
 # ---- finding words again
 
 def _same(word):
@@ -148,7 +163,7 @@ def _same(word):
 
 
 def _tokens(text):
-    return [(m.start(), m.end(), _same(m[0])) for m in re.finditer(r"[^\W_]+(?:['’][^\W_]+)*", text)]
+    return [(m.start(), m.end(), _same(m[0])) for m in re.finditer(r"(?:[^\W_]|[\u0b80-\u0bff])+(?:['’](?:[^\W_]|[\u0b80-\u0bff])+)*", text)]
 
 
 def key(words):
@@ -439,13 +454,80 @@ class Hands(steps.Hands):
         self.settled(win, bool)
         return win
 
-    def do_dictate(self, arg="", text=(), how="heard", look=False, like=False, end=False, place=""):
+    def opened(self):
+        """The window that was opened for this, once it has a page to write on. The user's own notes are never typed into."""
+        end = time.monotonic() + 5
+        while True:
+            win = wu.foreground()
+            if win and win.exe == "notepad.exe" and win.pid != self.ui_pid:
+                self.expected = win.hwnd
+                return self.page()
+            now = self.see(win) if win and win.pid != self.ui_pid and not wu.protected_reason(win) else None
+            if now not in (None, SECRET) and now.lines and not SEEK.search(getattr(now, "name", "") or ""):
+                return self.front()
+            if time.monotonic() > end:
+                self.refuse("no_field", "there is no page to write on yet")
+            self._check()
+            time.sleep(.06)
+
+    def follow(self, win, was, how, names):
+        """Write a phrase while it is still being said. The ear may take a word back: then it is changed here as well. In the end exactly the
+        same stands there as if it had been written at once. -> what was written"""
+        before = was.text if was.before is None else was.before
+        newline = (VK_RETURN,) if win.exe in PAGES else (0x10, VK_RETURN)
+        typed, heard, last = "", "", time.monotonic()
+
+        def wanted(phrase):
+            out = written(phrase, before, names, typed=how == "typed") if phrase else ""
+            return out if was.lines else re.sub(r"\s*\n\s*", " ", out)
+        while True:
+            self._check()
+            told = self.word("words")
+            if told is None:
+                if time.monotonic() - last < SILENT:
+                    time.sleep(.015)
+                    continue
+                told = dict(text=heard, final=True)
+            last, heard, final = time.monotonic(), str(told.get("text") or ""), told.get("final") is True
+            if was.before is None and not final:
+                continue                    # what stands in this field cannot be read, so nothing could be put right
+            out = wanted(heard if final else steady(heard, told.get("paused") is True))
+            if final and out and was.after[:1].isalnum():
+                out = (out[:-1] if out.endswith(".") and was.after.islower() else out).rstrip(" ") + " "
+            same = next((n for n, (a, b) in enumerate(zip(typed, out)) if a != b), min(len(typed), len(out)))
+            while same and any(unicodedata.category(text[same]).startswith("M") for text in (typed, out) if same < len(text)):
+                same -= 1                   # a letter of Tamil and the sign on it belong together
+            if not final and same == len(out):
+                continue                    # nothing new, only the last word is open again
+            if same < len(typed):
+                now = self.settled(win, lambda now: now.before is not None and _plain(now.before).endswith(_plain(typed)), size=len(typed) + 40)
+                if not now or now.before is None or not _plain(now.before).endswith(_plain(typed)):
+                    if not final:
+                        continue            # the app has changed it. It is not touched
+                    if not out:
+                        raise _Unexpected("I could not take back what I had begun to write. Please have a look")
+                    return out
+                self.tap(win, steps.VK["backspace"], times=len(typed) - same)
+                if not typed.isascii():     # some fields take away a whole letter with its signs at once
+                    left = _plain(typed[:same])[-40:]
+                    now = self.settled(win, lambda now: now.before is not None and _plain(now.before).endswith(left), size=len(typed) + 40) if left else None
+                    if now and now.before is not None and not _plain(now.before).endswith(left):
+                        keep = next((n for n in range(same, 0, -1) if _plain(now.before).endswith(_plain(typed[:n])[-40:])), 0)
+                        same = keep if same - keep < 12 else same
+            if out[same:]:
+                self.put(win, out[same:], newline)
+            typed = out
+            if final:
+                return out
+
+    def do_dictate(self, arg="", text=(), how="heard", look=False, like=False, end=False, place="", live=False, opened=False):
         """Write phrases at the cursor. Without one it only looks whether that is possible.
 
         `how`: "heard" makes sentences of it, "typed" takes the words as they are, "spelled" are ready characters, "glue" goes on with a word.
         `place`: the field to go to first, in the user's words.
+        `live`: the words come one after the other, while they are being said. `opened`: into what was opened for it just now.
         `like`: with a capital if the selected word has one, and without a full stop if it has none. `end`: go to the end of the text first."""
-        win = self.front()
+        win = self.opened() if opened else self.front()
         if place:
             win = self.go_to(win, place)
         elif look:
@@ -470,12 +552,16 @@ class Hands(steps.Hands):
             if not out.strip():
                 self.refuse("one_line", "this field has only one line")
             out = re.sub(r"\s*\n\s*", " ", out)
-        if was.after[:1].isalnum() and out and how != "glue":
+        if live:
+            self.step("write")
+            out = self.follow(win, was, how, names)
+        elif was.after[:1].isalnum() and out and how != "glue":
             out = (out[:-1] if out.endswith(".") and was.after.islower() else out).rstrip(" ") + " "
         if not out:
-            return dict(status="done", summary="Ready.")
-        self.step("write")
-        self.put(win, out, (VK_RETURN,) if win.exe in PAGES else (0x10, VK_RETURN))
+            return dict(status="done", summary="Ready.", empty=True)
+        if not live:
+            self.step("write")
+            self.put(win, out, (VK_RETURN,) if win.exe in PAGES else (0x10, VK_RETURN))
         size = max(400, 2 * len(out))
         if was.before is None:
             now = self.settled(win, lambda now: steps.plain(_plain(out)) in steps.plain(_plain(now.text)), whole=True)

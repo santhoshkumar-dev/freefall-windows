@@ -8,6 +8,7 @@ import time
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 
+from ffdrive import indic_ear
 from ffdrive.mind import STOP, agreed, bare, refused
 from . import colours, signin
 from .common import Voiced
@@ -45,6 +46,10 @@ PROVED = ("voice_rate", "voice_volume", "pause")       # without them nobody may
 WITH_WINDOWS = re.compile(r"(?:start|open)(?: yourself| by yourself| automatically)? (?:with windows|with the (?:pc|computer)|when i sign in|at (?:login|sign ?in)|when windows starts)|start (?:by yourself|automatically)")
 SETTINGS = {"freefall settings", "open freefall settings", "open the freefall settings", "show freefall settings", "open settings of freefall", "open your settings", "show your settings", "your settings"}
 SIGN_IN = re.compile(r"check (?:my |the )?(?:sign ?in|login|log in)|can i (?:sign|log) in (?:by voice|without (?:my )?hands)")
+# Changing the ear by voice, in either language
+SPEAK = [(re.compile(pattern, re.I), value) for pattern, value in (
+    (r"(?:please )?(?:switch to|change to|use|speak|listen (?:to|in)|understand|i (?:want to )?speak) tamil(?: and english| mode)?|tamil(?: and english)?(?: mode)?(?: on)?", "tamil"),
+    (r"(?:please )?(?:switch to|change to|use|speak|listen (?:to|in)|understand) (?:only )?english(?: only| mode)?|only english|english only|english mode|(?:english|ஆங்கிலம்)க்கு மாறு(?:ங்க)?", "english"))]
 ALL = {"show all commands", "all commands", "show the whole list", "show the list", "list all commands", "show everything i can say"}
 
 EXAMPLES = {"browser": ("Search the web for train times", "Read this page", "Scroll down", "Go back", "Open a new tab"),
@@ -147,6 +152,13 @@ class Setup:
             self.tell("Good, I leave it like this.")
         elif self.old and (key in UNDO or free and refused(key)):
             self.undo("Okay, it is as it was before.")
+        elif (speech := next((value for way, value in SPEAK if way.fullmatch(key)), "")):
+            if speech == "tamil" and not indic_ear.there():
+                self.tell("The speech model for Tamil is not on this PC yet. Somebody has to run tools\\get_tamil.py once.")
+                return True
+            from .settings import update
+            update(d, "speech", speech)
+            self.tell("I understand Tamil and English now. தமிழ்ல பேசலாம்." if speech == "tamil" else "I listen to English now.")
         elif self.tuned(key):
             pass
         elif BEGIN.fullmatch(key):

@@ -38,6 +38,7 @@ DEFAULTS = {
     "ask_first": False,         # a question before everything that sends, pays or deletes. Off: what the user asked for is done at once
     "computer_tool": True,      # the model may also answer with its own computer tool. What it does with that goes through the same checks
     "open_line": True,          # questions go over a line that stays open, and the answer comes word by word. False: one HTTPS request for each
+    "speech": "english",        # what the ear on this PC writes down. "tamil": Tamil and English, also in one sentence
     "head_start": True,         # “open YouTube and …”: it is opened while the rest of the sentence is still being said
     "reader": "",               # another model of the same provider that reads long pages, such as a cheaper one. "": the same one does it
     "picture_always": False,    # the picture of the window goes along when the list of its controls says too little, or the model asks for it. True: each time
@@ -127,7 +128,8 @@ class Runtime(QWidget):
         from .setup import Setup
         self.setup=Setup(self)      # the first start by voice while `on`, and the phrases for settings
         self.reach=Reach(self)
-        self.ears=[self.own,self.setup,Remember(self),Dictation(self),self.reach]     # who gets a phrase before the plan does, in this order: see `mine`
+        self.writer=Dictation(self)
+        self.ears=[self.own,self.setup,Remember(self),self.writer,self.reach]     # who gets a phrase before the plan does, in this order: see `mine`
         from .private import Private
         self.private=Private(self)  # takes phrases that must be shown, kept and sent nowhere: passwords, codes
         self.ears.insert(1,self.private)

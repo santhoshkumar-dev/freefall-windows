@@ -217,6 +217,70 @@ class Hands(unittest.TestCase):
         out = self.write("I will come", "Tomorrow.", "Is that okay?")
         self.assertEqual((self.field.text, out["status"]), ("Dear Asha,\nI will come tomorrow. Is that okay?", "done"))
 
+    def live(self, *told, **more):
+        """Words that come while they are being said: texts, the last one is all of the phrase. "|" at the end: they pause. -> what stood there after each"""
+        seen, left = [], [*(dict(text=t.rstrip("|"), paused=t.endswith("|")) for t in told[:-1]), dict(text=told[-1], final=True)]
+
+        def word(name):
+            seen.append(self.field.text)
+            return left.pop(0) if left else None
+        self.hands.word = word
+        return self.hands.run("dictate", "", text=[], live=True, **more), seen[1:]
+
+    def test_words_appear_while_they_are_said(self):
+        self.use("Dear Asha,\n")
+        out, seen = self.live("I will.", "I will come to.", "I will come to Morrow at.", "I will come tomorrow at nine.|", "I will come tomorrow at nine because.", "I will come tomorrow at nine because I can.")
+        self.assertEqual([one.split("\n")[1] for one in seen], ["I", "I will come", "I will come to Morrow", "I will come tomorrow at nine", "I will come tomorrow at nine"])
+        self.assertEqual((self.field.text, out["status"]), ("Dear Asha,\nI will come tomorrow at nine because I can.", "done"))
+        self.assertEqual(self.edit("scratch", n=out["n"], sum=out["sum"])["status"], "done")
+        self.assertEqual(self.field.text, "Dear Asha,\n")
+
+    def test_the_end_is_the_same_as_written_at_once(self):
+        for before, heard, want in WRITTEN + [(b, h, w) for b, h, w in TYPED]:
+            how = "typed" if (before, heard, want) in TYPED else "heard"
+            self.use(before)
+            words = heard.split()
+            self.live(*(" ".join(words[:n]) for n in range(1, len(words) + 1)), heard, how=how)
+            self.assertEqual(self.field.text, before + want, heard)
+
+    def test_marks_and_commands_do_not_flash_up(self):
+        self.use()
+        _, seen = self.live("Dear Asha new.", "Dear Asha new line.", "Dear Asha new line how are.", "Dear Asha new line how are you stop.|", "Dear Asha, new line, how are you?")
+        self.assertEqual(seen, ["Dear Asha", "Dear Asha", "Dear Asha\nHow", "Dear Asha\nHow are you"])
+
+    def test_what_was_no_text_after_all_is_taken_back(self):
+        self.use("Hello.")
+        out, seen = self.live("send it to.", "")
+        self.assertEqual((seen, self.field.text, out["status"], out["empty"]), (["Hello. Send it"], "Hello.", "done", True))
+
+    def test_what_the_app_has_changed_is_not_erased(self):
+        self.use("")
+        left = [dict(text="teh cat sat"), None, dict(text="the dog", final=True)]
+
+        def word(name):
+            if left[0] is None:
+                self.field.text, self.field.start, self.field.end = "The cat", 7, 7         # its own correction
+            return left.pop(0)
+        self.hands.word = word
+        out = self.hands.run("dictate", "", text=[], live=True)
+        self.assertEqual((self.field.text, out["status"]), ("The cat", "unverified"))
+
+    def test_a_field_that_cannot_be_read_gets_the_words_at_the_end(self):
+        self.use("Hello", kind="unread")
+        out, seen = self.live("my dear.", "my dear friend.")
+        self.assertEqual((seen, self.field.text), (["Hello"], "Hello my dear friend."))
+
+    def test_a_password_field_stays_empty_while_somebody_speaks(self):
+        self.use(kind="secret")
+        out, _ = self.live("hello there.", "hello there you.")
+        self.assertEqual((out["reason"], self.field.text), ("secret", ""))
+
+    def test_an_ear_that_falls_silent(self):
+        self.use()
+        with patch.object(dictate, "SILENT", .05):
+            self.hands.word = lambda name, left=[dict(text="good morning to")]: left.pop() if left else None
+            self.assertEqual((self.hands.run("dictate", "", text=[], live=True)["status"], self.field.text), ("done", "Good morning to"))
+
     def test_nothing_that_was_written_is_in_a_report(self):
         self.use("Marker words stand here")
         out = [self.write("Secret marker"), self.edit("replace", "marker", "beacon"), self.edit("select", "beacon"), self.edit("replace", "nowhere", "marker")]

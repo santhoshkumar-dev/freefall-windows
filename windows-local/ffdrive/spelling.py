@@ -36,7 +36,7 @@ def characters(heard):
     text = re.sub(r"\b([a-z])\s*(?:(?:as|is) (?:in|an?)|for|like)\s+\1[a-z]+\b", r"\1", text, flags=re.I)        # "A as in apple", also written "A is an apple"
     if money := re.search(r"[$€£]\s?\d", text):
         return "", [money[0]]           # "four, dollar sign" is written "$4": the order is lost
-    raw = re.findall(rf"[^\W\d_]+(?:'[^\W\d_]+)?|\d|[{SIGNS}]", text)
+    raw = re.findall(rf"(?:[^\W\d_]|[\u0b80-\u0be5])+(?:'[^\W\d_]+)?|\d|[{SIGNS}]", text)
     parts = [part.casefold() for part in raw]
     out, unknown, n, big, times = [], [], 0, False, 1
     while n < len(parts):

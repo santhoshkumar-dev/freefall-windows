@@ -1871,7 +1871,7 @@ def standby():
     def hurried():
         """Whether that task has more to do than only to open something."""
         task = waiting()
-        return bool(task and not mind.only_opens(dict(zip(task["args"], task["args"][1:])).get("--text", "")))
+        return bool(task and "--step" not in task["args"] and not mind.only_opens(dict(zip(task["args"], task["args"][1:])).get("--text", "")))
     while order := orders.get():
         if "start" in order:                # they are still speaking, and it is clear already what is to be opened
             eyes.begin(order["own"], order["start"], order["said"], hurried)
@@ -1997,6 +1997,8 @@ def main() -> int:
                 hands = maker(emit, ctl.stop.is_set, ui_pid=args.ui_pid, focus_hwnd=args.focus_hwnd,
                                     named_apps=order.get("apps", ()))
                 WA.under_small(args.ui_pid)
+                if eyes.STARTED and (front := wu.foreground()) and front.pid != args.ui_pid:
+                    hands.focus_hwnd = front.hwnd       # it was opened for this a moment ago
                 hands.flight = ctl.flight
                 hands.word = lambda name: ctl.replies.pop(name, None)       # what the user says while it runs
                 hands.confirm = ctl.permit

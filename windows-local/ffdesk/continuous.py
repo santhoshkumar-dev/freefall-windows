@@ -177,7 +177,7 @@ class Continuous(QObject):
 
     def how(self):
         """What the worker is told when it starts."""
-        return [str(os.getpid()),"--words",str(memory.WORDS),"--pause",str(self.pace())]+["--processor"]*self.slow if self.engine=="local" else []
+        return [str(os.getpid()),"--words",str(memory.WORDS),"--pause",str(self.pace())]+["--language","tamil"]*(self.d.s.get("speech")=="tamil")+["--processor"]*self.slow if self.engine=="local" else []
 
     def pace(self):
         """Seconds of silence that end a phrase, by the settings. 0: as Freefall thinks best."""
@@ -430,6 +430,7 @@ class Continuous(QObject):
             self.watch.start()          # a worker that hangs never says what it heard
         elif kind=="nothing":
             d.plan.heed(False)
+            d.writer.settle()
             self.rest()
             self.watch.stop()
             self.quiet_since=0.0
@@ -480,6 +481,7 @@ class Continuous(QObject):
                 d.pill.say(self.fit(text),"hearing")
                 if not self.first:
                     d.plan.begin(text,paused=event.get("paused") is True)
+                    d.writer.partial(text,event.get("paused") is True)
         elif kind=="final" and text:
             self.failures=self.late=0
             self.unheard.clear()
@@ -492,6 +494,7 @@ class Continuous(QObject):
             finally:
                 self.began=0.0
                 d.plan.heed(False)
+                d.writer.settle()
 
     def fit(self,text):
         """What the panel may show of it. Somebody else may be looking."""

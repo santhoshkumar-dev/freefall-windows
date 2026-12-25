@@ -16,7 +16,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from ffdrive.mind import HOLD, QUIET, STOP, bare, quick, tidy
+from ffdrive.mind import FOLLOW, HOLD, QUIET, STOP, after_opening, bare, quick, tidy
+from ffdrive import indic_ear, tamil
 from ffdrive.qwen_ear import Qwen, own_words
 
 FRAME = 3200        # 100 ms of 16 kHz mono PCM
@@ -51,14 +52,24 @@ def loudness(frame):
 def unfinished(text):
     """The sentence cannot end here, so a pause is only a pause."""
     text = text.strip()
+    if tamil.GOES_ON.search(text):
+        return True
     if text[-1:] in ".!?" and not text.endswith("..."):
         return False
     return text.endswith((",", "...", "…", "-", ":")) or bool(re.search(
         r"\b(?:and|then|also|the|a|an|to|of|with|for|or|but|about|from|my|your|into|because|that|is|are|called|named|saying)$", text, re.I))
 
 
+TYPES = re.compile(r"\W*(?:(?:please|and|then|now)\W+)*(?:type|(?:start|begin) (?:the )?dictat\w+)\b", re.I)
+WRITES = 600.0      # seconds after the last phrase in which dictation is taken to be still on
+
+
 def hurries(phrase):
-    """They begin with "open …": what that is should be known as soon as possible."""
+    """They begin with "open …": what that is should be known as soon as possible. And what is to be typed appears while they say it."""
+    if tamil.TAMIL.search(phrase.text):
+        return True             # what they want comes last there: “Notepad open பண்ணி …”
+    if TYPES.match(phrase.text) or TYPES.match(after_opening(phrase.text)):
+        return True
     return len(phrase.frames) < 40 and bool(re.match(r"(?:opens?|launch|start|go to|switch to|bring up)\b(?!.*\b(?:and|then)\b)", tidy(phrase.text), re.I))
 
 
@@ -141,6 +152,7 @@ class Ear:
         self.detector, self.notify, self.names, self.pause = detector, notify, names, pause
         self.lead, self.todo = deque(maxlen=LEAD), deque()
         self.now, self.busy, self.over, self.took = None, False, False, 0.0
+        self.writes = 0.0                   # until when every word is written down, as far as can be told from here
         self.usual = deque(maxlen=7)        # how loud the user has been: (when, level)
         self.news = threading.Condition()
 
@@ -197,7 +209,7 @@ class Ear:
         for phrase in self.todo:
             if phrase.ended:
                 return phrase
-            peek, ease = HURRY if hurries(phrase) else (PEEK, EASE)
+            peek, ease = HURRY if time.monotonic() < self.writes or hurries(phrase) else (PEEK, EASE)
             if phrase.voiced > phrase.seen and phrase.voiced >= SHORTEST and (
                     phrase.quiet >= LOOK or len(phrase.frames) - phrase.looked >= max(peek, self.took * ease)):
                 return phrase
@@ -244,6 +256,10 @@ class Ear:
             self.notify("faint")
         elif meant(phrase.text, phrase.sure):
             self.usual.append((time.monotonic(), phrase.level))
+            if re.search(r"\b(?:stop|end|finish|quit) (?:the )?dictat", tamil.plain(phrase.text), re.I) or bare(phrase.text) in STOP:
+                self.writes = 0.0
+            elif time.monotonic() < self.writes or FOLLOW.match(tamil.plain(after_opening(phrase.text) or phrase.text)) or re.search(r"\b(?:start|begin) (?:the )?dictat", tamil.plain(phrase.text), re.I):
+                self.writes = time.monotonic() + WRITES
             self.notify("final", text=phrase.text)
         else:
             self.notify("nothing")
@@ -286,7 +302,10 @@ def main():
     beating = threading.Thread(target=beat, daemon=True)
     beating.start()
     try:
-        model = Qwen("--processor" in sys.argv)
+        both = options.get("--language") == "tamil"         # Tamil and English in one sentence
+        model = (indic_ear.Indic if both and indic_ear.there() else Qwen)("--processor" in sys.argv)
+        if both and not indic_ear.there():
+            emit("notice", text="The speech model for Tamil is missing, so I understand only English.")
         model.words = options.get("--words", "")
         from ffdesk.silero import Silero
         ear = Ear(Silero(), emit, (lambda: on_screen(own)) if own else lambda: (), frames_of(options.get("--pause", "")))

@@ -6,12 +6,13 @@ label says only “dictation” or “editing”: no text reaches the plan's his
 import re
 import time
 from difflib import get_close_matches
+from types import SimpleNamespace
 
 from PySide6.QtCore import QTimer
 
-from ffdrive import spelling
+from ffdrive import spelling, tamil
 from ffdrive.dictate import written
-from ffdrive.mind import GO, NUMBERS, bare
+from ffdrive.mind import FOLLOW, GO, NUMBERS, after_opening, bare
 from .own import NAME, SLEEP
 
 LABEL, EDIT = "Dictation", "Editing"
@@ -29,6 +30,29 @@ PLACES = {"first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5, "won": 1
 LEAVE = {"no", "nope", "none", "neither", "none of them", "none of these", "leave it", "nothing", "dont", "no thanks"}
 SPELL = {"spell it", "spell that", "let me spell it", "let me spell that", "ill spell it", "i will spell it", "spell"}
 HOW = "Say it like this: capital mike, alpha, romeo, seven."
+
+
+# A phrase that begins like this may become a command. It is not written before that is clear.
+COMMANDS = {"stop", "end", "finish", "quit", "select", "correct", "replace", "delete", "undo", "redo", "scratch", "spell", "dictation", "start", "begin", "take"}
+ENDS = re.compile(r"[\s,.;]*\b(?:please )?(?:stop|end|finish|quit)(?: the)?(?: dicta\w*)?\W*$|[\s,.;]*\bscratch(?: that)?\W*$", re.I)
+ARTICLES = {"a", "an", "the", "my", "some", "another"}
+POINTS = {"what", "whatever", "everything", "every", "all", "exactly", "as", "while", "when", "it", "that", "this", "something", "down", "out", "here", "there"}
+
+
+def undecided(words):
+    """Whether “type …” may still turn into a task, such as “type a letter to my landlord”, or into “type what I am saying”."""
+    if TASK.match(words) or FOLLOW.match("type " + words):
+        return True
+    known = bare(words).split()[:-1]        # the last word may be only half of one
+    return len(known) < (5 if known[:1] and known[0] in ARTICLES | POINTS else 1)
+
+
+def said(words):
+    """The ear likes to put what follows on “type” into quotation marks. Nobody has said these."""
+    words = words.strip()
+    if words[:1] not in ("\"", "“") or re.search(r"[\"“”]", words[1:].rstrip(" .\"”")):
+        return words
+    return re.sub(r"[\"”](\W*)$", r"\1", words[1:]).strip()
 
 
 def vocabulary():
@@ -87,6 +111,7 @@ class Dictation:
         self.question, self.asked = None, 0.0       # what the next phrase answers, and since when
         self.picked = self.back = False             # words are selected; writing goes on at the end after that
         self.word, self.spelled = "", 0.0           # a word that was spelled, and when, as long as more letters may come
+        self.flow = None                            # the phrase that is being written while it is said
         self.unsure = False                         # the user knows that this field cannot be checked
 
     # ---- hearing
@@ -100,17 +125,42 @@ class Dictation:
         d, called = self.d, NAME.match(text)
         if called:
             text = text[called.end():].strip()      # with the name it is a command, also while dictating
+        if (order := tamil.plain(text)) != text and (not self.on or called or END.fullmatch(order) or START.fullmatch(order) or wish(order, bare(order))):
+            text = order                            # the English command. What is only written down stays as it was said
         on, key = self.on and not called, bare(text)
         if d.plan.hold and self.step and self.step.state == "todo":
             self.step.state, self.step = "skipped", None        # somebody used the keyboard meanwhile. Nothing is written twice
+            begun, self.flow = self.flow, None
             d.plan.hold = d.plan.hold if d.plan.todo else ""
             if key in GO and not d.plan.hold:
                 d.say("Go on." if self.on else "Please say it once more.")
                 return self.next()
+            if begun:
+                return True                         # a part of this phrase stands there already
+        if self.flow and self.flow.lost:
+            lost, opened, self.flow = self.flow.lost, self.flow.opened, None
+            if lost.get("status") == "done":
+                return True                         # it stands there already
+            if lost.get("reason") not in ("no_field", "secret"):
+                self.not_written(lost)
+                return True
+            if opened:
+                return False                        # there is no page to write on: somebody has to look at it
         if not text or key in GO and d.plan.hold:
             return False
         if begin := START.fullmatch(text):
             return self.start(begin[1])
+        if not self.on and d.plan.enabled() and not d.pending_q:
+            rest = after_opening(text)
+            follow, typed = FOLLOW.fullmatch(rest or text), TYPE.fullmatch(rest)
+            if rest and (follow or typed and not TASK.match(typed[1])):
+                d.plan.begin(text, True)            # it is open already, or is opened now
+                if not d.plan.opening and follow:
+                    d.plan.see(text[:len(text) - len(rest)].rstrip(" ,.;").removesuffix("then").rstrip().removesuffix("and").rstrip(" ,.;"))      # nothing that is known by name: the model finds it, and writing begins after that
+                if d.plan.opening and typed and not follow:
+                    return self.write(said(typed[1]), "typed", text)
+            if follow:
+                return self.start(follow[1] or "", opened=bool(rest and d.plan.opening))
         if not self.on and (into := INTO.fullmatch(text)) and re.match(r"\W*(?:\w+ ){0,3}write|.*\bdown\b", text, re.I) and d.plan.enabled():
             return self.start("", into["place"] or "")
         if d.pending_q or on and d.plan.asked:
@@ -138,16 +188,88 @@ class Dictation:
         if (m := re.fullmatch(r"\W*spell (.+)", text, re.I | re.S)) and (chars := spelled(m[1])):
             return self.write_spelled(chars)
         if not self.on and (m := TYPE.fullmatch(text)) and not TASK.match(m[1]):
-            words = m[1].strip()
-            return self.write(words[1:-1] if words[0] in "\"“" and words[-1] in "\"”" else words, "typed")
+            return self.write(said(m[1]), "typed")
         return self.write(text) if on else False
 
     def recent(self):
         """There is something of ours that “that” can mean."""
         return self.picked or bool(self.last) and time.monotonic() - self.last[-1]["at"] < 120
 
+    # ---- while it is being said
+    def partial(self, text, paused=False):
+        """The first words of a phrase are there, and more will come. What is to be written appears already."""
+        d, flow = self.d, self.flow
+        if flow and not flow.lost and flow.step and flow.step.state not in ("todo", "active"):
+            flow = self.flow = None
+        if flow and (flow.ended or flow.lost) or not (got := self.typing(text)):
+            return
+        words, how, opened = got
+        if not flow:
+            if not d.s.get("head_start", True) or self.step or self.waiting or not d.plan.enabled() or d.plan.busy or d.task or d.confirmation or d.own.question \
+                    or d.private and (d.private.on or d.private.about_to()):
+                return
+            flow = self.flow = SimpleNamespace(opened=opened, ended=False, lost=None, step=None, said="")
+            end, self.back = self.back, False
+            self.order("dictate", self.flowed, self.dried, text=[], how=how, live=True, look=how == "typed" and not opened, opened=opened, end=end)
+            flow.step = self.step
+        if self.flow is flow and not flow.lost:
+            d.send(dict(cmd="reply", id="words", text=words, paused=paused))
+
+    def typing(self, text):
+        """(the words to write, how, whether into what was opened just now), or None: this is something else, or not clear yet."""
+        plan = self.d.plan
+        if self.question or self.picked or self.spelled and time.monotonic() - self.spelled < 15 or NAME.match(text) or plan.hold or plan.asked or plan.more or self.d.pending_q:
+            return None
+        order = tamil.plain(text)
+        if self.on:
+            if order != text:
+                return None                         # a short phrase in Tamil that may be a command
+            key = bare(text)
+            if key.split()[:1] and key.split()[0] in COMMANDS and len(key.split()) < 6 or wish(text, key):
+                return None
+            return (words, "heard", False) if (words := ENDS.sub("", text)).strip() else None
+        rest = after_opening(text) if plan.opening else ""
+        found = TYPE.fullmatch(tamil.plain(rest) if rest else order)
+        return (said(found[1]), "typed", bool(rest)) if found and not undecided(said(found[1])) else None
+
+    def close(self, text):
+        """The phrase is over: now exactly this is to stand there. "": nothing of it."""
+        self.flow.ended = True
+        self.d.send(dict(cmd="reply", id="words", text=text, final=True))
+        return True
+
+    def settle(self):
+        """The phrase is over, and it was no text after all: what was begun is taken back."""
+        if self.flow and self.flow.lost:
+            self.flow = None
+        elif self.flow and not self.flow.ended:
+            self.close("")
+
+    def flowed(self, outcome):
+        if self.flow and not self.flow.ended:
+            self.flow.lost = outcome        # the last words come later
+        else:
+            self.flow = None
+        if not outcome.get("empty"):
+            self.wrote(outcome)
+
+    def dried(self, outcome):
+        flow = self.flow
+        if flow and not flow.ended:
+            flow.lost = outcome
+            return
+        self.flow = None
+        self.unopened(outcome, flow.said if flow else "")
+
+    def unopened(self, outcome, said):
+        """`said`: the whole sentence, when something was opened for it. Without a page to write on, somebody has to look at the screen."""
+        if said and outcome.get("reason") == "no_field":
+            QTimer.singleShot(0, lambda: self.d.plan.see(said))
+        else:
+            self.not_written(outcome)
+
     # ---- the mode
-    def start(self, words, place=""):
+    def start(self, words, place="", opened=False):
         d = self.d
         if not d.plan.enabled():
             d.say("I can only write in drive mode. Say “drive mode” first.")
@@ -157,7 +279,7 @@ class Dictation:
         if not self.on:
             self.on, self.question, self.unsure, d.plan.asked = True, None, False, ""
             d.reach.hide()                              # else “two” would be a click
-            self.waiting.append(lambda: self.order("dictate", self.ready, self.not_written, text=[], **(dict(place=place) if place else {})))
+            self.waiting.append(lambda: self.order("dictate", self.ready, self.not_written, text=[], **(dict(place=place) if place else dict(opened=True) if opened else {})))
             if d.plan.busy and not self.step:
                 d.say("I will write as soon as the other task is done.")
             self.show()
@@ -181,6 +303,7 @@ class Dictation:
     def stop(self):
         """“Stop”, or something went wrong: what was not written yet is dropped."""
         was, self.on, self.question, self.step, self.word, self.spelled = self.on, False, None, None, "", 0.0
+        self.flow = None
         self.waiting.clear()
         if was:
             self.show()
@@ -217,8 +340,11 @@ class Dictation:
             self.waiting.pop(0)()
         return True
 
-    def write(self, text, how="heard"):
-        """Write it now, or together with what waits already."""
+    def write(self, text, how="heard", opened=""):
+        """Write it now, or together with what waits already. `opened`: the whole sentence, when it goes into what it has opened itself."""
+        if self.flow and not self.flow.ended and how in ("heard", "typed"):
+            self.flow.said, self.spelled = opened, 0.0
+            return self.close(text)
         if not self.waiting and self.paused():
             return True
         if how in ("heard", "typed"):
@@ -230,7 +356,7 @@ class Dictation:
         def go():
             picked, end = self.picked, self.back and not self.picked and how != "glue"
             self.picked, self.back = False, self.back and not end
-            self.order("dictate", self.wrote, self.not_written, text=texts, how=how, look=how == "typed", like=picked, end=end)
+            self.order("dictate", self.wrote, lambda outcome: self.unopened(outcome, opened), text=texts, how=how, look=how == "typed" and not opened, like=picked, end=end, **(dict(opened=True) if opened else {}))
         texts = [text]
         if how == "heard":
             go.texts = texts

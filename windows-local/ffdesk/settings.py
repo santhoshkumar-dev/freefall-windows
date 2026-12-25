@@ -7,7 +7,7 @@ import winreg
 from PySide6.QtCore import QTimer, Qt
 from PySide6.QtWidgets import QApplication, QButtonGroup, QWidget
 
-from ffdrive import memory
+from ffdrive import indic_ear, memory
 
 from . import colours, plans
 from .brain import Brain
@@ -68,7 +68,7 @@ def update(d, key, value):
         d.theme.choose(value)
     if key in ("voice_replies", "caption_size") and d.setup:
         d.setup.wear()
-    if key == "pause":
+    if key in ("pause", "speech"):
         d.listener.again()
     if key in ("private", "allow_drive", "gemini_auto_drive", "redact_typing") or key.endswith("_direct_tasks"):
         d.pending_q = None
@@ -228,11 +228,15 @@ class Settings(Sheet):
 
     def page_voice(self, put):
         d, s, t = self.d, self.d.s, self.theme
+        both = indic_ear.there()
         put(Group(t, Row("Microphone on and off", "", Recorder(d)),
+                  Row("I speak", "Tamil and English work in one sentence." if both else "Tamil needs its speech model first, 1.4 GB. Run tools\\get_tamil.py once.", Pick(t, "I speak", ["English", "Tamil + English"], int(s.get("speech") == "tamil"), lambda n: update(d, "speech", ["english", "tamil"][n]))),
                   Row("How long I may pause", "Freefall waits this long before it answers.", Pick(t, "How long I may pause", ["Short", "Normal", "Long"], nearest(PAUSES, s.get("pause")), lambda n: update(d, "pause", PAUSES[n]))),
                   switch(d, "head_start", "Begin while I am still speaking", "“Open YouTube and …”: it opens before you have finished.", True),
                   switch(d, "voice_replies", "Read the answers aloud", "Otherwise they are only shown.")))
         put(words("Your voice stays on this PC. A speech model on your graphics card writes down what you say, and only the words go on.", "small"))
+        if both:                # its license wants this where the user sees it
+            put(words("Tamil: Built with Indic-Transcribe-Flex from Bodhan AI / AI4Bharat.", "small"))
 
     def page_safety(self, put):
         d, s, t = self.d, self.d.s, self.theme

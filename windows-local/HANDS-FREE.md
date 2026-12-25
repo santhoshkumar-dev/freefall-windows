@@ -46,6 +46,18 @@ Freefall sees the window in front of you, so you can speak about what is there: 
 
 "Write these points on my screen" works in every window, also in a chat with another assistant. A long text gets a dark card of its own. "Erase that" takes it away.
 You can also give it a job: "play this game by yourself", "go through all of them". It goes on until the job is done or you say stop.
+You can speak Tamil, and mix Tamil and English in one sentence. Choose it in Settings → Voice → "I speak", or say "switch to Tamil" and "switch to English". Speak as you like. These go at once, without the AI:
+
+| Say | |
+|---|---|
+| Notepad open பண்ணு · YouTube திற | Opens it. "YouTube open பண்ணி …" opens while you say the rest. |
+| Notepad open பண்ணி நான் சொல்றதை type பண்ணு | Writes everything you say, until "dictation நிறுத்து". |
+| நிறுத்து · இரு · தொடரு | Stop, wait, go on. |
+| சரி · ஆமா · வேண்டாம் | Yes and no. |
+| கீழே scroll பண்ணு · மேலே போ | Scrolls. |
+| sound கூட்டு · sound குறை · அடுத்த பாட்டு | The sound and the player. |
+| இதை மூடு · பின்னாடி போ · undo பண்ணு | Closes, goes back, takes back. |
+
 When a sentence begins with "open YouTube Music and …", that opens while you are still saying the rest. You can switch this off in Settings → Voice → "Begin while I am still speaking".
 
 While it works you can go on talking. It holds still while you speak, and does what you said last.
@@ -107,6 +119,8 @@ Against another person on the internet, help from a program is against the rules
 | type hello Asha | Writes just that. |
 | write this into my note: … | Writes it into the field with that name. |
 | start dictation … stop dictation | Writes everything you say. |
+| open Notepad and type what I am saying | Opens it and writes everything you say, while you say it. |
+| open Notepad and type … | The same for this one sentence. |
 | new line, new paragraph, comma, full stop | While you dictate. |
 | scratch that | Removes the last phrase. |
 | replace tea with milk | Changes a word. |

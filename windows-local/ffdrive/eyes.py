@@ -247,7 +247,7 @@ class Eyes(Agent):
         """What was opened while the user was still speaking belongs to this task. When they want something played or looked for there, the search
         of that site comes up at once as well. What to take from it is decided by who sees it."""
         global STARTED
-        from . import launcher as L, onpage, winutil as wu
+        from . import launcher as L, onpage, tamil, winutil as wu
         from .media import address
         from .router import _Unexpected
         started, STARTED = STARTED, None
@@ -257,7 +257,7 @@ class Eyes(Agent):
         self.patient, self.good = True, 1
         self.emit("trace", stage="headstart", code="opened")
         self.story.append(f"open {name}: {what}. That was done while the user was still speaking. Do not open it again")
-        words = self.task.partition("\n")[0]
+        words = tamil.plain(self.task.partition("\n")[0])
         song = onpage.wish(words)
         looks = LOOKS_FOR.search(words)
         wanted = song.title if song and song.title and not song.here else looks[1] if looks and not re.search(r"\b(?:and|then)\b", looks[1], re.I) else ""
