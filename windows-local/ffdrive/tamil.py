@@ -77,7 +77,7 @@ _WHOSE = r"(?:(?:என்|என்னோட|என்னுடைய|எங்
 _KIND = r"(?P<kind>(?:(?:gmail|google|bank|wi-?fi|facebook|instagram|windows|laptop|pc|new|login|email|mail)[-\s]+)*(?:pass ?(?:word|code|phrase)|pin(?: number| code)?|otp|one[- ]time password|(?:verification |security )?code|cvv|card number|user ?name))"
 _IS = r"(?:[-\s]?ஐ|[-\s]?அ)?(?P<is>(?:[\s,:]+(?:வந்து|வந்துட்டு|என்னன்னா|என்னனா|இதுதான்|இதான்|இது|தான்|is|ஆனது))*)[\s,:]+"
 _PUT = r"(?P<put>(?:[-\s]?(?:ன்னு|னு)|\s+என்று)?\s+(?:(?:type|enter|டைப்) " + DO + r"|போடு(?:ங்க|ங்கள்)?|எழுது(?:ங்க|ங்கள்)?))?"
-_SECRET = re.compile(rf"(?P<whose>{_WHOSE}){_KIND}{_IS}(?P<text>.+?){_PUT}", re.I | re.S)
+_SECRET = re.compile(rf"(?P<lead>(?:\S+\s+){{0,5}}?)(?P<whose>{_WHOSE}){_KIND}{_IS}(?P<text>.+?){_PUT}", re.I | re.S)
 _ASKS = re.compile(r"என்ன|எப்படி|எங்க|மற|மாத்த|மாற்ற|தெரிய|தேடு|வேணும்|வேண்டும்|காட்டு|சொல்லு|இல்ல|" + DO)
 
 
@@ -87,7 +87,7 @@ def secret(text):
         return text
     if _ASKS.search(m["text"]) or not (m["whose"] or m["is"] or m["put"] or re.search(r"\d", m["text"])) or len(m["text"].split()) > 12:
         return text                         # “password மறந்துட்டேன்”: somebody needs help with it
-    if TAMIL.search(m["text"]) and not m["is"].strip():
+    if (TAMIL.search(m["text"]) or m["lead"] and not re.search(r"\d", m["text"])) and not m["is"].strip():
         return text
     return f'my {m["kind"]} is {m["text"]}'
 

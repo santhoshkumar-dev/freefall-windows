@@ -60,7 +60,7 @@ sys.stdout = sys.stderr  # stray prints from the library never corrupt the event
 
 _run_log = None  # open file when --log-runs: one JSONL file per task in logs\runs (local only, no screenshots)
 RUN_LOG_DIR = Path(__file__).resolve().parent.parent / "logs" / "runs"
-RUN_LOG_KEEP = 300
+RUN_LOG_KEEP = 1500
 
 
 def open_run_log(mode: str) -> Path | None:

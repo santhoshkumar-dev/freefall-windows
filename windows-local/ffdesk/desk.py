@@ -264,6 +264,7 @@ class Desk(Runtime):
             if ev == "confirm":
                 self.send(dict(cmd="confirm", id=e.get("id"), ok=False))
             return
+        self.journal.event(e)
         if way := self.WAYS.get(ev):
             who, how = way
             return getattr(getattr(self, who) if who else self, how)(e)

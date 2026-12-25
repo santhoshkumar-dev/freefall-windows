@@ -562,8 +562,10 @@ class Client:
             guide = {"type": "input_text", "text": instruction, **(mark if len(instruction) > 4000 else {})}
             talk = [dict(one) for one in before]
             if sum(len(said) for _, said in history) > 3000:        # what was said before comes again with every question
-                last = next((one for one in reversed(talk) if one["role"] == "user"), talk[-1])
-                last["content"] = [{**last["content"][0], **mark}]
+                # Two marks: up to the older one it was stored with the last question, and is read again for a twentieth of the price. The newer one is for the
+                # next question. With one alone all of it was stored anew each time and never read: 1.4 cent for a question instead of 0.3 (2026-12-25).
+                for one in [one for one in talk if one["role"] == "user"][-2:]:
+                    one["content"] = [{**one["content"][0], **mark}]
             return dict(asked, prompt_cache_options={"mode": "explicit"}, input=[{"role": "developer", "content": [guide]}, *talk, *items])
         sparing = (self.base, model) not in self.unsparing
         try:

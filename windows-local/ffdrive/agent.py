@@ -541,7 +541,7 @@ class Agent(Hands):
 
     def on_here(self, order):
         sums = self.calculator()
-        kind, place = ("field", "the calculator") if sums else self.focused(1.0)
+        kind, place = ("field", "the calculator") if sums else self.focused(0 if self.painted() else 1.0)
         if sums and not re.fullmatch(r"[\d\s.,+*/×÷()=−-]+", order.text):
             self.tell("type: refused, the calculator only takes numbers and signs", False)
             return AGAIN
@@ -550,7 +550,11 @@ class Agent(Hands):
             return AGAIN
         if self.sought and not sums and not SEEKS.search(place):
             return self.only_look("type")
-        good = self.here(order.text) or sums or kind != "field"
+        self.keys = kind not in ("field", "cell", "secret")
+        try:
+            good = self.here(order.text) or sums or kind != "field"
+        finally:
+            self.keys = False
         self.did()
         self.tell(f'type "{order.text[:60]}" where the cursor was' + ("" if good else ": it does not show there"), good)
         return None if good else AGAIN
@@ -1134,6 +1138,10 @@ class Agent(Hands):
             last = now
             time.sleep(.06)
 
+    def painted(self):
+        """Whether the app in front paints its controls by itself, so that Windows knows none of them."""
+        return False
+
     def focused(self, wait=0.0):
         """What has the keyboard: ("field" | "cell" | "button" | "secret" | "", its name)."""
         from . import uia
@@ -1155,7 +1163,7 @@ class Agent(Hands):
         win = self.window()
         self.step("type the text")
         self.put(win, text, (0x10, VK_RETURN))
-        return plain(text).strip() in self.settle(win, text.strip(), 1.0)
+        return self.keys or plain(text).strip() in self.settle(win, text.strip(), 1.0)          # without a field nothing can be read back
 
     def mark(self, win, words):
         from . import uia

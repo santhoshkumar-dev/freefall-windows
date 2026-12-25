@@ -112,7 +112,7 @@ class Written(unittest.TestCase):
 
     def test_passwords_stay_here(self):
         for said, what, text in (("என் password tiger77", "password", "tiger77"), ("என்னோட password வந்து tiger77.", "password", "tiger77"), ("password tiger77 போடு", "password", "tiger77"), ("என் OTP 482913", "code", "482913"),
-                                 ("OTP என்னன்னா 482 913", "code", "482913"), ("என் gmail password வந்து blue sky 42-ன்னு type பண்ணு", "password", "bluesky42"), ("என் PIN 4821", "pin", "4821"), ("என்னோட password வந்து யானை", "password", "யானை")):
+                                 ("OTP என்னன்னா 482 913", "code", "482913"), ("என் gmail password வந்து blue sky 42-ன்னு type பண்ணு", "password", "bluesky42"), ("என் PIN 4821", "pin", "4821"), ("அப்புறம் இங்க என் password வந்து tiger77", "password", "tiger77"), ("இந்த page-ல என்னோட password tiger77", "password", "tiger77"), ("என்னோட password வந்து யானை", "password", "யானை")):
             kept = tamil.secret(said)
             self.assertTrue(withheld(kept) or spoken.secret(kept), (said, kept))
             told = spoken.told(kept)

@@ -28,7 +28,21 @@ class Conversation(unittest.TestCase):
     def test_only_the_newest_screen_is_left(self):
         talk = codex.conversation([dict(type="message", role="developer", content=[dict(type="input_text", text="the guide")]), said("play a song", codex.AROUND + "Time: now", codex.SCREEN + "old list"), call("click Play #1"),
                                    result("Your lines did this: x", codex.SCREEN + "new list")])
-        self.assertEqual(talk, [("user", "play a song\n" + codex.AROUND + "Time: now"), ("assistant", "click Play #1"), ("user", "Your lines did this: x\n" + codex.SCREEN + "new list")])
+        self.assertEqual(talk, [("user", "play a song"), ("assistant", "click Play #1"), ("user", "Your lines did this: x\n" + codex.AROUND + "Time: now\n" + codex.SCREEN + "new list")])
+
+    def test_what_was_said_before_never_changes(self):
+        """Only then it is stored once and read again. When it changes, all of it is paid for once more with every question."""
+        items, before = [dict(type="message", role="developer", content=[dict(type="input_text", text="the guide")])], []
+        for n, one in enumerate((said("play a song", codex.AROUND + "Time: 1", codex.SCREEN + "a"), call("click Play #1"), result("Your lines did this: x", codex.SCREEN + "b"), call("done: It plays."), result("The user has read your answer."),
+                                 dict(type="message", role="assistant", content=[dict(type="output_text", text="It plays.")]), said("louder", codex.AROUND + "Time: 2", codex.SCREEN + "c"), call("volume up"), result("Your lines did this: y", codex.SCREEN + "d"))):
+            items.append(one)
+            if one["type"] == "function_call_output" and len(one["output"]) == 2 or one.get("role") == "user":
+                talk = codex.conversation(items)
+                self.assertEqual(talk[:len(before)], before)
+                self.assertEqual(sum(text.count(codex.SCREEN) + text.count(codex.AROUND) for _, text in talk[:-1]), 0)
+                before = talk[:-1]
+        self.assertIn("Time: 2", talk[-1][1])
+        self.assertNotIn("Time: 1", str(talk))
 
     def test_the_end_of_a_task_and_the_next_one(self):
         talk = codex.conversation([said("one", codex.SCREEN + "a"), call("done: One."), result("The user has read your answer."), dict(type="message", role="assistant", content=[dict(type="output_text", text="One.")]),

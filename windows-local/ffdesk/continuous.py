@@ -429,6 +429,7 @@ class Continuous(QObject):
             self.talking_since,self.quiet_since=0.0,time.monotonic()
             self.watch.start()          # a worker that hangs never says what it heard
         elif kind=="nothing":
+            d.journal.noise("a voice or a sound, and no words in it")
             d.plan.heed(False)
             d.writer.settle()
             self.rest()
@@ -455,6 +456,7 @@ class Continuous(QObject):
                 self.late=0
                 self.use_processor()    # the graphics card does not keep up on this PC
         elif kind=="faint" and not self.asleep:
+            d.journal.noise("words, but much quieter than the user")
             d.plan.heed(False)
             self.rest()
             d.pill.flash("Too quiet. Say “Freefall” first")

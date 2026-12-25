@@ -99,7 +99,7 @@ EARLY = {"app", "site", "search", "wiki", "web", "run"}
 MODIFIERS = ("win", "ctrl", "alt", "shift")
 MARKS = {"plus", "minus", "comma", "period", "slash", "backslash", "semicolon", "quote", "backtick", "bracketleft", "bracketright"}
 KEYS = {"enter", "escape", "tab", "space", "backspace", "delete", "insert", "up", "down", "left", "right", "home", "end",
-        "pageup", "pagedown", "menu", *(f"f{n}" for n in range(1, 13))}
+        "pageup", "pagedown", "menu", *(f"f{n}" for n in range(1, 13)), *(f"numpad{n}" for n in (*range(10), "plus", "minus", "period", "slash", "multiply", "enter"))}
 # Only the user's own words may press these: something could be lost. Nobody may press the last ones: they open a
 # command line, lock the PC, where no voice is heard, or belong to Freefall itself.
 CAREFUL = re.compile(r"(?:ctrl\+(?:shift\+)?(?:w|q|f4)|alt\+f4|(?:ctrl\+)?shift\+delete|win\+(?!(?:shift\+)?(?:up|down|left|right)$|(?:tab|d|e|i|a|n|m|s|v|period|plus|minus|home|shift\+s)$).*)")
@@ -150,12 +150,15 @@ def keys(text, own=False):
         times, text = int(count) if count.isdigit() else NUMBERS.get(count, 0), m[1]
     text = re.sub(r"\b(?:the|key|keys|button|please|arrow|and)\b", " ", text)
     text = re.sub(r"\+\s*\+$", "+plus", text)
+    text = re.sub(r"\b(?:num(?:eric)?(?: ?pad)?|key ?pad|kp)[ _-]*(?=[\w+*/.-])", "numpad ", text)
     for name, plain in _KEY_NAMES.items():
         if len(name) > 1:
             text = re.sub(rf"\b{name}\b", plain, text)
     parts = [_KEY_NAMES.get(p, str(NUMBERS.get(p, p))) for p in re.split(r"\s*(?:\+|\bplus\b(?=\s+\w)|\s)\s*", text.strip()) if p]
     if len(parts) > 1 and parts[-2] == "f" and parts[-1].isdigit():
         parts[-2:] = ["f" + parts[-1]]
+    if len(parts) > 1 and parts[-2] == "numpad":
+        parts[-2:] = ["numpad" + {"add": "plus", "subtract": "minus", "decimal": "period", "divide": "slash", "*": "multiply", "asterisk": "multiply", "star": "multiply", "times": "multiply"}.get(parts[-1], parts[-1])]
     held, key = parts[:-1], parts[-1] if parts else ""
     combo = "+".join([*(m for m in MODIFIERS if m in held), key])
     if not (key in KEYS | MARKS or re.fullmatch(r"[a-z0-9]", key)) or set(held) - set(MODIFIERS) or not 0 < times <= 50:

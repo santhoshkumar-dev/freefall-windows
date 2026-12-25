@@ -57,6 +57,7 @@ def main():
     app.setWindowIcon(icon(t))
     tray = QSystemTrayIcon(icon(t))
     desk = Desk(t,tray)
+    desk.journal.begin()
     tray.setContextMenu(desk.menu)
     tray.setToolTip("Freefall")
     tray.activated.connect(lambda why: desk.type_something() if why==QSystemTrayIcon.Trigger else None)

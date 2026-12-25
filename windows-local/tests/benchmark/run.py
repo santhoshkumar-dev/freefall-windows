@@ -101,7 +101,8 @@ class Runner:
         self.desk = d = self.ui.Desk(theme, self.tray)
         self.saved_usage = json.loads(json.dumps(d.s.get("cloud_usage", {})))
         d.save = lambda: None      # preferences on disk stay as the user left them
-        d.s.update(log_runs=True, benchmark_planner=o.lane != "product", mode="drive", max_turns=6)
+        d.s.update(benchmark_planner=o.lane != "product", mode="drive", max_turns=6)
+        d.journal.live, d.journal.folder = True, Path(tempfile.gettempdir()) / "freefall-benchmark-log"
         from ffdrive.cloud import RECOMMENDED
         # In memory only: the saved choice is not touched.
         d.s.update(cloud_mode="Cloud", cloud_provider=o.provider, cloud_models={o.provider: RECOMMENDED.get(o.provider)})

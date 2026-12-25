@@ -373,6 +373,9 @@ class Plan(QObject):
         self.spoken = spoken
         if not key:
             return
+        plain = key == "emergency stop" or bool(d.confirmation) or any(key in some for some in (STOP, HOLD, GO, SKIP, AGAIN, QUIET))
+        if plain:
+            d.journal.heard(text, spoken)
         if key == "emergency stop":
             d.emergency_stop()
             return self.brief("Stopped everything.")
@@ -418,8 +421,11 @@ class Plan(QObject):
         last = last if now - then < 30 else ""
         self.heard = now, f"{last} {text}"[-300:]
         if d.private and d.private.spoken(text, last):          # letters, a password, a code: into the field that they are for, on this PC
+            d.journal.write("HEARD", "[kept private]")
             d.own.before = "something that I wrote into a field"        # “what did you hear” is answered aloud
             return
+        if not plain:
+            d.journal.heard(text, spoken)
         if len(text) > 4000:
             return self.tell(withheld(text))
         if spoken and self.ignored == 4 and not REQUEST.search(text):
@@ -818,6 +824,8 @@ class Plan(QObject):
         if self.active is step:
             self.active = None
         step.state, step.note, step.took = state, note, time.monotonic() - step.began if step.began else 0.0
+        if step.kind != "do":           # that one tells its own story
+            self.d.journal.step(step)
         self.show()
         QTimer.singleShot(0, self.advance)
 
@@ -880,6 +888,7 @@ class Plan(QObject):
             self.active = None
         step.state, step.took = "done" if done else "failed", time.monotonic() - step.began
         step.note = "" if done else str(outcome.get("summary") or "That did not work.")
+        self.d.journal.step(step)
         if outcome.get("say") or not done and not step.then:
             self.tell(str(outcome.get("summary") or step.note), 420)
         elif not self.told:
@@ -979,6 +988,7 @@ class Plan(QObject):
         """Shown, and spoken when the user is talking to Freefall."""
         self.told, self.spoke = text, time.monotonic()
         d = self.d
+        d.journal.write("SAYS", text)
         d.result = ("Freefall", text)
         d.handsfree.panel.present(text, True)
         if d.listener.active:           # heard only when the voice is on
@@ -987,6 +997,7 @@ class Plan(QObject):
 
     def brief(self, text):
         """An answer to a word like “stop”: shown and spoken, but it is no result."""
+        self.d.journal.write("SAYS", text)
         self.show(text)
         self.spoke = time.monotonic()
         if self.d.listener.active:
@@ -1078,7 +1089,7 @@ class Plan(QObject):
 
     def advise(self, e):
         """The running task asks what to do with the controls on screen."""
-        task, use = self.d.task, e.get("use") if e.get("use") in self.GUIDES else "act"
+        task, use, began = self.d.task, e.get("use") if e.get("use") in self.GUIDES else "act", time.monotonic()
         jpeg = base64.b64decode(e["image"]) if e.get("image") else None
         lines = [0]
 
@@ -1091,6 +1102,7 @@ class Plan(QObject):
         def then(result, error):
             if result:
                 self.d.record_cloud_usage(result[1])
+            self.d.journal.answered(e, result, error, time.monotonic() - began)
             self.hand(task, dict(cmd="reply", id=e.get("id"), text=result[0] if result else "", tool=result[1].get("tool_calls", 0) if result else 0,
                                  error=str(error) if isinstance(error, CloudError) else ""), time.monotonic())
         if use in ("read", "page"):

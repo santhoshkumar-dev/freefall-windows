@@ -1,0 +1,160 @@
+"""The log of what Freefall does, in plain lines, so that mistakes can be found afterwards: what the user said, which window was in front, what the model
+answered and how long it thought, what came of every line, and how it ended.
+
+There is one file for each day, in logs/activity. It stays on this PC. Every line goes through `safe` first: a password or a code is never in it, also when
+somebody has said one by mistake. Sound, pictures, the text of pages and what is dictated are not in it either. The user can switch it off in the settings,
+and delete all of it there.
+"""
+import re
+import threading
+import time
+
+from ffdrive import tongues
+from ffdrive.cloud import withheld
+from ffdrive.cloud_drive import masked
+
+from .common import ROOT
+
+FOLDER = ROOT / "logs" / "activity"
+RUNS = ROOT / "logs" / "runs"           # what the task process notes for itself: places, times and kinds, no words
+DAYS = 45                               # so many files are kept
+MOST = 1600                             # characters of one line
+QUIET = 10.0                            # seconds between two notes that something was heard and not understood
+
+
+HIDDEN = "[kept private]"
+# What speaks of a secret, also in the letters of another language. Here it is better to hide too much than too little.
+SECRET = re.compile(r"pass ?(?:word|code|phrase)|\bpwd\b|\bpin\b|\botp\b|one[- ]time|\bcodes?\b|\bcv[vc]\b|card number|security|\btoken\b|\bkey\b(?=\W+(?:is|:))", re.I)
+FIELD = re.compile(r"(\W*(?:type|add|pick|keep)\b(?=[^:]*(?:pass|pin\b|otp|code|cvv|card|secur|secret|token))[^:]*:\s*)\S.*", re.I)
+FIGURES = re.compile(r"(?<![#\w])[^\s\"“”'/:,;()#]*\d[^\s\"“”'/:,;()]*")
+
+
+def cover(line):
+    """One line without what is secret in it."""
+    line = FIELD.sub(lambda m: m[1] + HIDDEN, line)
+    if withheld(tongues.secret(line)):
+        return HIDDEN
+    if SECRET.search(line):
+        if tongues.OTHER.search(line):
+            return HIDDEN                   # who says what about it in another language cannot be told for sure
+        line = FIGURES.sub("••••", line)
+    return masked(line)
+
+
+def safe(text, most=MOST):
+    """The text as one line, without what nobody may find in a file."""
+    out = []
+    for line in str(text or "")[:4 * MOST].splitlines():
+        line = " ".join(line.split())[:MOST]
+        if line:
+            out.append(cover(line))
+    line = " / ".join(out)
+    return line if len(line) <= most else line[:most] + " …"
+
+
+def front(question):
+    """The window that a question of the task process is about, from its text: the app, and the beginning of its title."""
+    found = re.search(r"(?m)^In front: (.{0,140})", str(question or ""))
+    return safe(found[1], 140).rstrip(" .,") if found else "nothing that it may see"
+
+
+class Journal:
+    def __init__(self, desk, folder=FOLDER, live=False):
+        self.d, self.folder, self.live = desk, folder, live
+        self.lock = threading.Lock()
+        self.story = []                 # what was noted of the running task already
+        self.quiet = 0.0
+        self.day = ""
+
+    @property
+    def on(self):
+        """Only the real app writes, not a test. In private mode nothing is noted."""
+        s = self.d.s
+        return self.live and s.get("activity_log", True) is not False and not s.get("private")
+
+    def begin(self):
+        """Freefall has started."""
+        s = self.d.s
+        self.live = True
+        provider = s.get("cloud_provider") or "local"
+        self.write("START", "", f"Freefall · {provider} · {(s.get('cloud_models') or {}).get(provider, '')} · ear: {tongues.LANGUAGES[tongues.code(s.get('speech'))][0]} · agent: {s.get('agent', 'codex')}")
+
+    def write(self, kind, text="", about=""):
+        """`about`: what Freefall itself puts before the text, such as times and numbers."""
+        if not self.on:
+            return
+        now = time.time()
+        day, clock = time.strftime("%Y-%m-%d", time.localtime(now)), time.strftime("%H:%M:%S", time.localtime(now)) + f".{int(now * 10) % 10}"
+        try:
+            with self.lock:
+                self.folder.mkdir(parents=True, exist_ok=True)
+                if day != self.day:
+                    self.day = day
+                    (self.folder / f"{day}.log").touch()
+                    for old in sorted(self.folder.glob("*.log"))[:-DAYS]:
+                        old.unlink(missing_ok=True)
+                with open(self.folder / f"{day}.log", "a", encoding="utf-8") as file:
+                    file.write(f"{clock}  {kind:<7} {about}{safe(text)}\n")
+        except (OSError, ValueError):
+            pass                        # no log is worth that something else stops
+
+    # ---- what happens
+    def heard(self, text, spoken=True, by=""):
+        """`by`: the part of Freefall that took it. Of what is dictated only the number of words is noted."""
+        kind = "HEARD" if spoken else "TYPED"
+        if by == "Dictation":
+            return self.write(kind, "", f"({len(text.split())} words, for the text that is being written)")
+        self.write(kind, text, f"({by}) " if by else "")
+
+    def noise(self, what):
+        if time.monotonic() - self.quiet > QUIET:
+            self.quiet = time.monotonic()
+            self.write("NOISE", what)
+
+    def event(self, e):
+        """Something from the task process."""
+        ev = e.get("ev")
+        if ev == "start":
+            self.story = []
+        elif ev == "progress":
+            story = [str(line) for line in e.get("story") or ()]
+            # The story may have lost older lines at its beginning: what is new stands behind the last line that is known
+            known = next((n for n in range(len(story), 0, -1) if self.story and story[n - 1] == self.story[-1] and story[max(0, n - 3):n] == self.story[-min(3, n):]), 0)
+            for line in story[known:]:
+                self.write("DID", line[:500])
+            self.story = story or self.story
+        elif ev == "result":
+            self.write("END", e.get("summary"), f"{e.get('status', '?')} after {(e.get('total_ms') or 0) / 1000:.1f} s, {e.get('calls') or 0} question{'s' * ((e.get('calls') or 0) != 1)}: ")
+        elif ev == "failure":
+            self.write("ERROR", f"{e.get('failure')} in {e.get('path')}")
+        elif ev == "confirm":
+            self.write("ASKS", f"{e.get('summary') or ''} {e.get('reason') or ''}")
+        elif ev == "noted":
+            self.write("NOTED", "something about the user")
+        elif ev in ("log", "stderr"):
+            self.write("LOG", str(e.get("msg") or "")[:300])
+
+    def answered(self, e, result, error, took):
+        """One question to the model, and what came back."""
+        use, how = e.get("use") or "act", e.get("effort") or "none"
+        self.write("LOOKS", "", f"{use} · {front(e.get('text')) + ' · ' if use == 'see' else ''}{'with' if e.get('image') else 'without'} a picture · may think: {how}")
+        if error:
+            return self.write("ERROR", str(error)[:200], f"the model after {took:.1f} s: {type(error).__name__} {getattr(error, 'code', '')} ")
+        text, used = result
+        told = ", ".join(f"{name} {used[key]}" for key, name in (("input", "in"), ("cached", "of it read again"), ("stored", "stored"), ("reasoning", "thought"), ("output", "out")) if used.get(key))
+        self.write("MODEL", text if use not in ("read", "page") else f"{str(text)[:240]} …", f"{took:.1f} s ({told}): ")
+
+    def step(self, step):
+        """A step that needs no model, such as scrolling or opening an app."""
+        self.write("STEP", f"{step.label}{f'. {step.note}' if step.note else ''}", f"{step.state}, {step.took:.1f} s: ")
+
+    def clear(self):
+        """All of it is deleted, also what the task process has noted."""
+        with self.lock:
+            gone = [*self.folder.glob("*.log"), *RUNS.glob("*.jsonl")]
+            for file in gone:
+                try:
+                    file.unlink()
+                except OSError:
+                    pass
+        return len(gone)

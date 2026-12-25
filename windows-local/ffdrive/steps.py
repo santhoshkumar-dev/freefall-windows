@@ -4,6 +4,7 @@ Text arrives over standard input, never on a command line. Nothing here asks a m
 """
 from __future__ import annotations
 
+import ctypes
 import re
 import time
 from difflib import SequenceMatcher
@@ -12,13 +13,15 @@ from . import winutil as wu
 from .router import VK_CONTROL, VK_RETURN, Router, _Stopped, _Unexpected
 
 KEY = .006          # seconds per character. Some editors mix the letters up when they come faster
+SLOWER = .01        # for programs that take one key after the other, each time they paint
 QUICK = {"Chrome_WidgetWin_1": .0005}       # window classes that keep up with any speed: Edge, Chrome, WhatsApp, Teams
 VK = {"enter": 0x0D, "escape": 0x1B, "tab": 0x09, "space": 0x20, "backspace": 0x08, "delete": 0x2E, "up": 0x26, "down": 0x28,
       "left": 0x25, "right": 0x27, "home": 0x24, "end": 0x23, "pageup": 0x21, "pagedown": 0x22,
       "insert": 0x2D, "menu": 0x5D, "plus": 0xBB, "minus": 0xBD, "comma": 0xBC, "period": 0xBE, "slash": 0xBF, "backslash": 0xDC, "semicolon": 0xBA,
       "quote": 0xDE, "backtick": 0xC0, "bracketleft": 0xDB, "bracketright": 0xDD, "ctrl": 0x11, "shift": 0x10, "alt": 0x12, "win": 0x5B,
-      **{f"f{n}": 0x6F + n for n in range(1, 13)}}
-FAR = {0x25, 0x26, 0x27, 0x28, 0x2D, 0x2E, 0x24, 0x23, 0x21, 0x22, 0x5B, 0x5D}      # keys of the extended block
+      **{f"f{n}": 0x6F + n for n in range(1, 13)}, **{f"numpad{n}": 0x60 + n for n in range(10)},
+      "numpadmultiply": 0x6A, "numpadplus": 0x6B, "numpadminus": 0x6D, "numpadperiod": 0x6E, "numpadslash": 0x6F, "numpadenter": 0x0D}
+FAR = {0x25, 0x26, 0x27, 0x28, 0x2D, 0x2E, 0x24, 0x23, 0x21, 0x22, 0x5B, 0x5D, 0xA5}      # keys of the extended block
 
 
 def plain(text):
@@ -34,6 +37,28 @@ def letters(text, newline):
         else:
             units = char.encode("utf-16-le")
             yield [_key(0, up, units[i] | units[i + 1] << 8) for i in range(0, len(units), 2) for up in (False, True)]
+
+
+def strokes(text, newline, layout=None, thread=0):
+    """The same with the keys of the keyboard, as far as it has the letters. Programs that read the keys themselves, such as Blender, a game or a remote screen,
+    get nothing at all of a letter that comes without a key (Windows calls that VK_PACKET)."""
+    find = wu.user32.VkKeyScanExW
+    find.argtypes, find.restype = (ctypes.c_wchar, ctypes.c_void_p), ctypes.c_short
+    if layout is None:
+        ask = wu.user32.GetKeyboardLayout
+        ask.restype = ctypes.c_void_p
+        layout = ask(thread)
+    big = wu.user32.GetKeyState(0x14) & 1               # caps lock turns the letters around
+    for char in text:
+        found = find(char, layout) if char != "\n" and ord(char) < 0x10000 else -1
+        code, held = found & 0xFF, found >> 8 & 0xFF
+        if found == -1 or held not in (0, 1, 6, 7):
+            yield from letters(char, newline)           # it is on no key
+            continue
+        if big and char.isalpha():
+            held ^= 1
+        keys = [*([0x10] if held & 1 else []), *([0xA5] if held & 6 else []), code]
+        yield [_key(one, False) for one in keys] + [_key(one, True) for one in reversed(keys)]
 
 
 def insert(win, text):
@@ -89,6 +114,8 @@ class Hands(Router):
         result["ms"] = round((time.monotonic() - began) * 1000)
         return result
 
+    keys = False                # there is no field that Windows knows: then the letters come from the keys of the keyboard
+
     # ---- typing
     def field(self, win):
         """(kind of field, its text) for the place where typing would go, or None."""
@@ -101,7 +128,9 @@ class Hands(Router):
     def write(self, text, newline=(VK_RETURN,)):
         """Type fast, but look before every letter: never into another window."""
         rest = QUICK.get(wu._class(self.expected), KEY)
-        for keys in letters(text, newline):
+        if self.keys:
+            rest, thread = max(rest, SLOWER), wu.user32.GetWindowThreadProcessId(self.expected, None)
+        for keys in strokes(text, newline, thread=thread) if self.keys else letters(text, newline):
             self._check()
             if wu.user32.GetForegroundWindow() != self.expected or wu.input_desktop().lower() != "default":
                 raise _Unexpected("the window in front changed while I was typing, so I stopped")

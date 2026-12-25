@@ -23,7 +23,7 @@ You choose who thinks for Freefall: a provider with your own key, or a model on 
 | A chess board | Freefall reads it on this PC. In the middle of a game the AI gets one picture of the board alone, to tell what stands where. |
 | Keys for a provider | In the Credential Manager of Windows, for that provider and address only. They are in no settings file, no log and no command line. |
 | The list of models, and "Test it" | Both happen only when you press them, or when you begin to use a model. The test sends a plain picture with one red spot, and nothing of your screen. |
-| Logs | Actions and results, for finding mistakes. They can contain names of windows and the words of your requests. They stay on this PC. |
+| Logs | What you said, which window was in front, what the AI answered, what came of it and how long it took, for finding mistakes: one file for each day in `logs/activity`, for 45 days. They stay on this PC. Passwords and codes are taken out before anything is written. Sound, pictures, the text of pages and what you dictate are not in them. Switch them off or delete them in Settings → Safety. |
 
 The windows of Freefall itself, its answers and what it draws are in no picture of the screen, neither its own nor one of another program.
 

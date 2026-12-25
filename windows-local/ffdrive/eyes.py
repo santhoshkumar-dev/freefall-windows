@@ -27,7 +27,10 @@ TURNS = 600                 # questions for one task
 LONG = 1800                 # seconds until it asks whether to go on
 PATIENCE = 2.0              # seconds it holds still for a sound from which no words come. The first words show after a second and a half
 SPEECH = 12.0               # and for somebody whose words are coming
-THINK = ("none", "low", "medium")       # how long the model may think: after trouble longer
+# How long the model may think. It takes only what a question needs, so a short command is there as soon as without any thinking. Of 114 hard tasks it has
+# solved 81 without it, 112 with "low" and 113 with "medium" (2026-12-25).
+THINK = ("low", "medium", "high")
+MUCH = 8                # words. Who says more than this sets conditions, compares or wants something built: then it begins with "medium". After trouble it is always the next one
 ALARM = re.compile(r"\b(?:error|fail(?:ed|ure)?|wrong|invalid|required|can.?t|cannot|could ?n.?t|unable|try again|not (?:found|sent|saved|allowed|available)|no (?:results?|connection|internet)|denied|sign in|log in|expired|unavailable)\b", re.I)
 PLAYS = re.compile(r"\b(?:play(?:s|ing)?|paused|stopped|resumed|on now)\b", re.I)
 SMALL = 160, 100            # the size of the grey pictures that are only compared here, and never sent
@@ -41,6 +44,7 @@ CODES = [(re.compile(words), code) for words, code in ((r"lies over", "covered")
                                                        (r"nothing on the screen changed|nothing changed", "nothing"), (r"the picture (?:changed|moves)", "picture"), (r"not done", "undone"), (r"did not work", "failed"))]
 INKS = {"write", "draw", "change", "erase"}          # what is done with the pen, on the glass over the apps
 SEALS = re.compile(r"\b(?:sign[\s-]?(?:in|up|on)|log[\s-]?(?:in|on)|pass ?(?:word|code|phrase)|pin|credential|anmeld\w*|kennwort|passwort|connexion|contraseña|mot de passe)\b", re.I)
+FRAME, FRAMED = 8, .1       # so few controls, and for so little of a large window: that is only its frame. The rest is painted by the app itself
 TELLS = .3                  # of a large window. When the names in the list stand for less of it, what matters may only be painted: a board, a map, a document, a film
 # Words that speak of how something looks or where it is. Then the picture goes along at once. Without them the model asks for it when it needs it.
 SEEN = re.compile(r"\b(?:red|green|blue|yellow|orange|purple|pink|white|black|gr[ae]y|brown|colou?r\w*|pictures?|photos?|images?|icons?|logos?|charts?|graphs?|diagrams?|maps?|games?|chess|looks? like|(?:can|do) you see|"
@@ -55,6 +59,8 @@ TRAYS = "TopLevelWindowForOverflowXamlIsland", "NotifyIconOverflowWindow"
 SHELL = re.compile(r"(?:the |windows'? |my )*(?:(task ?bar|start ?bar)|(?:(?:system|hidden|background) )*(?:tray|icons|notification area)(?: (?:icons|apps))?)", re.I)
 HIDDEN_ICONS = re.compile(r"hidden icons|ausgeblendete symbole|ic[oô]nes masqu|iconos ocultos|icone nascoste|[íi]cones ocultos|verborgen pictogrammen", re.I)
 SENDING = .9                # seconds that the ring runs before something is sent. Nobody is asked: it goes out by itself
+KEYS = {"press", "here", "scroll"}      # what goes to the part under the pointer, or to where the cursor is
+DOES = {"click", "double", "right", "drag", "type", "add", "here", "pick", "press", "scroll", "hover", "open", "search", "note", "noteadd", "select"}
 AWAY = {*INKS, "allow", "small", "takecode", "watch", "now", "open", "search", "note", "noteadd", "remember", "learn", "forget", "say", "ask", "done", "stuck", "volume", "media", "keep", "more", "none", "wait"}
 WEIGHS = {"ctrl+s", "ctrl+v", "ctrl+x", "delete", "ctrl+enter", "alt+s"}        # keys that change something of the user's
 NOTHING = SimpleNamespace(hwnd=0, pid=0, exe="", title="", cls="", app="nothing", rect=(0, 0, 0, 0))
@@ -434,6 +440,14 @@ class Eyes(Agent):
         self.sights.add(self.sight_of(win))
         self.asked_to_see.append(self.sight_of(win))
 
+    def painted(self, win=None, rows=None):
+        """Blender, a game, a CAD program, a remote screen: such an app paints its controls by itself, and the list has only the frame of the window. There
+        the part under the pointer gets the keys, and only real keys are read."""
+        win, rows = win or self.t.win, self.t.rows if rows is None else rows
+        l, t, r, b = win.rect
+        return bool(win.hwnd) and win.cls not in BARS and win.cls not in TRAYS and (r - l) * (b - t) > 350_000 \
+            and sum(row["kind"] in PRESS for row in rows) <= FRAME and told_of(rows, win.rect) < FRAMED
+
     def must_see(self, win, rows):
         """Whether the picture goes along at once. It costs time and half of the price, and mostly the list with its names, kinds and states is
         enough. When it is not, the model asks for the picture. So this only saves that question where it would be asked for sure."""
@@ -518,7 +532,7 @@ class Eyes(Agent):
             self.emit("trace", stage="again", code="used" if reply else "lost")
         try:
             apart = dict(parts=self.apart(win, rows, others, more)) if getattr(self.ear, "apart", False) and not reply else {}
-            reply = reply or self.ask(text, use="see", jpeg=view[0] if view else None, effort=THINK[self.level], **apart)
+            reply = reply or self.ask(text, use="see", jpeg=view[0] if view else None, effort=self.think(), **apart)
         except Heard as words:
             self.answer = (about, words.args) if words.args else None       # the answer is on its way. It counts when these words were not meant for Freefall
             raise
@@ -528,6 +542,11 @@ class Eyes(Agent):
         self.known_to, self.lately = len(self.story), []
         self._check()
         return reply
+
+    def think(self):
+        """How long the model may think about this. Who says much sets conditions, compares, wants something built or added up; a click needs few words."""
+        said = [re.sub(r"^(?:Then the user said|The user answered):", "", line) for line in self.task.splitlines() if not line.startswith("You asked:")]
+        return THINK[min(len(THINK) - 1, self.level + (max((len(line.split()) for line in said), default=0) > MUCH))]
 
     def apart(self, win, rows, others, more):
         """The same question in parts, for an agent that keeps the conversation: what the user said, what the last lines did, and the screen."""
@@ -616,6 +635,8 @@ class Eyes(Agent):
             return self.easy(order.text)
         if verb == "scroll":
             return True
+        if verb == "hover" and last:
+            return False            # the line behind it says whether something shall open there, or only the keys go there
         if order.at:
             return bool(self.t.view) and not self.shuts(order) and not (COMMIT.match(order.name) or self.risky(order.name))
         row = meant(order, self.t.listing)
@@ -668,6 +689,11 @@ class Eyes(Agent):
         k = view[1] if view else 1.0
         return [f'a small window "{w.title[:50]}" ({self.name(w)}), at {round((w.rect[0] - win.rect[0]) * k)},{round((w.rect[1] - win.rect[1]) * k)} to {round((w.rect[2] - win.rect[0]) * k)},{round((w.rect[3] - win.rect[1]) * k)}'
                 for w in self.small] if win.hwnd else []
+
+    def behind(self, order):
+        """The line that follows this one, None when it is the last, or not written yet."""
+        at = next((n for n, one in enumerate(self.t.orders) if one is order), len(self.t.orders))
+        return next((one for one in self.t.orders[at + 1:] if one.verb not in ("now", "say", "keep", "odd")), None)
 
     def did(self):
         self.answer = self.earlier = None   # what was asked before is about another screen
@@ -1140,8 +1166,25 @@ class Eyes(Agent):
                     return None
                 outcome = self.one(order)
             if outcome:
+                if outcome == AGAIN:
+                    self.left_out(order)
                 return None if outcome == AGAIN else outcome
         return None
+
+    def left_out(self, order):
+        """The lines behind this one were not carried out, because the screen had to be looked at first. When the model does not learn that, it takes
+        them for done, or writes the same again and again."""
+        at = next((n for n, one in enumerate(self.t.orders) if one is order), len(self.t.orders))
+        rest = [one for one in self.t.orders[at + 1:] if one.verb in DOES]
+        if rest:
+            self.story.append("Not carried out, because the screen had to be looked at first: " + "; ".join(self.line(one) for one in rest[:5]) + ("; and more" if len(rest) > 5 else ""))
+
+    @staticmethod
+    def line(order):
+        """An order as the model has written it, in short."""
+        verb = {"here": "type", "noteadd": "note add"}.get(order.verb, order.verb)
+        what = order.name or (f"at {round(order.at[0])},{round(order.at[1])}" if order.at else "")
+        return " ".join(f"{verb} {what}".split())[:60] + (f": {order.text[:40]}" if order.text and verb in ("type", "add", "note", "note add", "pick") else f" {order.text[:40]}" if order.text and not what else "")
 
     def one(self, order):
         """Carry out one line. None: the next one may follow. AGAIN: the screen has to be looked at first. Or the result of the task."""
@@ -2112,6 +2155,11 @@ class Eyes(Agent):
             self.tell(f'hover "{name[:60]}": that did not work', False)
             return AGAIN
         self.did()
+        if (after := self.behind(order)) and after.verb in KEYS:         # the pointer only says where the next keys go
+            self.good += 1
+            self.story.append(f'hover "{name[:60]}": the pointer is there')
+            time.sleep(.04)
+            return None
         what = self.effect(before, .9, takes=False)
         self.tell(f'hover "{name[:60]}": {what or "nothing opened"}', bool(what))
         return AGAIN
@@ -2175,6 +2223,14 @@ class Eyes(Agent):
         from . import winutil as wu
         if order.text.startswith("enter") and self.t.win.exe in wu.SHELL_EXES:
             self.countdown("Run")           # whoever speaks now stops it
+        if self.painted() and (after := self.behind(order)) and after.verb in KEYS:
+            # Such an app takes one key after the other from a queue. What came of them shows after the last one
+            self.hit(order.text)
+            self.did()
+            self.good += 1
+            self.story.append(f"press {order.text}: pressed")
+            time.sleep(.05)
+            return None
         return super().on_press(order)
 
     def on_here(self, order):

@@ -31,7 +31,7 @@ DEFAULTS = {
     "cloud_mode": "Cloud", "cloud_provider": "openai", "cloud_models": {},     # who thinks, see plans.py. It gets nothing before the user has agreed
     "look": "system",           # of the windows: "light", "dark", or as Windows is
     "model": "smart", "mode": "drive", "takeover": "pause", "strict": True,
-    "redact_typing": False, "log_runs": False,
+    "redact_typing": False, "activity_log": True,
     "max_edge_fast": 1024, "max_edge_smart": 1024, "max_turns": 14, "seconds": 240, "router": True,
     "voice_replies": False,     # answers are read, not heard
     "colors": "lavender",       # the colour set, see colours.py
@@ -120,6 +120,8 @@ class Runtime(QWidget):
         self.handsfree = Session(self)      # its panel: the captions
         from .continuous import Continuous
         from .own import Own
+        from .journal import Journal
+        self.journal=Journal(self)      # what Freefall does, in a file on this PC
         self.listener=Continuous(self)
         self.own=Own(self)
         from .dictation import Dictation
@@ -433,6 +435,7 @@ class Runtime(QWidget):
         if not (self.spare and self.spare.poll() is None and not self.task):
             return False
         self.spare.orders.put(dict(start=name, said=said, own=os.getpid()))
+        self.journal.write("EARLY", f"open {name}, while the user is still speaking")
         return True
 
     def take_host(self, args, env):
@@ -480,7 +483,7 @@ class Runtime(QWidget):
             args.append("--no-router")
         if self.s.get("redact_typing"):
             args.append("--redact-typing")
-        if self.s.get("log_runs") and not isolated:
+        if self.journal.on and not isolated:
             args.append("--log-runs")
         hist = getattr(self, "history", [])[-6:] if self.s.get("memory", False) and not self.s.get("private") else []
         import re
@@ -663,6 +666,7 @@ class Runtime(QWidget):
         modes = self.ears if self.own.question else sorted(self.ears, key=lambda ear: 2 if not getattr(ear, "on", False) else isinstance(ear, Dictation))
         for ear in self.ears[:1] if self.confirmation or sheet else modes:
             if ear.hear(text):
+                self.journal.heard(text, by=type(ear).__name__)
                 return True
         if sheet and not self.confirmation:
             if hasattr(sheet, "answer") and sheet.answer(text):

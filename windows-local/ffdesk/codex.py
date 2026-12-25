@@ -240,14 +240,11 @@ def parts_of(item):
 
 
 def conversation(items):
-    """What Codex keeps, as the model gets it: [("user" or "assistant", text)] in turn. The calls are lines again. Of the screens only the newest is left:
-    the older ones cost time and money, and their numbers no longer count."""
-    out, last = [], {}
-    for n, item in enumerate(items):
-        last.update({mark: n for mark in (SCREEN, AROUND) if any(text.startswith(mark) for text in parts_of(item))})
-
-    def over(text, n): return any(text.startswith(mark) and at != n for mark, at in last.items())
-    for n, item in enumerate(items):
+    """What Codex keeps, as the model gets it: [("user" or "assistant", text)] in turn. The calls are lines again. Of the screens, and of what is good to
+    know, only the newest is left, and it stands at the end: the older ones cost time and money, and their numbers no longer count. What stands before the
+    end never changes any more, so it is stored once and read again with every question."""
+    out, newest = [], {}
+    for item in items:
         kind, role = item.get("type"), item.get("role")
         if kind == "function_call":
             try:
@@ -256,15 +253,26 @@ def conversation(items):
                 given = {}
             who, text = "assistant", str(given.get("lines") or "") if item.get("name") == "pc" else f'skill: {given.get("name", "")}'
         elif kind == "function_call_output" or kind == "message" and role == "user":
-            who, text = "user", "\n".join(text for text in parts_of(item) if not over(text, n))
+            who, texts = "user", []
+            for text in parts_of(item):
+                if mark := next((mark for mark in (AROUND, SCREEN) if text.startswith(mark)), ""):
+                    newest[mark] = text
+                else:
+                    texts.append(text)
+            text = "\n".join(texts)
             if text.startswith("<turn_aborted>"):
                 text = "(The user broke in here. What was not reported as done was not done.)"
         else:
             continue                            # the guide goes extra, and the last words of a task stand in its lines already
-        if out and out[-1][0] == who:
+        if text and out and out[-1][0] == who:
             out[-1] = who, out[-1][1] + "\n" + text
         elif text:
             out.append((who, text))
+    if now := "\n".join(newest[mark] for mark in (AROUND, SCREEN) if mark in newest):
+        if out and out[-1][0] == "user":
+            out[-1] = "user", out[-1][1] + "\n" + now
+        else:
+            out.append(("user", now))
     return out
 
 

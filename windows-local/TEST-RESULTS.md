@@ -13,6 +13,22 @@ What was measured so far, always with invented pages and computer voices:
 | Time for one answer of GPT-6.1 Terra with a picture, on an open connection | 1.2 s in the middle, 1.4 s or less in 90 %. Even a bare “ok” takes 0.9 s |
 | Looking at a window until the question is sent | 0.2 to 0.3 s. It was 0.5 s |
 
+### How long the model thinks, and apps that draw their own buttons, 25 December, noon
+
+GPT-6.1 Terra with 114 invented tasks that have one right answer: the cheapest of 26 things under five conditions, a common free hour, connections with two changes, sums with discounts, who works on which day, the best move at noughts and crosses.
+
+| It may think | Right | Of the hardest 24 | Time for these | Everyday commands (45) | First action |
+|---|---|---|---|---|---|
+| not at all | 81 | 8 | 1.6 s | 44 | 1.1 s |
+| low | 112 | 23 | 2.6 s | 44 | 1.0 s |
+| medium | 113 | 24 | 3.2 s | 44 | 1.3 s |
+
+So a short command begins with "low", a longer one with "medium", and after trouble it is the next one.
+
+Blender in the user's hands failed although the model had written the right keys: 12 of 13 single steps were right in a drawn copy of it, also without thinking. Three things in Freefall were wrong. After "hover" the other lines of the answer were dropped without a word. Letters were sent as Unicode packets, which Blender does not read (Windows gives no key for them). And the keys of the number pad were not known. In a small stand-in for Blender that takes the same keys the model then built a table, a snowman, stairs, a row of columns and a tower, 10 of 10, in 1 to 3 answers and 5 to 9 seconds each. A sharper picture did not help: 26 of 26 small targets were hit with the usual one. Real Blender has not been tried since.
+
+A long conversation was stored anew with every question and never read again. Now it is read: 0.15 cent for a question instead of 0.8 on the average of that morning, measured through the real Codex.
+
 ### Codex as the agent, memory, chess and acting early, 25 December
 
 All of it with invented pages, names and boards, with the real model where it says so, and without touching the screen. **On real websites and by a real person none of it has been tried yet.**

@@ -60,8 +60,11 @@ def update(d, key, value):
             return
     if key == "drawing" and not value:
         d.overlay.clear()
+    if key == "activity_log" and not value:
+        d.journal.write("SET", "the log is switched off")
     d.s[key] = value
     d.save()
+    d.journal.write("SET", "", f"{key} = {value}" if isinstance(value, (bool, int, float)) else f"{key} = {str(value)[:40]}")
     if key == "colors":
         d.theme.wear(value)
     if key == "look":
@@ -277,8 +280,19 @@ class Settings(Sheet):
                   Row("When I move the mouse", "", Pick(t, "When I move the mouse", ["Freefall waits", "Freefall stops"], int(s.get("takeover") == "stop"), lambda n: update(d, "takeover", ["pause", "stop"][n]))),
                   switch(d, "drawing", "Let Freefall draw on my screen", "“Clear the screen” takes everything away again.", True)))
         put(Group(t, *[Row(title, "", words(keys, "small", False)) for title, keys in SHORTCUTS]))
+        put(Group(t, switch(d, "activity_log", "Keep a log of what Freefall does", "What you said, what the AI answered and what came of it. It helps to find mistakes.", True),
+                  Row("The log", "It stays on this PC. Passwords, codes, sound and pictures are never in it.", Button(t, "Open folder", self.show_log), Button(t, "Delete the log", self.clear_log, "quiet"))))
         put(words("What leaves this PC", "head"))
         put(words(plans.what_goes(s, s.get("cloud_provider") or "local") + " Letters, codes and passwords that you read out are typed on this PC and sent to nobody.", "small"))
+
+    def show_log(self):
+        from .journal import FOLDER
+        FOLDER.mkdir(parents=True, exist_ok=True)
+        os.startfile(str(FOLDER))
+
+    def clear_log(self):
+        self.d.journal.clear()
+        self.d.say("The log is deleted.")
 
     def page_about(self, put):
         d, t = self.d, self.theme
