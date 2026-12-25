@@ -13,6 +13,46 @@ What was measured so far, always with invented pages and computer voices:
 | Time for one answer of GPT-6.1 Terra with a picture, on an open connection | 1.2 s in the middle, 1.4 s or less in 90 %. Even a bare “ok” takes 0.9 s |
 | Looking at a window until the question is sent | 0.2 to 0.3 s. It was 0.5 s |
 
+### Reflexes: games at the speed of the screen, 25 December, afternoon
+
+One answer of the model takes about a second, so whatever is quicker than that was lost. Now the model looks once, writes a small program, and this PC runs it: it sees every picture of the monitor, sixty in a second, reads text by itself in 10 to 80 ms, and clicks a few milliseconds later (`ffdrive/reflex.py`, `program.py`, `reading.py`). What worked is kept and begins at once the next time (`habits.py`).
+
+Freefall was told “Play this for me”, or “Play this until level 12”, and nothing else. The real app with Codex and GPT-6.1 Terra, on the real screen (60 Hz), in a guest window of Edge.
+
+**The pages of our own arcade** (`tests/arcade`), each won the first time it was played with the last version. Only the number memory was played before the last changes, which do not concern it:
+
+| Game | Result | Before |
+|---|---|---|
+| Reaction time, 5 rounds | 33 ms on average | 1,626 ms |
+| Aim trainer, 30 targets | 73 to 91 ms for a target | not done after 42 s |
+| Verbal memory | 60 of 60 words, in 7 to 9 s | not measured |
+| Sequence memory | level 12 of 12 | not measured |
+| Visual memory | level 12 of 12 | not measured |
+| Number memory | 12 digits of 12 | not measured |
+| Chimp test | 20 numbers of 20, no strike | not measured |
+| Shapes into their holes | 18 of 18, in 9 s | not measured |
+| Vault (4 cards, 1 question, 8 s) | 3 of 3, in 9 s | not measured |
+
+**The public page humanbenchmark.com**, as a guest. “Skydive” is what can be seen in a public video in which it takes the same tests:
+
+| Test | Freefall | Skydive in the video | A person, as the page says |
+|---|---|---|---|
+| Reaction time | 48 ms | 2,355 ms | 273 ms |
+| Aim trainer | 109 ms | 161 ms | |
+| Verbal memory | 100 points, all lives, then it stopped as it was told | 50, then it stopped | |
+| Visual memory | 13 levels done, all lives, then it stopped as it was told | only begun | |
+| Sequence memory | 12 levels done, then it stopped as it was told | level 6 is seen | |
+| Chimp test | 41, the most there is | 37 and more | |
+| Number memory | 10 digits right, the time of the test was over at the 11th | only begun | 7 digits |
+
+From the last word to the first click: 1.3 to 7 s the first time, most of it the wait for the first word of the model (0.6 to 9 s on that day). 0.13 to 0.5 s the second time, from memory. A game costs 0.3 to 2.2 cents.
+
+On the way there it lost too: twice in the sequence test (level 2 and 6), three lives in the verbal test, and four tries of the visual test. The causes were found in recordings of the page and put right: lights that fade into each other, a field that flashes as an applause, tiles that turn over, the look of a button that was just pressed. Each has a test in `test_reflex.py`.
+
+The longer guide costs nothing elsewhere: 44 of 45 everyday commands right before and after, 24 of 24 of the hardest thinking tasks before and after. For pictures more thinking is worse: with “medium” 9 of 16 of an unclear version of the vault, with “low” 14.
+
+Not tried: games outside a browser, games that never stand still (a shooter, a car), QWOP, the password game and the music program of the video.
+
 ### How long the model thinks, and apps that draw their own buttons, 25 December, noon
 
 GPT-6.1 Terra with 114 invented tasks that have one right answer: the cheapest of 26 things under five conditions, a common free hour, connections with two changes, sums with discounts, who works on which day, the best move at noughts and crosses.

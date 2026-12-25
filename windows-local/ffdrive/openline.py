@@ -187,9 +187,8 @@ class OpenLine(Kept):
         """Connect ahead of time. `headers`: with the key, without which only the normal way can be opened."""
         if not headers or not self.able:
             return super().open(base)
-        self.opening = True
         try:
-            with self.lock:
+            with self.waking(), self.lock:
                 wire, new = self._dial(base, headers)
                 if not new and not wire.answers():
                     self.hang_up()
@@ -197,7 +196,6 @@ class OpenLine(Kept):
         except (OSError, Refused):
             pass                        # the question itself will report it
         finally:
-            self.opening = False
             self._rest()
 
     def _dial(self, base, headers):
@@ -270,6 +268,9 @@ class OpenLine(Kept):
                 text += str(event.get("delta") or "")
                 if self.hear:
                     self.hear(text)
+            elif kind == "response.output_text.done" and text:
+                if self.hear:
+                    self.hear(text + "\n")         # all of its lines are there. What is only bookkeeping follows up to a second later
             elif kind in ("response.completed", "response.incomplete"):
                 return event.get("response") or {}
             elif kind in ("response.failed", "error"):

@@ -266,7 +266,6 @@ class Talk:
         self.guard = ui["Guard"](self.app)
         self.app.installEventFilter(self.guard)
         theme = ui["Theme"]()
-        self.app.setStyleSheet(ui["stylesheet"](theme))
         ui["Desk"].save = lambda desk: None     # the settings of this PC are used, never changed
         from ffdrive import memory
         memory.FOLDER = Path(place.folder.name) if hasattr(place, "folder") else Path(tempfile.mkdtemp(prefix="fftalk-"))      # nor what the person had it remember
@@ -282,7 +281,7 @@ class Talk:
         self.person = type("Nobody", (), dict(here=False)) if dry else Person()
         if dry:
             from PySide6.QtCore import QTimer
-            for owner, name in ((d, "show"), (d.pill, "show"), (d.handsfree.panel, "present")):
+            for owner, name in ((d.pill, "show"), (d.handsfree.panel, "present")):
                 patch.object(owner, name).start()
 
             def pretend(text, mode, **k):
@@ -356,7 +355,14 @@ class Talk:
         asked = plan.model.ask
 
         def ask(guide, text, use="plan", *more):
+            began, first = time.monotonic(), []
+            if self.detail and len(more) > 3 and more[3]:
+                hear = more[3]
+                more = (*more[:3], lambda said: (first or first.append(time.monotonic() - began), hear(said)), *more[4:])
             answer = asked(guide, text, use, *more)
+            if self.detail:
+                self.log.append(dict(t=time.monotonic(), kind="model", took=time.monotonic() - began))
+                self.show(f"{time.monotonic() - self.began:7.2f}  model    {time.monotonic() - began:.2f} s, first words after {first[0] if first else 0:.2f} s, {answer[1]}", flush=True)
             if use == "act":
                 self.log.append(dict(t=time.monotonic(), kind="orders", text=answer[0], asked=text))
                 if self.detail:
@@ -381,6 +387,12 @@ class Talk:
             self.note("result", status=e.get("status"), summary=e.get("summary"))
         elif e.get("ev") == "log":
             self.note("log", msg=e.get("msg"))
+        elif e.get("ev") == "trace" and self.detail:
+            self.note("trace", what=" ".join(f"{k}={v}" for k, v in e.items() if k not in ("ev", "t", "generation", "seq")))
+        elif e.get("ev") == "ask" and self.detail:
+            self.note("asks", what=f"{e.get('use')} {len(e.get('text') or '')} letters, picture {'yes' if e.get('image') else 'no'}, {e.get('effort')}")
+        elif e.get("ev") == "failure":
+            self.note("failure", what=e.get("failure"), path=e.get("path"))
 
     # ---- what a person does
     def unblock(self):
@@ -449,7 +461,8 @@ class Talk:
         if self.d.spare:
             self.d.spare.kill()
         self.d.pill.hide()
-        self.d.hide()
+        if agent := getattr(self.d.plan, "agent", None):
+            agent.close()
         self.d.overlay.shutdown()
         self.pump(.1)
 

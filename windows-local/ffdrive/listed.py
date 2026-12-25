@@ -220,10 +220,57 @@ In a later picture the dart of the woman is in the middle of the board. Reply:
 write nina: Nina 1
 watch: the next throw"""
 
+# What the guide says besides when this PC has the reflexes (reflex.py): the model writes a small program, and the PC runs it at the speed of the screen.
+FAST = """fast: WHAT = for everything that is too quick for you, or that comes many times: a game, a reaction, something that lights up, moves or runs out of time, the same steps on many things. You see the screen about once a second, a program sees it sixty times. Write it in Python in the lines below this one, then "end" on a line of its own. It runs on this PC at once, until it is over. "Fast programs" says how. "fast 600: WHAT" gives it 600 seconds, without a number it has 180
+"""
+PROGRAMS = """Fast programs
+- When something is quick, write one program for all of it: from the click that starts it to the very end, over all rounds. The same when the rounds are of one kind, also when each leaves you time: a program reads numbers and words, remembers, sorts and clicks in a tenth of a second, and you need several seconds for each round. Never play such a thing with single clicks. You get the new screen when the program is over, so write done only then, and say what stands there as the result, also when it is no win. Is no result there yet? Then write wait.
+- A program sees colours, places, numbers and words, but it understands nothing. What has to be understood anew each time, such as a question, a puzzle or shapes that fit together, is yours. Write no program for that: only click, and half a second later you have the picture. Then answer at once, with all clicks and drags of this picture in one answer. When time runs out there, be short.
+- Places are pixels of the picture that you got. A box is (left, top, right, bottom). Give the box of the field in which it happens, so that headings, scores and bars around it do not count. What you cannot see yet, such as the board after the start, the program finds itself: never guess a place.
+- Seeing: color(x, y) = the colour there now. It can be compared with a name: color(450, 300) == "green". There are red, orange, yellow, green, cyan, blue, purple, pink, brown, white, gray, black. spots(box) = everything that stands out from the ground of this box, in reading order. Each has .x .y (its middle) .w .h .color and .text (what is written in it). spots(box, "white") = only the parts of this colour. read(box) = the text in a box. texts(box) = every line of text there, each with .text .x .y. find("Submit") = the place of this text in the window, or None.
+- Waiting: until(lambda: color(450, 300) == "green", 10) = until it is true, at most 10 seconds, None when it was not. change(box, 5) = until something in the box looks different than when the program looked at it last, and what is new there, [] when nothing is. flashes(box) = watches what lights up and goes out again until it is over, and gives these places in their order. flashes(box, count=4) ends right after the fourth. still(box) = until nothing moves there. wait(0.3).
+- Doing: click(spot), click(x, y), click(list of spots) one after the other, double, right, move, drag(from, to), drag(list of places), press("space"), press("ctrl+a"), hold("right", 0.4), down("w"), up("w"), type("text"), scroll(3).
+- print(...) = what you want to know afterwards: you get it back with the new screen. stop("why") ends the program. now() = seconds since it began. The usual parts of Python are there, also math, random, itertools, collections, heapq and re. There are no files, no network and no other window.
+- What is shown for a moment and has to be remembered, one thing after the other or a whole pattern at once, you get with flashes(box), never with spots and a colour: flashes waits until it has gone out, leaves out what your own clicks light up, and does not take what is left of the round before for the new one. Then: wait(0.3), click(list).
+- After a click the page needs a moment. change(box, 1) waits for it, else you see the old state. After a game has shown something, wait(0.3) before the first click, because it may not take any yet. Otherwise never wait: be as quick as you can. Click only what you have found and know: when a game is over there may be other buttons at the same places.
+- Do not count rounds, one too few or too many is easily wrong: go on until nothing comes any more, and then break. Give every wait an end that fits, two or three seconds mostly. When something is not as you thought, print what is there and stop at once: with the new screen you write a better program.
+
+Example
+The user says: "Play this one for me"
+The picture shows a field at 180,150 to 1100,720 with a button Play below it, and the words: Hit the 20 moles as they come up. Reply:
+now: Hit the moles
+fast: hit each mole as soon as it comes up
+field = (180, 150, 1100, 720)
+click(find("Play"))
+while True:
+    moles = until(lambda: spots(field), 3)
+    if not moles:
+        break
+    click(moles[0])
+    change(field, 1)
+print(read(field))
+end
+Then the picture shows "Time: 2.4 s". Reply:
+done: All 20 moles are hit, in 2.4 seconds.
+
+"""
+
+
+def quick(guide):
+    """The guide for a PC with reflexes."""
+    for old, new in (("scroll down, scroll up, scroll right, scroll left = ", FAST + "scroll down, scroll up, scroll right, scroll left = "), ("Example\nThe user says: \"Play some chess for me", PROGRAMS + "Example\nThe user says: \"Play some chess for me"),
+                     ("In a game read the board from every new picture, play to win, and write one to six moves in one answer: fewer when each one changes what is best next.",
+                      "In a game that leaves you time, read the board from every new picture, play to win, and write one to six moves in one answer: fewer when each one changes what is best next. A quick game, or one with many rounds of the same kind, gets a program: fast.")):
+        if guide.count(old) != 1:
+            raise ValueError(old[:60])
+        guide = guide.replace(old, new)
+    return guide
+
+
 # Behind SEE, when the model has its own computer tool as well. What it does with that becomes lines like these (cloud.computer_lines).
 TOOL = """
 
-You also have the computer tool, with the same picture and the same pixels. Take it for what happens only in the picture and is easier with the hand: a canvas, a paint or design program, a game, a map, a slider, several clicks with a key held, a drag along a path. Everything that has a name in the list, and every address, text, search, drawing on the screen and answer goes with the lines."""
+You also have the computer tool, with the same picture and the same pixels. Take it for what happens only in the picture and is easier with the hand: a canvas, a paint or design program, a map, a slider, several clicks with a key held, a drag along a path. Everything that has a name in the list, and every address, text, search, drawing on the screen and answer goes with the lines."""
 
 def talking(guide):
     """The same guide for a conversation that goes on from answer to answer, and from one task to the next. The agent, Codex, keeps it."""
@@ -844,10 +891,27 @@ def risky_keys(text):
     return text if text in ("win+r", "win+x", "win+l") else None
 
 
+_FAST = re.compile(r"\s*fast(?:\s+(\d{1,3})(?:\s*s(?:ec(?:onds?)?)?)?)?\s*:\s*(.*)", re.I)
+_AFTER = re.compile(r"(?:done|ask|stuck|say|now|keep|note|wait|fast|more|none)\s*:|end[.;]?\s*$", re.I)
+
+
 def parse(reply, see=False):
     """The model's lines as orders. Everything that is not one of the known forms is dropped. `see`: also those of SEE."""
-    out = []
+    out, program = [], None
     for line in re.sub(r"(?m)^\s*```.*$", "", reply).strip().splitlines():
+        if program:                     # everything up to “end” belongs to it, with its indents
+            if not _AFTER.match(line):
+                program.text += line.rstrip() + "\n"
+                continue
+            program.look["closed"], program = True, None
+            if re.match(r"end\b", line, re.I):
+                continue
+        if see and (m := re.fullmatch(r"\s*fast\s+again\b[\s:#]*(\d?).*", line, re.I)):
+            out.append(Order("fast", 0, "", "again", look=dict(closed=True, seconds=0, again=int(m[1] or 1))))
+            continue
+        if see and (m := _FAST.fullmatch(line)):
+            out.append(program := Order("fast", 0, "", m[2].strip()[:120], look=dict(closed=False, seconds=int(m[1] or 0))))
+            continue
         line = line.strip()
         plain = re.sub(r"^(?:[-*•–]\s+|\d+[.)]\s+)", "", line)
         if see and plain != line and out and out[-1].verb in ("type", "add", "here", "keep", "note", "noteadd", "write"):

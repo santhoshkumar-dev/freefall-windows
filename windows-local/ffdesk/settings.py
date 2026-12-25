@@ -7,7 +7,7 @@ import winreg
 from PySide6.QtCore import QTimer, Qt
 from PySide6.QtWidgets import QApplication, QButtonGroup, QGridLayout, QWidget
 
-from ffdrive import indic_ear, memory, tongues
+from ffdrive import habits, indic_ear, memory, reading, tongues
 
 from . import colours, plans
 from .brain import Brain
@@ -198,7 +198,9 @@ class Settings(Sheet):
                 s["startup"] = starts()         # Windows decides, not what was chosen here once
             except OSError:
                 pass
-        put(Group(t, switch(d, "startup", "Open Freefall when I sign in to Windows"), switch(d, "gemini_live_start", "Listen as soon as Freefall opens")))
+        put(Group(t, switch(d, "startup", "Open Freefall when I sign in to Windows"), switch(d, "gemini_live_start", "Listen as soon as Freefall opens"),
+                  switch(d, "reflexes", "Quick reflexes", "Games and other quick things: your AI writes a small program, and this PC runs it at once.", True) if reading.able() else
+                  Row("Quick reflexes", "For games and other quick things. They need 105 MB more: run tools\\get_reflexes.py once.")))
 
     def page_ai(self, put):
         self.brain = Brain(self.d)
@@ -220,6 +222,11 @@ class Settings(Sheet):
         if not data["facts"] and not data["learned"]:
             put(words("Nothing is remembered yet.", "small"))
         put(words("It is kept in a file on this PC and goes to your AI model with your requests. Passwords, codes and bank details are never kept.", "small"))
+        if moves := [one for one in habits.load() if one["code"]][:12]:
+            put(words("Can do by heart", "head"))
+            put(Group(t, *[Row(one["what"][:1].upper() + one["what"][1:], f"{re.sub(r' - (?:Guest - |Personal - |Profile [0-9]+ - )?[^-]*$', '', one.get('title') or '')[:60]} · {one.get('runs', 1)} time{'s' * (one.get('runs', 1) != 1)}".strip(" ·"),
+                               Button(t, "Forget", lambda one=one: self.unlearn(one), "quiet", detail=f"Forget how to {one['what']}")) for one in moves]))
+            put(words("Quick things that worked once begin at once the next time, without a question to your AI.", "small"))
 
     def keep(self):
         text = self.new.text().strip()
@@ -228,6 +235,10 @@ class Settings(Sheet):
             if why:
                 return self.d.say(why)
             QTimer.singleShot(0, self, lambda: self.page(self.now))
+
+    def unlearn(self, one):
+        habits.drop(one["place"], one["code"])
+        QTimer.singleShot(0, self, lambda: self.page(self.now))         # not from inside of the button that goes away with it
 
     def drop(self, text):
         if memory.clear([("fact", text)]) is None:

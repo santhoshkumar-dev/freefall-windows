@@ -39,6 +39,7 @@ DEFAULTS = {
     "computer_tool": True,      # the model may also answer with its own computer tool. What it does with that goes through the same checks
     "open_line": True,          # questions go over a line that stays open, and the answer comes word by word. False: one HTTPS request for each
     "speech": "en",             # the language that the ear on this PC writes down, by its code in ffdrive/tongues.py. All of them also understand English in between
+    "reflexes": True,           # for what is quick the model writes a small program, and this PC runs it at the speed of the screen
     "head_start": True,         # “open YouTube and …”: it is opened while the rest of the sentence is still being said
     "reader": "",               # another model of the same provider that reads long pages, such as a cheaper one. "": the same one does it
     "picture_always": False,    # the picture of the window goes along when the list of its controls says too little, or the model asks for it. True: each time

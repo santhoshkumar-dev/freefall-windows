@@ -19,7 +19,7 @@ from queue import Empty, Queue
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import QApplication
 
-from ffdrive import chessboard, intent, listed, memory, mind, research, tongues
+from ffdrive import chessboard, intent, listed, memory, mind, reading, research, tongues
 from ffdrive.cloud import PROVIDERS, Client, CloudError, Kept, withheld
 from ffdrive.intent import read_only
 from ffdrive.mind import AGAIN, GO, HOLD, QUIET, REFUSED, SKIP, STOP, Step, agreed, bare, refused
@@ -70,6 +70,11 @@ def trouble(error):
 
 LATE = {"none": 2.5, "low": 4.0, "medium": 9.0, "high": 18.0}       # with the setting "second_request": when a slow answer is asked for once more
 HANGS = {"none": 6.0, "low": 9.0, "medium": 16.0, "high": 28.0}     # without it: only when not one word has come by then. That is hardly ever
+
+
+def quick(s):
+    """Whether the model may write programs that run at the speed of the screen (ffdrive/reflex.py)."""
+    return bool(s.get("reflexes", True) and reading.able())
 
 
 class Model:
@@ -498,7 +503,7 @@ class Plan(QObject):
             lines.append("Earlier: " + " | ".join(f'"{said}" -> {" ".join(how.split())}' for said, how in self.before))
         if problem:
             lines.append(f"A quick try of it did not work just now: {problem}")
-        return Step("do", words, said=words, memo=dict(memo or {}, context="\n".join(lines), known=known, learns=learns))
+        return Step("do", words, said=words, memo=dict(memo or {}, context="\n".join(lines), known=known, learns=learns, reflexes=quick(self.d.s)))
 
     @staticmethod
     def longer(words, more):
@@ -1040,7 +1045,7 @@ class Plan(QObject):
     def progress(self, e):
         """How far the running task has got. It goes on from there after an interruption."""
         if step := self.active:
-            step.memo = dict({key: step.memo[key] for key in ("context", "known", "learns") if key in (step.memo or {})}, story=e.get("story") or [], facts=e.get("facts") or [], silent=e.get("silent") or [], links=e.get("links") or [])
+            step.memo = dict({key: step.memo[key] for key in ("context", "known", "learns", "reflexes") if key in (step.memo or {})}, story=e.get("story") or [], facts=e.get("facts") or [], silent=e.get("silent") or [], links=e.get("links") or [])
             step.note = str(e.get("now") or "")
             self.show()
 
@@ -1108,7 +1113,9 @@ class Plan(QObject):
         if use in ("read", "page"):
             return self.job(lambda: self.model.read(self.GUIDES[use], str(e.get("text"))[:40000], e.get("effort") or ""), then)
 
-        def own(): return self.model.ask(self.GUIDES[use], str(e.get("text"))[:40000], "act", jpeg, e.get("effort") or "", use == "see", part if use == "see" else None)
+        guide = listed.quick(listed.SEE) if use == "see" and quick(self.d.s) else self.GUIDES[use]
+
+        def own(): return self.model.ask(guide, str(e.get("text"))[:40000], "act", jpeg, e.get("effort") or "", use == "see", part if use == "see" else None)
 
         def through():
             """Codex is the agent. When it does not work here, the own loop goes on from the same point: each question has all that it needs."""

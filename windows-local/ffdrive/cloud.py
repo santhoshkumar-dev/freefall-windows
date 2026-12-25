@@ -11,6 +11,7 @@ import time
 import uuid
 from pathlib import Path
 from ctypes import wintypes as w
+from contextlib import contextmanager
 from dataclasses import dataclass
 from http.client import HTTPConnection, HTTPException, HTTPSConnection
 from urllib.error import HTTPError, URLError
@@ -315,15 +316,26 @@ class Kept:
     so `open` can be called as soon as somebody starts to speak."""
     REST = 50       # seconds after which the other side may have hung up already
     taken = False   # a question is on its way over it
-    opening = False
+    opening = 0     # so many are just opening it, or looking whether it is still there. A question may wait for that: a new line takes ten times as long
 
     def __init__(self, connect=None):
         self.connect = connect or (lambda host: HTTPSConnection(host, timeout=GENERATION_TIMEOUT))
-        self.line, self.host, self.used, self.lock = None, None, 0.0, threading.Lock()
+        self.line, self.host, self.used, self.lock, self.count = None, None, 0.0, threading.Lock(), threading.Lock()
+
+    @contextmanager
+    def waking(self):
+        """When somebody begins to speak and when the task begins, the same line is opened. The first one to be done must not say that it is ready for both."""
+        with self.count:
+            self.opening += 1
+        try:
+            yield
+        finally:
+            with self.count:
+                self.opening -= 1
 
     def open(self, base):
         url = urlsplit(base)
-        with self.lock:
+        with self.waking(), self.lock:
             try:
                 self._line(url.netloc, url.scheme)
             except OSError:

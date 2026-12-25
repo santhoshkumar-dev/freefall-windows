@@ -325,10 +325,10 @@ class Agent:
             self.thread = self.server.call("thread/start", model="freefall", modelProvider="freefall", baseInstructions=wear[2], dynamicTools=TOOLS + [SKILL] * bool(skills()), cwd=str(HOME),
                                            approvalPolicy="never", sandbox="read-only", ephemeral=True, environments=[])["thread"]["id"]
 
-    @staticmethod
-    def guide():
+    def guide(self):
+        from .plan import quick
         known = skills()
-        return listed.TALK + ("\n\nSkills are instructions for certain tasks. When one fits, reply only with this line first, and you get it:\nskill: NAME\nThere are:\n"
+        return (listed.quick(listed.TALK) if quick(self.d.s) else listed.TALK) + ("\n\nSkills are instructions for certain tasks. When one fits, reply only with this line first, and you get it:\nskill: NAME\nThere are:\n"
                               + "\n".join(f"{name}: {what}" for name, (what, _) in known.items()) if known else "")
 
     def forget(self):

@@ -17,10 +17,10 @@ import threading
 import time
 from types import SimpleNamespace
 
-from .agent import AGAIN, COMMIT, NOTE, SEEKS, SEND, TOOLBAR, Agent, proof_of
+from .agent import AGAIN, BIN, COMMIT, NOTE, SEEKS, SEND, TOOLBAR, Agent, proof_of
 from .cloud_drive import masked, tells, theirs
 from .intent import strong
-from .listed import BROWSERS, BUTTON, FIELDS, HINT, PRESS, TAB, TIPS, again, brief, head_of, meant, named, parse, private, public, shortlist, sight, together, told, written
+from .listed import BROWSERS, BUTTON, DOC, FIELDS, HINT, PRESS, TAB, TIPS, again, brief, head_of, meant, named, parse, private, public, shortlist, sight, together, told, written
 from .steps import plain
 
 TURNS = 600                 # questions for one task
@@ -49,7 +49,7 @@ TELLS = .3                  # of a large window. When the names in the list stan
 # Words that speak of how something looks or where it is. Then the picture goes along at once. Without them the model asks for it when it needs it.
 SEEN = re.compile(r"\b(?:red|green|blue|yellow|orange|purple|pink|white|black|gr[ae]y|brown|colou?r\w*|pictures?|photos?|images?|icons?|logos?|charts?|graphs?|diagrams?|maps?|games?|chess|looks? like|(?:can|do) you see|"
                   r"(?:left|right|top|bottom|upper|lower)(?:most)? (?:side|corner|one|half|part|edge)|(?:on|at|to|in) the (?:left|right|top|bottom|middle|cent(?:er|re)|corner)|next to|beside|above|below|underneath|behind|"
-                  r"in front of|draw\w*|sketch\w*|paint\w*|circle|arrows?|underline|mark|label|point (?:at|to)|on (?:my|the) screen|over (?:the|my|our|his|her|their)|where (?:is|are|can|do))\b", re.I)
+                  r"(?:play|do|solve|beat|win|try|finish|complete) (?:this|that|these|it|the (?:game|test|level|round|puzzle))|in front of|draw\w*|sketch\w*|paint\w*|circle|arrows?|underline|mark|label|point (?:at|to)|on (?:my|the) screen|over (?:the|my|our|his|her|their)|where (?:is|are|can|do))\b", re.I)
 # A line that was meant as an order, though nobody here knows it. What stands behind it counted on it.
 TRIES = re.compile(r"(press|click|double|right|hover|drag|type|add|pick|select|scroll|find|read|open|search|close|go|move|paste|copy|run|launch|minimi[sz]e|maximi[sz]e)\b(?!\s*(?:$|[,.]))", re.I)
 PEN = re.compile(r"\b(?:draw\w*|sketch\w*|circle|arrows?|underline|mark|label|write|put)\b", re.I)
@@ -60,7 +60,7 @@ SHELL = re.compile(r"(?:the |windows'? |my )*(?:(task ?bar|start ?bar)|(?:(?:sys
 HIDDEN_ICONS = re.compile(r"hidden icons|ausgeblendete symbole|ic[oô]nes masqu|iconos ocultos|icone nascoste|[íi]cones ocultos|verborgen pictogrammen", re.I)
 SENDING = .9                # seconds that the ring runs before something is sent. Nobody is asked: it goes out by itself
 KEYS = {"press", "here", "scroll"}      # what goes to the part under the pointer, or to where the cursor is
-DOES = {"click", "double", "right", "drag", "type", "add", "here", "pick", "press", "scroll", "hover", "open", "search", "note", "noteadd", "select"}
+DOES = {"click", "double", "right", "drag", "type", "add", "here", "pick", "press", "scroll", "hover", "open", "search", "note", "noteadd", "select", "fast"}
 AWAY = {*INKS, "allow", "small", "takecode", "watch", "now", "open", "search", "note", "noteadd", "remember", "learn", "forget", "say", "ask", "done", "stuck", "volume", "media", "keep", "more", "none", "wait"}
 WEIGHS = {"ctrl+s", "ctrl+v", "ctrl+x", "delete", "ctrl+enter", "alt+s"}        # keys that change something of the user's
 NOTHING = SimpleNamespace(hwnd=0, pid=0, exe="", title="", cls="", app="nothing", rect=(0, 0, 0, 0))
@@ -226,8 +226,14 @@ class Eyes(Agent):
         self.flow = None                # a long text that is typed while it is being written: where, and how far
         self.chess, self.table = (memo or {}).get("chess"), None       # a game of chess on the screen, as it was known at the end of the last task
         self.unwished = ""              # something that the user did not ask for, and that was not done therefore
+        self.sheet = None               # where the page of a browser is, on the screen
+        self.way = []                   # where was clicked in this task until now. None once something else was done
+        self.moves, self.habit, self.opening_view = [], None, None      # the programs of this task, the one that is running from memory, and how it looked at the beginning
+        self.lens, self.old = None, None        # looks at the whole window at once, and the picture of the model without its colours
+        self.hurry = self.serial = False        # this line and the next one belong to the same picture: nothing has to be looked at in between
         self.about_them = list((memo or {}).get("known") or ())     # what is known about the user, as the model has it before it with numbers
         self.learns = (memo or {}).get("learns", True)      # the setting: it may note things by itself
+        self.reflexes = (memo or {}).get("reflexes", True)  # the setting: the model may write programs that run at the speed of the screen
         self.known_to, self.lately = 0, []      # how much of the story the model has been told already, and what the user has said since
         self.good = 0                   # actions of this answer that did something
         self.first = {}                 # the tabs of each browser window, when it was seen first
@@ -240,7 +246,9 @@ class Eyes(Agent):
         try:
             result = super().work(seconds)
         finally:
+            self.shut_lens()
             self.leave()
+        self.learn_move(result)
         result["heard"], result["last"] = self.ear.heard, brief(self.past()[self.known_to:])
         result["sighted"], result["permitted"] = self.asked_to_see[-12:], self.opened_up
         if self.noted:
@@ -364,6 +372,8 @@ class Eyes(Agent):
         view = None if spared else view or (self.picture(win, rows) if win.hwnd else None)
         if not ready:                   # else it was looked at twice already, some seconds apart
             self.still(win)
+        if self.turns == 1 and self.by_heart(win, rows):
+            return None                 # done already, from memory. Now somebody looks at what came of it
         scene = self.scene()
         self.spot = win.exe, frozenset((r["kind"], re.sub(r"\d+", "", r["title"]), r["selected"], r.get("toggle")) for r in rows), scene
         self.places[self.spot] += 1
@@ -515,11 +525,16 @@ class Eyes(Agent):
     def put_question(self, win, rows, view=None, use="see", **more):
         if use != "see":
             return super().put_question(win, rows, view, use=use, **more)
+        from . import habits
         self._check()
         self.asks += 1
         tips = TIPS.get("calculator" if win.title == "Calculator" else win.exe, "")
         if any(r.get("sealed") for r in rows):
             tips += " What is in the fields here is not shown to you, only whether they are filled. In a picture a password field is black."
+        if self.asks == 1 and not self.moves and self.reflexes and self.learns and win.hwnd and (tale := habits.tale(self.sight_of(win))):
+            tips += " The last time here it took several programs. Learn from them, and write one that does all of it:\n" + tale
+        if self.moves_known(win):
+            tips += " " + " ".join(f'You have written a program for this place that worked: "{one["what"]}", {one["runs"]} time{"s" * (one["runs"] != 1)}, {one["took"]} seconds. When it fits, "fast again {n}" runs it.' for n, one in enumerate(self.moves_known(win), 1))
         others, more = self.others(win), dict(more, title=win.title, context=self.context, playing=self.playing(), tips=tips.strip(), before=self.left if win.hwnd else None, size=self.size if view else None,
                                               why=self.bare, drawn=self.drawn(win, view), screen=self.room(win, view), small=self.lying_on_top(win, view))
         text = sight(self.task, self.name(win), rows, self.story, others, self.facts, **more)
@@ -627,6 +642,8 @@ class Eyes(Agent):
         verb = order.verb
         if verb in ("write", "draw"):
             return not (last and verb == "write")       # a text may go on in the next line
+        if verb == "fast":
+            return bool((order.look or {}).get("closed") or (order.look or {}).get("again")) and not (self.sought or self.bare or self.asks_first)
         if self.trouble or self.sought or self.bare or self.asks_first or verb not in ("click", "double", "hover", "scroll", "press", "open"):
             return False
         if verb == "press":
@@ -958,6 +975,8 @@ class Eyes(Agent):
                 try:
                     found = uia.on_screen(window, states=True)
                     self.loading = self.loading or browser and any(e["kind"] == BUTTON and str(e.get("id") or "").startswith("view_") and re.match(r"Stop\b", e["title"]) for e in found[:60])
+                    if browser and window.hwnd == win.hwnd:
+                        self.sheet = max((e["rect"] for e in found if e["kind"] == DOC), key=lambda r: r[2] * r[3], default=None)
                     return shortlist(found, window.rect, browser, whole)
                 except (OSError, ValueError):
                     pass
@@ -1119,6 +1138,12 @@ class Eyes(Agent):
             time.sleep(.02)
 
     def effect(self, before, timeout=1.2, takes=True):
+        if self.hurry:                  # the next place is of the same picture, and it is compared with that before it is touched
+            self.loose = ""
+            time.sleep(.03)
+            self.good += 1
+            self.t.did.append("done")
+            return "done, and the next one right after it"
         loose, self.loose = self.loose, ""
         self.quick = loose == "key"
         what = super().effect(before, .3 if loose and self.restless else .7 if loose == "key" else timeout, takes)
@@ -1191,6 +1216,9 @@ class Eyes(Agent):
         from . import winutil as wu
         from .router import _Unexpected
         count, sure, began, told_ = self.count, self.t.sure, time.monotonic(), len(self.story)
+        after = self.behind(order) if order.verb in ("click", "drag") and order.at and not order.points else None
+        self.serial = self.hurry        # one more of the same picture
+        self.hurry = bool(after and after.verb in ("click", "drag") and after.at and not after.points)
         if order.verb != "drag":
             self.stroke = None
         try:
@@ -1213,6 +1241,8 @@ class Eyes(Agent):
             self.unwished, outcome = "", AGAIN
         if order.verb == "click":
             self.cursor = order.name
+        if self.count > count and order.verb != "fast" and self.way is not None:
+            self.way = [*self.way, tuple(self.mine)] if order.verb == "click" and self.mine and len(self.way) < 4 and not order.text else None
         if self.count > count:
             self.t.sure = sure and order.verb in ("open", "search", "note", "noteadd", "close", "chess") and outcome != AGAIN
             self.weighty = self.weighty or self.weighs(order)
@@ -1786,6 +1816,148 @@ class Eyes(Agent):
         self.tell("note: " + ("it is in Notepad, and was read back there" if good else result["summary"]), good)
         return self.then(order, good)
 
+    # ---- reflexes, and what is known by heart
+    def moves_known(self, win):
+        from . import habits, reflex
+        return habits.known(self.sight_of(win))[:3] if win.hwnd and self.learns and reflex.able() and self.reflexes else []
+
+    def by_heart(self, win, rows):
+        """The same page, the same wish, and it looks the same as when a program worked here: then it runs at once, without a question to the model."""
+        from . import habits
+        size = win.rect[2] - win.rect[0], win.rect[3] - win.rect[1]
+        self.opening_view = self.sight_of(win), size, self.shot, win.title
+        if not win.hwnd or self.count or self.story or self.asks_first or not self.moves_known(win):
+            return False
+        habit, why = habits.at_once(self.sight_of(win), self.task, size, self.shot)
+        if not habit:
+            self.emit("trace", stage="habit", code=why)
+            return False
+        order = SimpleNamespace(verb="fast", n=0, name=habit["what"], text=habit["code"], at=None, to=None, points=None, look=dict(closed=True, seconds=habit.get("seconds") or 0, scale=tuple(habit["scale"])))
+        self.t = SimpleNamespace(win=win, rows=rows, listing=public(rows), view=None, orders=[order], moved=False, still=False, agreed="", sure=True, did=[], typed=[], whole=True)
+        self.expect, self.habit = win.hwnd, habit
+        self.about = win.hwnd, written(rows), None
+        self.emit("trace", stage="habit", code="used", count=habit.get("runs", 0))
+        try:
+            self.one(order)
+        finally:
+            self.habit = None
+        return True
+
+    def learn_move(self, result):
+        """A program that did all of the task, from its first screen on, is kept for the next time."""
+        from . import habits
+        good = result["status"] == "done"
+        last = self.moves[-1] if self.moves else None
+        if not last or not self.learns:
+            return
+        alone = good and self.count == last["count"] and len(self.moves) == 1       # whatever had to be done after it was missing in it
+        if last["habit"]:
+            return habits.went(last["habit"], alone and last["good"])
+        if not good or not last["good"] or not self.opening_view:
+            return
+        place, size, shot, title = self.opening_view
+        if alone and last["way"] is not None:
+            habits.keep(place, self.task.partition("\n")[0], last["what"], last["way"] + last["code"], last["seconds"], last["scale"], size, shot, last["took"], title)
+            self.emit("trace", stage="habit", code="learned")
+        elif len(self.moves) > 1 and all(one["place"] == place for one in self.moves):
+            habits.remember(place, [(one["code"], one["how"]) for one in self.moves])
+            self.emit("trace", stage="habit", code="noted")
+
+    def on_fast(self, order):
+        """A program of the model, for what is too quick to be asked about: it sees the screen sixty times a second, and acts at once."""
+        from . import reflex
+        what, win, habit = order.name or "the program", self.t.win, self.habit
+        if again_ := (order.look or {}).get("again"):
+            mine = self.moves_known(win)
+            if not 0 < again_ <= len(mine):
+                self.tell("fast again: there is no such program for this place. Write one", False)
+                return AGAIN
+            habit = mine[again_ - 1]
+            what, order.text, order.look = habit["what"], habit["code"], dict(order.look, closed=True, seconds=habit.get("seconds") or 0, scale=tuple(habit["scale"]))
+        if self.sought:
+            return self.only_look("fast")
+        if not reflex.able() or not self.reflexes:
+            self.tell("fast: this PC cannot do that. Use the other lines", False)
+            return AGAIN
+        if self.strayed(f"fast {what}"):
+            return AGAIN
+        self._guard_fg(win.hwnd)
+        self.before_it(win)
+        self.step("fast " + what)
+        self.clear_way(self.sheet_of(win, True))
+        x, y = win.rect[:2]
+        scale = (order.look or {}).get("scale") or (tuple(side / whole for side, whole in zip(self.size, (win.rect[2] - x, win.rect[3] - y))) if self.t.view and self.size else (1.0, 1.0))
+        # The clicks that led here belong to it, when it was nothing else: “click Start”, and then the program
+        way = None if self.way is None else "".join(f"click({round((px - x) * scale[0])}, {round((py - y) * scale[1])})\nchange(seconds=2)\nstill(seconds=2)\n" for px, py in self.way)
+        buttons = [r for r in self.t.rows if r["kind"] in PRESS and r["kind"] not in FIELDS and not self.wished(r["title"], r) and self.risky(r["title"], r)]
+        secret = any(r.get("sealed") for r in self.t.rows)
+
+        def shown(px, py):
+            self.mine = px, py
+            self.emit("target", x=px, y=py, verb="fast", from_x=px, from_y=py)
+
+        def aside(px, py):
+            """Freefall's own bar lies there: it steps aside."""
+            from . import winutil as wu
+            under = wu.window_at(px, py)
+            if not under or under.pid != self.ui_pid:
+                return False
+            self.emit("aside")
+            return True
+
+        def careful(px, py):
+            """What sends, pays or deletes is pressed by its name, with the checks for that."""
+            row = next((r for r in buttons if r["rect"][0] <= px < r["rect"][0] + r["rect"][2] and r["rect"][1] <= py < r["rect"][1] + r["rect"][3]), None)
+            return f'“{row["title"][:40]}” is not for a program. When the user wants that, press it with click' if row else ""
+        ears = SimpleNamespace(over=False)
+
+        def stopped():
+            from .router import _Stopped
+            if self.real():
+                raise _Stopped()
+            if self.ear.words or getattr(self.ear, "secrets", None):        # only words end it. A cough or the sound of the game does not
+                ears.over = True
+                raise Heard()
+            return False
+        screen = reflex.Screen(win.rect)
+        hands = reflex.Fingers(win, shown, aside, self.painted(), careful if buttons else None)
+        if secret:
+            hands.type = self.no_typing
+        try:
+            r = reflex.play(order.text, screen, hands, self.sheet_of(win), scale, (order.look or {}).get("seconds") or reflex.SECONDS, stopped)
+        finally:
+            screen.close()
+            if hands.clicks or hands.keys:
+                self.did()
+                self.good += 1
+                self.mine = hands.at or self.mine
+            if ears.over:
+                self.story.append(f"fast {what}: broken off after {hands.clicks} clicks, because the user said something")
+        self.emit("trace", stage="fast", code="fault" if r.fault else "ended" if not r.why else "stopped", ms=round(r.seconds * 1000), count=r.clicks)
+        did = f"{r.clicks} click{'s' * (r.clicks != 1)}" + (f" and {r.keys} keys" if r.keys else "") + f" in {r.seconds:.1f} seconds"
+        how = f"it broke off, {r.fault}. Before that {did}" if r.fault else f"{did}, then it ended" + (f": {r.why}" if r.why not in ("", "stop") else "")
+        said = " | ".join(" ".join(one.split()) for one in r.said)
+        self.moves.append(dict(what=what, code=order.text, seconds=(order.look or {}).get("seconds") or 0, scale=scale, took=r.seconds, way=way, good=not r.fault and not r.why and bool(r.clicks or r.keys), habit=habit, count=self.count,
+                               place=self.sight_of(win), how=how + (f". It printed: {said[:400]}" if said else "")))
+        if habit:
+            how = "you wrote this program here before, and it ran again from memory. " + how
+        self.tell(f"fast {what}: {how}" + (f". It printed: {said[:1500]}" if said else ""), not r.fault)
+        self.t.moved, self.kept = True, None
+        self.show_it(win)               # how it went is in the picture
+        return AGAIN
+
+    @staticmethod
+    def no_typing(text):
+        raise ValueError("there is a password field in this window, so a program does not type here")
+
+    def sheet_of(self, win, screen=False):
+        """The part of a window that a program looks at when it does not say where: the page of a browser. In dots of the window, or of the screen."""
+        l, t, r, b = win.rect
+        if win.exe in BROWSERS and self.sheet:
+            x, y, w, h = self.sheet
+            l, t, r, b = max(l, x), max(t, y), min(r, x + w), min(b, y + h)
+        return (l, t, r, b) if screen else (l - win.rect[0], t - win.rect[1], r - win.rect[0], b - win.rect[1])
+
     # ---- chess
     def on_chess(self, order):
         """The game on the board in this window. It is read and played exactly, without the model: that one is a good reader, and a bad player."""
@@ -2182,7 +2354,7 @@ class Eyes(Agent):
         """Along a path: a line in a paint program."""
         ends = self.far_end(order)
         if not order.points:
-            said = super().on_drag(order)
+            said = self.swift(order) if order.at and order.to and order.to.at and self.t.view else super().on_drag(order)
             self.stroke = ends
             return said
         from . import winutil as wu
@@ -2207,6 +2379,84 @@ class Eyes(Agent):
         self.stroke = ends
         self.tell(f'drag along {len(path)} points{f" ({order.name[:40]})" if order.name else ""}' + ("" if good else ": nothing on the screen changed"), good)
         return None if good else AGAIN
+
+    def swift(self, order):
+        """From one place of the picture to another. A quick one is enough mostly. When the thing did not come along, it goes slowly once more: lists and the desktop need a moment to take hold."""
+        from . import reflex
+        if self.sought:
+            return self.only_look("drag")
+        win, k = self.t.win, self.t.view[1]
+        l, t = win.rect[:2]
+        if not reflex.able() or any(not (0 <= end.at[0] < self.size[0] and 0 <= end.at[1] < self.size[1]) for end in (order, order.to)):
+            return super().on_drag(order)
+        ends = [(round(l + end.at[0] / k), round(t + end.at[1] / k)) for end in (order, order.to)]
+        if any(BIN.search(r["title"]) and r["rect"][0] <= x < r["rect"][0] + r["rect"][2] and r["rect"][1] <= y < r["rect"][1] + r["rect"][3] for r in self.t.listing for x, y in ends):
+            return super().on_drag(order)               # with its question
+        self._check()
+        self.make_room(ends)
+        self._guard_fg(win.hwnd)
+
+        def shown(x, y):
+            self.mine = x, y
+            self.emit("target", x=x, y=y, verb="drag", from_x=x, from_y=y)
+        now = self.near(win)
+        if not self.restless and (other := next((end for end in (order, order.to) if not self.as_seen(now, end.at)), None)):
+            self.differed.append(other.at)
+            self.tell(f"drag at {other.at[0]},{other.at[1]}: not done, it looks different there now", False)
+            return AGAIN
+        before, was = self.sign(win, self.t.rows), [reflex.flat(now[max(0, y - t - 40):y - t + 40, max(0, x - l - 40):x - l + 40]) for x, y in ends]
+        if not self.hurry:
+            self.before_it(win)
+        self.step("drag")
+        hands = reflex.Fingers(win, shown, painted=self.painted())
+        try:
+            hands.drag([(x - l, y - t) for x, y in ends], .08)
+        except (reflex.Halt, ValueError) as why:
+            self.tell(f'drag "{order.name[:40]}": not done, {why}', False)
+            return AGAIN
+        self.did()
+
+        def moved():
+            new = self.near(win)
+            return any(reflex.blobs(reflex.between(old, reflex.flat(new[max(0, y - t - 40):y - t + 40, max(0, x - l - 40):x - l + 40])), 6) for old, (x, y) in zip(was, ends))
+        end = time.monotonic() + .25
+        while not (good := moved()) and time.monotonic() < end:
+            self._check()
+        if not good:
+            good = self.pull(win, *ends) and moved()
+        if good and not self.hurry:
+            good = self.changed(before)
+        self.good += good
+        self.tell(f'drag "{order.name[:40] or "from " + ",".join(str(round(v)) for v in order.at)}" to "{order.to.name[:40] or ",".join(str(round(v)) for v in order.to.at)}"' + ("" if good else ": nothing on the screen changed"), good)
+        return None if good else AGAIN
+
+    def near(self, win):
+        """The window as it is now, all of it in one look. A look takes a sixtieth of a second, however large it is."""
+        from . import reflex
+        if not self.lens or self.lens.rect != tuple(win.rect):
+            self.shut_lens()
+            self.lens = reflex.Screen(tuple(win.rect))
+        return self.lens.grab()
+
+    def shut_lens(self):
+        if self.lens:
+            self.lens.close()
+        self.lens = None
+
+    def as_seen(self, now, at, reach=20):
+        """Whether a place still looks as in the picture that the answer is about. `now`: from near()"""
+        import cv2
+        import numpy as np
+        view, scale = self.t.view
+        if self.old is None or self.old[0] is not view:
+            self.old = view, cv2.imdecode(np.frombuffer(view, np.uint8), cv2.IMREAD_GRAYSCALE)
+        old, (x, y) = self.old[1], at
+        l, t, r, b = max(0, int(x) - reach), max(0, int(y) - reach), min(old.shape[1], int(x) + reach), min(old.shape[0], int(y) + reach)
+        part = now[round(t / scale):max(round(t / scale) + 1, round(b / scale)), round(l / scale):max(round(l / scale) + 1, round(r / scale))]
+        if r - l < 2 or b - t < 2 or not part.size:
+            return False
+        part = cv2.resize(cv2.cvtColor(part, cv2.COLOR_BGRA2GRAY), (r - l, b - t), interpolation=cv2.INTER_AREA)
+        return float(cv2.absdiff(old[t:b, l:r], part).mean()) < 45
 
     def on_press(self, order):
         if order.name == "ask":             # it opens a command line, ends an app or locks the PC
@@ -2312,6 +2562,8 @@ class Eyes(Agent):
         return self.held(act)
 
     def press_at(self, win, point, how="click"):
+        if (self.hurry or self.serial) and how == "click" and not self.holding:
+            return self.quick_tap(win, point)
         self.before_it(win)
         self.loose = "place"
         self.free_spot(win, (point[0] - 3, point[1] - 3, point[0] + 3, point[1] + 3))
@@ -2321,6 +2573,26 @@ class Eyes(Agent):
             self._check()
             return self.clicked["ok"]
         return self.held(act)
+
+    def quick_tap(self, win, point):
+        """One of several clicks that were planned from one picture. The place was compared with it just now."""
+        from . import reflex
+        if not self.hurry:              # the last one: what came of them all is looked at
+            self.before_it(win)
+            self.loose = "place"
+
+        def shown(x, y):
+            self.mine = x, y
+            self.emit("target", x=x, y=y, verb="click", from_x=x, from_y=y)
+        self._check()
+        try:
+            reflex.Fingers(win, shown).click(point[0] - win.rect[0], point[1] - win.rect[1])
+        except (reflex.Halt, ValueError) as why:
+            self.clicked = dict(ok=False, why=str(why))
+            return False
+        self.clicked = dict(ok=True)
+        self.emit("action", line=f"click at {point[0]} {point[1]}", status="ok")
+        return True
 
     def tap(self, win, point, how="click", still=None):
         """One click, and right before it the checks that count: the window in front, what lies under the pointer, and that the screen is still

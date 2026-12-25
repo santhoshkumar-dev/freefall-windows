@@ -44,7 +44,7 @@ ensure_dpi_aware()
 
 from ffdrive import launcher as L  # noqa: E402
 from ffdrive import router as R  # noqa: E402
-from ffdrive import parity, uia, intent, evidence, mate, documents, bench, names, agent, eyes
+from ffdrive import parity, uia, intent, evidence, mate, documents, bench, names, agent, eyes, reflex
 from ffdrive.profiles import PROFILES
 from ffdrive import winutil as wu  # noqa: E402
 
@@ -1842,6 +1842,23 @@ def play(args, ctl):
             monitor.stop()
 
 
+def own_line():
+    """The line of the desk gets a place of its own, and what every program takes for its keyboard is empty. Some libraries look at the keyboard while they are loaded (numpy does), and as long
+    as a thread waits there for the next line, Windows lets them stand still, for ever if none comes."""
+    import ctypes
+    import msvcrt
+    try:
+        line, empty = os.dup(0), os.open(os.devnull, os.O_RDONLY)
+        os.dup2(empty, 0)
+        os.close(empty)
+        k = ctypes.WinDLL("kernel32")
+        k.SetStdHandle.argtypes = [ctypes.c_uint32, ctypes.c_void_p]
+        k.SetStdHandle(0xFFFFFFF6, msvcrt.get_osfhandle(0))
+        sys.stdin = open(line, encoding="utf-8", errors=sys.stdin.errors if sys.stdin else "strict")
+    except (OSError, ValueError):
+        pass                            # there is no line: it was started by hand
+
+
 def standby():
     """Started ahead of time: everything is loaded, and the task comes over the pipe. Until then nothing is done. When the user begins
     to speak it looks at the window in front, and keeps that to itself until they have said what they want."""
@@ -1851,6 +1868,8 @@ def standby():
     from PIL import Image, ImageChops, ImageDraw, ImageStat  # noqa: F401
     Image.preinit()
     eyes.warm()
+    if reflex.able():
+        threading.Thread(target=reflex.warm, daemon=True).start()       # the first program shall not wait for that
     orders = queue.Queue()
 
     def read():
@@ -1890,6 +1909,7 @@ def standby():
 
 
 def main() -> int:
+    own_line()
     if sys.argv[1:] == ["--standby"]:
         standby()
     ap = argparse.ArgumentParser()

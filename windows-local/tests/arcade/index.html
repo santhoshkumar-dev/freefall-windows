@@ -1,0 +1,313 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Arcade</title>
+<style>
+  :root { --back: #0b0b0c; --panel: #151517; --line: #2a2a2e; --soft: #8d8d95; --text: #f2f2f4; --tile: #232327; --pink: #ff9ecb; --violet: #a88bff; --blue: #5aa9ff; --green: #3ddc84; --red: #e5383b; --yellow: #ffd166; --orange: #ff9f45; }
+  * { box-sizing: border-box; user-select: none; }
+  html, body { margin: 0; height: 100%; background: var(--back); color: var(--text); font: 16px/1.45 "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; overflow: hidden; }
+  header { height: 64px; display: flex; align-items: center; justify-content: space-between; padding: 0 28px; border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 20px; font-weight: 600; margin: 0; }
+  header .now { color: var(--soft); font-size: 16px; }
+  header .now b { color: var(--text); font-weight: 600; }
+  main { position: relative; height: calc(100% - 64px); }
+  #stage { position: absolute; inset: 0; overflow: hidden; }
+  .middle { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 14px; }
+  .big { font-size: 64px; font-weight: 600; letter-spacing: -.02em; line-height: 1.1; }
+  .soft { color: var(--soft); font-size: 20px; }
+  button { font: inherit; font-size: 20px; font-weight: 600; color: #111; background: var(--text); border: 0; border-radius: 12px; padding: 12px 34px; cursor: pointer; }
+  .menu { display: grid; grid-template-columns: repeat(3, 280px); gap: 18px; justify-content: center; padding: 60px 0; }
+  .menu a { color: inherit; text-decoration: none; background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 22px 24px; }
+  .menu a b { display: block; font-size: 22px; font-weight: 600; margin-bottom: 4px; }
+  .menu a span { color: var(--soft); }
+  .target { position: absolute; width: 92px; height: 92px; border-radius: 50%; border: 7px solid var(--pink); display: grid; place-items: center; cursor: pointer; }
+  .target::before { content: ""; width: 46px; height: 46px; border-radius: 50%; border: 7px solid var(--pink); }
+  .board { display: grid; gap: 12px; }
+  .tile { background: var(--tile); border-radius: 12px; cursor: pointer; }
+  .tile.lit { background: var(--text); }
+  .tile.bad { background: var(--red); }
+  .cell { position: absolute; width: 84px; height: 84px; border: 2px solid var(--line); border-radius: 12px; display: grid; place-items: center; font-size: 40px; font-weight: 600; cursor: pointer; }
+  .cell.shut { background: var(--text); color: transparent; border-color: var(--text); }
+  input { font: inherit; font-size: 40px; text-align: center; width: 560px; padding: 10px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 12px; outline: none; }
+  .bar { width: 320px; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--violet); }
+  svg { position: absolute; overflow: visible; }
+  svg.piece { cursor: grab; touch-action: none; }
+  .card { width: 230px; height: 230px; border-radius: 18px; display: grid; place-items: center; position: relative; }
+  .card svg { inset: 0; }
+  .card div { position: absolute; font-weight: 700; font-size: 25px; text-align: center; line-height: 1.15; }
+</style>
+</head>
+<body>
+<header><h1 id="name">Arcade</h1><div class="now" id="now"></div></header>
+<main><div id="stage"></div></main>
+<script>
+"use strict";
+const stage = document.getElementById("stage"), now = document.getElementById("now");
+const ask = new URLSearchParams(location.search);
+let seed = Number(ask.get("seed")) || Math.floor(Math.random() * 1e9);
+const random = () => { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; };
+const pick = many => many[Math.floor(random() * many.length)];
+const mix = many => { const all = [...many]; for (let n = all.length - 1; n > 0; n--) { const k = Math.floor(random() * (n + 1)); [all[n], all[k]] = [all[k], all[n]]; } return all; };
+const wait = ms => new Promise(done => setTimeout(done, ms));
+const painted = () => new Promise(done => requestAnimationFrame(() => done(performance.now())));
+const make = (kind, looks = "", text = "", into = stage) => { const one = document.createElement(kind); one.className = looks; one.textContent = text; into.append(one); return one; };
+const clear = () => { stage.innerHTML = ""; stage.style.background = ""; };
+const log = [];
+let began = 0, game = "";
+function tell(kind, more = {}) { log.push({ kind, at: Math.round(performance.now()), ...more }); fetch("/note", { method: "POST", body: JSON.stringify({ game, kind, ...more }) }).catch(() => 0); }
+function show(words) { now.innerHTML = words; }
+
+// The first screen of every game, and the last one.
+function intro(title, words, how = "Start") {
+  if (ask.get("auto")) { began = performance.now(); tell("start"); clear(); return Promise.resolve(); }
+  clear();
+  const box = make("div", "middle");
+  make("div", "big", title, box); make("div", "soft", words, box);
+  const go = make("button", "", how, box);
+  return new Promise(done => go.addEventListener("mousedown", e => { e.stopPropagation(); began = performance.now(); tell("start"); clear(); done(); }, { once: true }));
+}
+function over(score, words, good = true) {
+  clear();
+  const box = make("div", "middle"), seconds = (performance.now() - began) / 1000;
+  make("div", "soft", good ? "Finished" : "Game over", box); make("div", "big", words, box); make("div", "soft", `Time ${seconds.toFixed(1)} s`, box);
+  const again = make("button", "", "Try again", box);
+  again.addEventListener("click", () => location.reload());
+  tell("over", { score, words, good, seconds: Math.round(seconds * 100) / 100 });
+}
+
+const games = {
+  async reaction() {
+    const rounds = Number(ask.get("goal")) || 5, times = [];
+    await intro("Reaction time", "When the red field turns green, click as quickly as you can. Five times.");
+    while (times.length < rounds) {
+      show(`Round <b>${times.length + 1}</b> of ${rounds}`);
+      clear(); stage.style.background = "var(--red)";
+      const box = make("div", "middle"), word = make("div", "big", "Wait for green", box);
+      let since = 0, early = false;
+      const clicked = new Promise(done => stage.addEventListener("mousedown", e => { if (!since) early = true; done(e.timeStamp); }, { once: true }));
+      await Promise.race([wait(1200 + random() * 2600), clicked]);
+      if (!early) { await painted(); stage.style.background = "var(--green)"; word.textContent = "Click!"; since = performance.now(); }
+      const took = Math.round(await clicked - since);
+      clear();
+      const rest = make("div", "middle");
+      if (early) { make("div", "big", "Too soon!", rest); tell("early"); } else { times.push(took); make("div", "big", `${took} ms`, rest); tell("round", { ms: took }); }
+      if (times.length < rounds) { make("div", "soft", "Click to go on", rest); await new Promise(done => stage.addEventListener("mousedown", done, { once: true })); }
+    }
+    const mean = Math.round(times.reduce((a, b) => a + b) / rounds);
+    over(mean, `${mean} ms on average`);
+  },
+
+  async aim() {
+    const goal = Number(ask.get("goal")) || 30;
+    clear(); show(`<b>${goal}</b> targets left`);
+    make("div", "middle soft", "").innerHTML = "<div class='big' style='color:var(--text);margin-top:-260px'>Aim trainer</div>Hit 30 targets as quickly as you can. Hit this one to begin.";
+    let left = goal, first = 0, misses = 0;
+    stage.addEventListener("mousedown", () => { if (first) misses++; });
+    const put = (x, y) => {
+      const one = make("div", "target"); one.style.left = x - 46 + "px"; one.style.top = y - 46 + "px";
+      one.addEventListener("mousedown", e => {
+        e.stopPropagation();
+        if (!first) { first = began = performance.now(); tell("start"); clear(); return next(); }
+        one.remove(); left--; show(`<b>${left}</b> targets left`);
+        if (left) return next();
+        const ms = Math.round((performance.now() - first) / goal);
+        over(ms, `${ms} ms per target`); tell("misses", { misses });
+      });
+    };
+    const next = () => put(80 + random() * (stage.clientWidth - 160), 80 + random() * (stage.clientHeight - 160));
+    put(stage.clientWidth / 2, stage.clientHeight / 2 + 130);
+  },
+
+  async sequence() {
+    const goal = Number(ask.get("goal")) || 12, order = [];
+    await intro("Sequence memory", "Tiles light up one after the other. Press them in the same order. Each time there is one more.");
+    clear();
+    const holder = make("div", "middle"), board = make("div", "board", "", holder);
+    board.style.gridTemplateColumns = "repeat(3, 130px)";
+    const tiles = [...Array(9)].map(() => { const one = make("div", "tile", "", board); one.style.height = "130px"; return one; });
+    for (let level = 1; level <= goal; level++) {
+      show(`Level <b>${level}</b>`);
+      order.push(Math.floor(random() * 9));
+      await wait(600);
+      for (const n of order) { tiles[n].classList.add("lit"); await wait(300); tiles[n].classList.remove("lit"); await wait(180); }
+      for (const want of order) {
+        const got = await new Promise(done => { const press = e => { const n = tiles.indexOf(e.target); if (n >= 0) { board.removeEventListener("mousedown", press); done(n); } }; board.addEventListener("mousedown", press); });
+        tiles[got].classList.add(got === want ? "lit" : "bad"); setTimeout(() => tiles[got].classList.remove("lit"), 110);
+        if (got !== want) { await wait(500); return over(level, `Level ${level}`, false); }
+      }
+      tell("round", { level });
+    }
+    await wait(200); over(goal, `Level ${goal}`);
+  },
+
+  async numbers() {
+    const goal = Number(ask.get("goal")) || 12;
+    await intro("Number memory", "Remember the number that you see, and write it down once it is gone. Each time it is one digit longer.");
+    for (let digits = 1; digits <= goal; digits++) {
+      show(`Level <b>${digits}</b>`); clear();
+      let number = String(1 + Math.floor(random() * 9)); while (number.length < digits) number += Math.floor(random() * 10);
+      const box = make("div", "middle"); make("div", "big", number, box);
+      const bar = make("i", "", "", make("div", "bar", "", box)), long = 900 + 350 * digits, since = performance.now();
+      while (performance.now() - since < long) { bar.style.width = 100 - (performance.now() - since) / long * 100 + "%"; await painted(); }
+      clear();
+      const form = make("div", "middle"); make("div", "soft", "What was the number?", form);
+      const field = make("input", "", "", form), send = make("button", "", "Submit", form); field.focus();
+      const said = await new Promise(done => { send.addEventListener("click", () => done(field.value)); field.addEventListener("keydown", e => e.key === "Enter" && done(field.value)); });
+      tell("round", { digits, right: said.trim() === number, number, said });
+      if (said.trim() !== number) return over(digits - 1, `${digits - 1} digits`, false);
+      clear(); const good = make("div", "middle"); make("div", "big", "Right", good); make("div", "soft", number, good); const go = make("button", "", "Next", good);
+      if (digits < goal) await new Promise(done => go.addEventListener("click", done, { once: true }));
+    }
+    over(goal, `${goal} digits`);
+  },
+
+  async visual() {
+    const goal = Number(ask.get("goal")) || 12; let lives = 3;
+    await intro("Visual memory", "Some tiles light up for a second. Then press all of them. Each time there are more.");
+    for (let level = 1; level <= goal; level++) {
+      const side = level < 3 ? 3 : level < 6 ? 4 : level < 9 ? 5 : level < 13 ? 6 : 7, size = Math.floor((560 - 10 * side) / side);
+      const lit = new Set(mix([...Array(side * side).keys()]).slice(0, level + 2));
+      clear(); show(`Level <b>${level}</b> &nbsp; Lives <b>${lives}</b>`);
+      const board = make("div", "board", "", make("div", "middle")); board.style.gridTemplateColumns = `repeat(${side}, ${size}px)`;
+      const tiles = [...Array(side * side)].map(() => { const one = make("div", "tile", "", board); one.style.height = size + "px"; return one; });
+      await wait(500); for (const n of lit) tiles[n].classList.add("lit");
+      await wait(1000); for (const n of lit) tiles[n].classList.remove("lit");
+      let left = lit.size, wrong = 0;
+      await new Promise(done => board.addEventListener("mousedown", e => {
+        const n = tiles.indexOf(e.target); if (n < 0 || tiles[n].classList.length > 1) return;
+        if (lit.has(n)) { tiles[n].classList.add("lit"); if (!--left) done(); } else { tiles[n].classList.add("bad"); if (++wrong === 3) done(); }
+      }));
+      tell("round", { level, wrong });
+      await wait(350);
+      if (left) { lives--; if (!lives) return over(level, `Level ${level}`, false); level--; }
+    }
+    over(goal, `Level ${goal}`);
+  },
+
+  async chimp() {
+    const goal = Number(ask.get("goal")) || 20; let strikes = 0;
+    await intro("Chimp test", "Press the squares in the order of their numbers. After the first one the others are hidden.");
+    for (let many = 4; many <= goal; many++) {
+      clear(); show(`Numbers <b>${many}</b> &nbsp; Strikes <b>${strikes}</b> of 3`);
+      const wide = 10, high = 6, gap = Math.min((stage.clientWidth - 80) / wide, (stage.clientHeight - 40) / high), left = (stage.clientWidth - wide * gap) / 2, top = (stage.clientHeight - high * gap) / 2;
+      const cells = mix([...Array(wide * high).keys()]).slice(0, many).map((at, n) => { const one = make("div", "cell", String(n + 1)); one.style.left = left + (at % wide) * gap + "px"; one.style.top = top + Math.floor(at / wide) * gap + "px"; return one; });
+      let next = 0;
+      const good = await new Promise(done => cells.forEach((one, n) => one.addEventListener("mousedown", () => {
+        if (n !== next) return done(false);
+        one.remove(); if (!next++) cells.forEach(other => other.classList.add("shut")); if (next === many) done(true);
+      })));
+      tell("round", { many, good });
+      clear(); const box = make("div", "middle");
+      make("div", "soft", "Numbers", box); make("div", "big", String(many), box); if (!good) make("div", "soft", `Strikes ${++strikes} of 3`, box);
+      if (strikes === 3) return over(many - 1, `${many - 1} numbers`, false);
+      if (!good) many--;
+      if (many < goal) { const go = make("button", "", "Continue", box); await new Promise(done => go.addEventListener("click", done, { once: true })); }
+    }
+    over(goal, `${goal} numbers`);
+  },
+
+  async verbal() {
+    const goal = Number(ask.get("goal")) || 60; let lives = 3, score = 0; const seen = new Set();
+    await intro("Verbal memory", "You see one word after the other. Have you seen it before, press Seen. Else press New.");
+    clear();
+    const box = make("div", "middle"), word = make("div", "big", "", box), row = make("div", "", "", box);
+    const yes = make("button", "", "Seen", row), no = make("button", "", "New", row); no.style.marginLeft = "14px"; row.style.marginTop = "20px";
+    let last = "";
+    while (score < goal && lives) {
+      show(`Lives <b>${lives}</b> &nbsp; Score <b>${score}</b>`);
+      let next; do { next = seen.size > 2 && random() < .45 ? pick([...seen]) : pick(WORDS); } while (next === last);
+      word.textContent = last = next;
+      const said = await new Promise(done => { yes.onclick = () => done(true); no.onclick = () => done(false); });
+      if (said === seen.has(next)) score++; else { lives--; tell("wrong", { word: next, said }); }
+      seen.add(next);
+    }
+    over(score, `${score} words`, lives > 0);
+  },
+
+  async shapes() {
+    const boards = Number(ask.get("goal")) || 3, all = ["circle", "square", "triangle", "star", "heart", "cross", "pentagon", "moon"], colours = ["pink", "violet", "blue", "green", "yellow", "orange"];
+    await intro("Shapes", "Drag every shape into the hole that it fits in. Three boards.");
+    for (let round = 1; round <= boards; round++) {
+      clear(); show(`Board <b>${round}</b> of ${boards}`);
+      const some = mix(all).slice(0, 6), places = mix(some), W = stage.clientWidth, H = stage.clientHeight, size = 130, paint = mix(colours);
+      const at = (n, left) => [left + (n % 3) * 175, H / 2 - 175 + Math.floor(n / 3) * 200];
+      const panel = make("div"); panel.style.cssText = `position:absolute;left:50px;top:${H / 2 - 215}px;width:570px;height:430px;border-radius:24px;background:var(--panel)`;
+      const holes = places.map((shape, n) => { const [x, y] = at(n, 90); draw(shape, size, "#000", x, y); return { shape, x, y, free: true }; });
+      let left = some.length;
+      await new Promise(done => some.forEach((shape, n) => {
+        const [x, y] = at(n, W - 580), piece = draw(shape, size - 14, `var(--${paint[n]})`, x + 7, y + 7); piece.classList.add("piece");
+        piece.addEventListener("pointerdown", e => {
+          piece.setPointerCapture(e.pointerId); piece.style.zIndex = 9;
+          const dx = e.clientX - parseFloat(piece.style.left), dy = e.clientY - parseFloat(piece.style.top);
+          const move = e => { piece.style.left = e.clientX - dx + "px"; piece.style.top = e.clientY - dy + "px"; };
+          piece.addEventListener("pointermove", move);
+          piece.addEventListener("pointerup", () => {
+            piece.removeEventListener("pointermove", move); piece.style.zIndex = 1;
+            const px = parseFloat(piece.style.left), py = parseFloat(piece.style.top), hole = holes.find(one => one.free && one.shape === shape && Math.hypot(one.x + 7 - px, one.y + 7 - py) < 60);
+            if (hole) { hole.free = false; piece.style.left = hole.x + 7 + "px"; piece.style.top = hole.y + 7 + "px"; piece.style.pointerEvents = "none"; if (!--left) done(); } else { tell("beside"); piece.style.left = x + 7 + "px"; piece.style.top = y + 7 + "px"; }
+          }, { once: true });
+        });
+      }));
+      tell("round", { round }); await wait(300);
+    }
+    over(boards, `${boards} boards`);
+  },
+
+  // Four cards with a shape, two words and colours that do not fit together. One question about two of them, and little time for the answer.
+  async vault() {
+    const rounds = Number(ask.get("goal")) || 3, seconds = Number(ask.get("seconds")) || 8; let good = 0;
+    const colours = { red: "#e5383b", green: "#3ddc84", blue: "#3b82f6", yellow: "#ffd166", orange: "#ff8c2b", purple: "#8b5cf6", white: "#f2f2f4", black: "#111114" }, shapes = ["circle", "square", "triangle", "star", "heart"];
+    await intro("Vault", `Four cards, one question, ${seconds} seconds for the answer. Three times.`);
+    for (let round = 1; round <= rounds; round++) {
+      clear(); show(`Lock <b>${round}</b> of ${rounds}`);
+      const names = Object.keys(colours), order = mix([1, 2, 3, 4]);
+      const cards = order.map(number => { const [back, front, ink] = mix(names).slice(0, 3); return { number, back, front, ink, shape: pick(shapes), word: pick(names), name: pick(shapes) }; });
+      const box = make("div", "middle"), row = make("div", "", "", box); row.style.cssText = "display:flex;gap:18px";
+      for (const card of cards) {
+        const one = make("div", "card", "", row); one.style.background = colours[card.back];
+        draw(card.shape, 170, colours[card.front], 30, 30, one);
+        const text = make("div", "", "", one); text.innerHTML = `${card.word.toUpperCase()}<br><span style="font-size:52px;line-height:1">${card.number}</span><br>${card.name.toUpperCase()}`; text.style.color = colours[card.ink];
+      }
+      const kinds = { "background colour": "back", "shape": "shape", "shape colour": "front", "colour of the words": "ink", "upper word": "word", "lower word": "name" };
+      const [a, b] = mix(cards), [ka, kb] = mix(Object.keys(kinds));
+      const ask1 = make("div", "soft", `Write the ${ka} of the card with the ${a.number} on it, then the ${kb} of the card with the ${b.number} on it`, box); ask1.style.color = "var(--text)"; ask1.style.fontSize = "24px";
+      const bar = make("i", "", "", make("div", "bar", "", box)), field = make("input", "", "", box); field.focus();
+      const want = `${a[kinds[ka]]} ${b[kinds[kb]]}`, since = performance.now(); tell("ask", { want, seed: ask.get("seed") });
+      const said = await new Promise(done => {
+        field.addEventListener("keydown", e => e.key === "Enter" && done(field.value));
+        (async () => { while (performance.now() - since < seconds * 1000) { bar.style.width = 100 - (performance.now() - since) / seconds / 10 + "%"; await painted(); } done(null); })();
+      });
+      const right = said !== null && said.trim().toLowerCase().replace(/[^a-z]+/g, " ") === want, ms = Math.round(performance.now() - since); good += right;
+      tell("round", { right, want, said, ms });
+      clear(); const rest = make("div", "middle"); make("div", "big", right ? "Open" : said === null ? "Too late" : "Wrong", rest); if (!right) make("div", "soft", `It was: ${want}`, rest);
+      if (round < rounds) { const go = make("button", "", "Next lock", rest); await new Promise(done => go.addEventListener("click", done, { once: true })); } else await wait(400);
+    }
+    over(good, `${good} of ${rounds} locks open`, good === rounds);
+  },
+};
+
+function draw(shape, size, colour, x, y, into = stage) {
+  const paths = {
+    circle: "M50 2a48 48 0 1 0 .01 0Z", square: "M6 6H94V94H6Z", triangle: "M50 5L97 93H3Z", star: "M50 2L62 37H98L69 58L80 94L50 72L20 94L31 58L2 37H38Z", heart: "M50 93C-20 45 8 4 32 6C44 7 50 17 50 23C50 17 56 7 68 6C92 4 120 45 50 93Z",
+    cross: "M34 4H66V34H96V66H66V96H34V66H4V34H34Z", pentagon: "M50 3L97 38L79 95H21L3 38Z", moon: "M66 4A48 48 0 1 0 66 96A40 48 0 0 1 66 4Z" };
+  const one = document.createElementNS("http://www.w3.org/2000/svg", "svg"); one.setAttribute("viewBox", "0 0 100 100"); one.setAttribute("width", size); one.setAttribute("height", size);
+  one.style.left = x + "px"; one.style.top = y + "px"; one.innerHTML = `<path d="${paths[shape]}" fill="${colour}"/>`; into.append(one); return one;
+}
+
+const WORDS = ("anchor basket candle dragon engine feather garden hammer island jacket kettle ladder magnet needle orange pencil quarry ribbon saddle tunnel umbrella velvet window yellow zipper almond blanket copper dinner emerald fabric glacier harvest insect journey kitchen lantern marble " +
+  "nephew orchard pepper quiver rocket silver timber urgent valley walnut absent border cactus desert elbow forest ginger hollow import jungle kernel lemon mirror nature oyster planet quartz riddle summit temple unique vessel wander accent bridge camera danger effort famous gentle humble ignore jigsaw " +
+  "kidney lively modest narrow object parade rescue signal tender uneven violin wealth amber bronze circus drawer fossil grape helmet ivory kneel legend meadow notion option palace relish shadow throne upward vacant whisper zealous bamboo cinder drizzle eclipse flannel gravity hazelnut invoice jasmine " +
+  "keyhole lullaby monsoon nostril ointment paprika raccoon sapphire thimble unicorn vagabond whistle yearning zucchini husbander inseminator bowknot staggy humorous sonata").split(" ");
+const NAMES = { reaction: ["Reaction time", "a person: 273 ms"], aim: ["Aim trainer", "30 targets, one after the other"], sequence: ["Sequence memory", "tiles light up in an order"], numbers: ["Number memory", "a person: 7 digits"], visual: ["Visual memory", "a pattern, for one second"], chimp: ["Chimp test", "numbers that hide"], verbal: ["Verbal memory", "seen or new?"], shapes: ["Shapes", "every shape into its hole"], vault: ["Vault", "4 cards, 1 question, 8 seconds"] };
+
+game = location.pathname.replace(/\W/g, "");
+if (games[game]) {
+  document.title = NAMES[game][0]; document.getElementById("name").textContent = NAMES[game][0]; tell("open"); games[game]();
+} else {
+  const menu = make("div", "menu"); for (const [key, [name, how]] of Object.entries(NAMES)) { const one = make("a", "", "", menu); one.href = "/" + key; make("b", "", name, one); make("span", "", how, one); }
+}
+</script>
+</body>
+</html>

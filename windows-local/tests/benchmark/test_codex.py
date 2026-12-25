@@ -2,6 +2,7 @@
 import json
 import sys
 import threading
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -143,6 +144,44 @@ class Asking(unittest.TestCase):
         with self.assertRaises(codex.Lost):
             self.agent.ask(self.question(first=True, said="x"))
         self.assertFalse(self.agent.able(), "it is left alone for a while")
+
+
+class Line(unittest.TestCase):
+    """A new line to the model takes more than a second. Nobody waits for that while one is there."""
+
+    def test_a_line_that_is_being_checked_is_no_busy_one(self):
+        from ffdesk import plan
+        from ffdrive.openline import OpenLine
+
+        class Wire:
+            def alive(self): return True
+            def close(self): pass
+            def answers(self):              # the other side answers after a moment
+                time.sleep(.2)
+                return True
+        dialled = []
+
+        def dial(*_):
+            dialled.append(1)
+            time.sleep(.1)
+            return Wire()
+        desk = NS(s=dict(cloud_provider="foundry", cloud_models=dict(foundry="m"), cloud_endpoints={}), plan=NS(eyes=True))
+        model = plan.Model(desk)
+        line = OpenLine(None, 5, dial)
+        model.lines["act"].append(line)
+        both = [threading.Thread(target=line.open, args=("https://here/v1", {"Authorization": "x"})) for _ in range(2)]        # somebody begins to speak, and right after it the task begins
+        both[0].start()
+        time.sleep(.05)
+        both[1].start()
+        time.sleep(.12)                     # the first one is done, the second one still asks whether the line is alive
+        self.assertTrue(line.lock.locked())
+        self.assertIs(model.line("act"), line)
+        for one in both:
+            one.join()
+        self.assertEqual((line.opening, len(dialled)), (0, 1))
+        line.taken = True
+        self.assertIsNot(model.line("act"), line)
+        line.end.cancel()
 
 
 if __name__ == "__main__":
