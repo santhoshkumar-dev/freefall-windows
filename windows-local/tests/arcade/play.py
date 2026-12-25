@@ -32,10 +32,15 @@ def spent(more=0.0):
     return before + more
 
 
+def spoken():
+    """Seconds since the person's own Freefall did something. Who works by voice touches neither the mouse nor the keyboard."""
+    return time.time() - max((one.stat().st_mtime for one in (talk.ROOT / "logs" / "activity").glob("*.log")), default=0)
+
+
 def main(names, words, more, seconds, reflexes, label, detail, url="", times=1):
     if spent() > LIMIT:
         sys.exit(f"{spent():.2f} euros are spent. Nothing was started.")
-    if not talk.free(quiet=6, wait=20):
+    if not talk.free(quiet=6, wait=20) or spoken() < 180:
         sys.exit("The desktop is in use. Nothing was started.")
     hall, place, t = Hall(), None, None
     try:
