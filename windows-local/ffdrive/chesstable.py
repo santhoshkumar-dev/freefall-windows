@@ -7,9 +7,10 @@ from __future__ import annotations
 import time
 from types import SimpleNamespace
 
-from . import chess, chessboard
+from . import chess, chessboard, stockfish
 
-THINK = .8                              # seconds for a move
+THINK = .8                              # seconds for a move of our own program
+STRONG = 1.5                            # and of Stockfish
 ARROW, INK = "chess-move", "#2f9e57"
 TRIED = 1.1                             # seconds until a move that was made has to show on the board
 UNSURE = 2.5                            # seconds that a board may look like nothing that is possible, before somebody has to look at it
@@ -249,7 +250,7 @@ class Table:
                 if time.monotonic() - waits > patience:
                     return f"{self.count(made)}It is the turn of {SIDES[self.game.side]}, and nothing has moved for {patience} seconds. Look whether the game is over or something has to be pressed. Else write chess play again"
                 continue
-            thought = chess.think(self.game, THINK, stop=self.busy, avoid=self.refused)
+            thought = stockfish.think(self.game, STRONG, stop=self.busy, own=THINK, avoid=self.refused)
             me._check()
             if not thought.move:
                 return f"{self.count(made)}The board takes no move now. Look why: a message, the end of the game, or the time is over"
@@ -331,7 +332,7 @@ class Table:
                 self.clear()
                 return self.ending(end)
             if self.game.side == self.mine or not always:
-                thought = chess.think(self.game, THINK * 1.3, stop=self.busy)
+                thought = stockfish.think(self.game, STRONG, stop=self.busy, own=THINK * 1.3)
                 me._check()
                 words = self.game.words(thought.move)
                 self.arrow(thought.move)
@@ -370,7 +371,7 @@ class Table:
             return f"{self.ending(end)}. Position: {game.fen()}"
         best, avoid = [], []
         for n in range(3):
-            thought = chess.think(game, THINK if not n else .35, stop=self.busy, book=False, avoid=avoid)
+            thought = stockfish.think(game, STRONG if not n else .5, stop=self.busy, own=THINK if not n else .35, book=False, avoid=avoid)
             self.me._check()
             if not thought.move:
                 break

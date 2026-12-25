@@ -46,7 +46,9 @@ Freefall sees the window in front of you, so you can speak about what is there: 
 
 "Write these points on my screen" works in every window, also in a chat with another assistant. A long text gets a dark card of its own. "Erase that" takes it away.
 You can also give it a job: "play this game by yourself", "go through all of them". It goes on until the job is done or you say stop.
-You can speak Tamil, and mix Tamil and English in one sentence. Choose it in Settings → Voice → "I speak", or say "switch to Tamil" and "switch to English". Speak as you like. These go at once, without the AI:
+You can speak 26 languages of India: Tamil, Hindi, Telugu, Kannada, Malayalam, Bengali, Marathi, Gujarati, Punjabi, Urdu, Odia, Assamese, Nepali, Bhojpuri, Maithili, Chhattisgarhi, Haryanvi, Konkani, Sindhi, Kashmiri, Dogri, Sanskrit, Manipuri, Santali, Bodo and Bhili. English works in each of them, also in the same sentence. Choose yours in Settings → Voice → "I speak", or say "switch to Hindi". The speech model for them is fetched once with `python tools/get_languages.py`.
+
+Speak as you like. A few things go at once, without the AI, in the larger ones of these languages. In all others say these in English. In Tamil, for example:
 
 | Say | |
 |---|---|
@@ -97,7 +99,9 @@ Open a chess page or app with a board, or let Freefall do it: "play chess for me
 - "Play for me." It plays until the game is over, and waits for the other side by itself.
 - "Knight to f3." "Pawn takes d5." "Castle." It makes the move that you say, and looks whether the board took it.
 - "What is the best move?" "Show me the best move each time." An arrow shows it.
-- "Am I winning?" "Why?" It looks at the position first.
+- "Am I winning?" "Why?"
+
+With Stockfish, the strongest open chess program, it also stands up to the strongest computer players. Fetch it once with `python tools/get_stockfish.py` (81 MB). Without it Freefall uses its own, much weaker one. It looks at the position first.
 
 Against another person on the internet, help from a program is against the rules of chess sites, and they close accounts for it. There Freefall only makes the moves that you say, and asks before it does more.
 

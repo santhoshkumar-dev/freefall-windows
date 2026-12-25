@@ -57,7 +57,7 @@ FIXED = [(_any(*said), plain) for plain, said in (
 )]
 OPEN = rf"(?:(?:open|start|launch|ஓபன்) {DO}|திற(?:ங்க|ங்கள்|க்கவும்|ந்திடு)?)"
 OPENED = r"(?:(?:open|start|launch|ஓபன்) (?:பண்ணி|பண்ணிட்டு|பண்ணிவிட்டு|பண்ணி விட்டு|செய்து|செஞ்சு)|திறந்து(?:ட்டு|விட்டு)?|போய்|போயி)"        # “open it and …”
-NAME = r"(?P<name>[A-Za-z0-9][\w .+&'’]{0,40}?)(?:-?(?:ல|இல்|க்கு|ல போய்))?"
+NAME = r"(?P<name>[A-Za-z0-9][A-Za-z0-9\u00c0-\u024f .+&'’_-]{0,40}?)(?:-?(?:ல|இல்|க்கு|ல போய்))?"
 _OPEN = re.compile(rf"{NAME}{OBJECT}\s+{OPEN}", re.I)
 _THEN = re.compile(rf"{NAME}{OBJECT}\s+(?:{OPENED}|{OPEN}[\s,.]+(?:அப்புறம்|அப்பறம்|பிறகு|and|then)){END}[\s,]*(?P<rest>.*)", re.I | re.S)
 _PLAY = re.compile(rf"(?P<song>.+?)(?:[-\s]?ஐ|[-\s](?:பாட்டு|பாட்டை|பாட்ட|பாடல்|பாடலை|song|songs)(?:[-\s]?ஐ)?)?\s+(?:play {DO}|போடு(?:ங்க|ங்கள்)?|வை(?:ங்க)?|ப்ளே {DO})", re.I | re.S)

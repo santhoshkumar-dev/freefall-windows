@@ -5,14 +5,14 @@ import sys
 import winreg
 
 from PySide6.QtCore import QTimer, Qt
-from PySide6.QtWidgets import QApplication, QButtonGroup, QWidget
+from PySide6.QtWidgets import QApplication, QButtonGroup, QGridLayout, QWidget
 
-from ffdrive import indic_ear, memory
+from ffdrive import indic_ear, memory, tongues
 
 from . import colours, plans
 from .brain import Brain
 from .common import ROOT
-from .kit import Button, Dot, Group, Line, Page, Pick, Press, Row, Sheet, Switch, beside, column, empty, scrolling, words
+from .kit import Button, Choice, Dot, Group, Line, Page, Pick, Press, Row, Sheet, Switch, beside, column, empty, scrolling, words
 
 START_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 SIZES = (15, 19, 24)        # of the answers
@@ -155,13 +155,18 @@ class Settings(Sheet):
         self.content.setContentsMargins(26, 22, 26, 22)
         column(right, 0, (0, 0, 4, 6)).addWidget(self.area)
         self.whole.addWidget(beside(left, (right, 1), gap=0))
-        self.nav.idToggled.connect(lambda n, on: self.page(n) if on else None)
+        self.nav.idToggled.connect(lambda n, on: self.turned(n) if on else None)
         self.brain = None
+        self.choosing = False               # the list of the languages is open
         self.nav.button(page).setChecked(True)
 
     @property
     def now(self):
         return max(0, self.nav.checkedId())
+
+    def turned(self, n):
+        self.choosing = False
+        self.page(n)
 
     def page(self, n):
         self.brain = None
@@ -228,15 +233,43 @@ class Settings(Sheet):
 
     def page_voice(self, put):
         d, s, t = self.d, self.d.s, self.theme
-        both = indic_ear.there()
+        both, now = indic_ear.there(), tongues.code(s.get("speech"))
+        name, own = tongues.LANGUAGES[now]
         put(Group(t, Row("Microphone on and off", "", Recorder(d)),
-                  Row("I speak", "Tamil and English work in one sentence." if both else "Tamil needs its speech model first, 1.4 GB. Run tools\\get_tamil.py once.", Pick(t, "I speak", ["English", "Tamil + English"], int(s.get("speech") == "tamil"), lambda n: update(d, "speech", ["english", "tamil"][n]))),
+                  Row("I speak", "English works in every language, also in the same sentence." if both else "Other languages need their speech model first, 1.4 GB. Run tools\\get_languages.py once.",
+                      Button(t, name if name == own else f"{name} · {own}", self.languages, detail="Change the language that I speak")),
                   Row("How long I may pause", "Freefall waits this long before it answers.", Pick(t, "How long I may pause", ["Short", "Normal", "Long"], nearest(PAUSES, s.get("pause")), lambda n: update(d, "pause", PAUSES[n]))),
                   switch(d, "head_start", "Begin while I am still speaking", "“Open YouTube and …”: it opens before you have finished.", True),
                   switch(d, "voice_replies", "Read the answers aloud", "Otherwise they are only shown.")))
+        if self.choosing:
+            put(self.all_languages(now))
         put(words("Your voice stays on this PC. A speech model on your graphics card writes down what you say, and only the words go on.", "small"))
         if both:                # its license wants this where the user sees it
-            put(words("Tamil: Built with Indic-Transcribe-Flex from Bodhan AI / AI4Bharat.", "small"))
+            put(words("Languages of India: Built with Indic-Transcribe-Flex from Bodhan AI / AI4Bharat.", "small"))
+
+    def languages(self):
+        """Show all of them, or put the list away again."""
+        self.choosing = not self.choosing
+        QTimer.singleShot(0, self, lambda: self.page(self.now))         # not from inside of the button that goes away with it
+
+    def all_languages(self, now):
+        box = QWidget()
+        grid = QGridLayout(box)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setSpacing(8)
+        for n, (code, (name, own)) in enumerate(tongues.LANGUAGES.items()):
+            one = Choice(self.theme, name, own if own != name else "The best ear for English alone", on=code == now)
+            one.setAccessibleName(f"{name}, {own}")
+            one.clicked.connect(lambda _=False, code=code: self.speak(code))
+            grid.addWidget(one, n // 3, n % 3)
+        for n in range(3):
+            grid.setColumnStretch(n, 1)
+        return box
+
+    def speak(self, code):
+        if code != tongues.code(self.d.s.get("speech")):
+            update(self.d, "speech", code)
+        self.languages()
 
     def page_safety(self, put):
         d, s, t = self.d, self.d.s, self.theme

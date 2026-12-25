@@ -916,14 +916,15 @@ CLOCK = re.compile(r"\b(?:(?:[01]?\d|2[0-3])(?::[0-5]\d(?:\s*[ap]\.\s?m\b\.?)?|[
 
 
 def _runs(text):
-    """What is read out one after the other: (its kinds, where it begins)."""
+    """What is read out one after the other: (its kinds, where it begins). A word in Tamil or Hindi is one word, with the signs on its letters."""
     from .spelling import DIGITS, SYMBOLS, WORDS
+    from .tongues import LETTERS, OTHER
     run, start = "", 0
-    for m in [*re.finditer(r"[\w']+|[@#$€%&*+=\\/|~^<>]", text), None]:
+    for m in [*re.finditer(rf"(?:[\w']|[{LETTERS}])+|[@#$€%&*+=\\/|~^<>]", text), None]:
         word = m[0].lower() if m else ""
         # n: "kilo", d: one digit, m: a longer number, s: a sign, l: one letter, t: a time of day
         kind = ("t" if word == "clocktime" else "n" if word in WORDS else "d" if word in DIGITS or word.isdigit() and len(word) == 1 else "m" if word.isdigit() else
-                "s" if word in SYMBOLS and word != "space" or word and not word[0].isalnum() else "l" if len(word) == 1 and word.isalpha() else "")
+                "s" if word in SYMBOLS and word != "space" or word and not word[0].isalnum() else "l" if len(word) == 1 and word.isalpha() and not OTHER.match(word) else "")
         if word in ("capital", "small", "uppercase", "lowercase", "letter", "digit", "double", "triple", "oh") and run:
             continue
         if kind == "s" and "n" not in run and _SUM.search(text):

@@ -19,7 +19,7 @@ from .live_voice import Microphone
 from .speech import stop_phrase
 from .spoken import Spoken,interrupts,without_echo
 from . import own,signin
-from ffdrive import memory
+from ffdrive import memory,tongues
 from ffdrive.cloud import permits_text,withheld
 from ffdrive.mind import STOP,agreed,bare,refused
 
@@ -177,7 +177,7 @@ class Continuous(QObject):
 
     def how(self):
         """What the worker is told when it starts."""
-        return [str(os.getpid()),"--words",str(memory.WORDS),"--pause",str(self.pace())]+["--language","tamil"]*(self.d.s.get("speech")=="tamil")+["--processor"]*self.slow if self.engine=="local" else []
+        return [str(os.getpid()),"--words",str(memory.WORDS),"--pause",str(self.pace())]+["--language",tongues.code(self.d.s.get("speech"))]+["--processor"]*self.slow if self.engine=="local" else []
 
     def pace(self):
         """Seconds of silence that end a phrase, by the settings. 0: as Freefall thinks best."""
@@ -497,9 +497,9 @@ class Continuous(QObject):
                 d.writer.settle()
 
     def fit(self,text):
-        """What the panel may show of it. Somebody else may be looking."""
+        """What the pill may show of it: a password or a code never, as somebody else may be looking. Then it only goes on listening."""
         then,last=self.d.plan.heard
-        return "•"*max(4,min(24,len(re.sub(r"\W","",text)))) if self.d.private and self.d.private.about_to() or len(text)<4000 and withheld(text,last if time.monotonic()-then<30 else "") else text
+        return "Listening" if self.d.private and self.d.private.about_to() or len(text)<4000 and withheld(text,last if time.monotonic()-then<30 else "") else text
 
     def heard(self,text):
         """One finished phrase."""

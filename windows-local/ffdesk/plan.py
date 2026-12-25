@@ -19,7 +19,7 @@ from queue import Empty, Queue
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import QApplication
 
-from ffdrive import chessboard, intent, listed, memory, mind, research, tamil
+from ffdrive import chessboard, intent, listed, memory, mind, research, tongues
 from ffdrive.cloud import PROVIDERS, Client, CloudError, Kept, withheld
 from ffdrive.intent import read_only
 from ffdrive.mind import AGAIN, GO, HOLD, QUIET, REFUSED, SKIP, STOP, Step, agreed, bare, refused
@@ -29,7 +29,7 @@ from .watch import record
 
 # After a run of phrases that were not for Freefall, only something that sounds like a request is looked at.
 class Either:
-    """A request in English, or in Tamil."""
+    """A request in English, or in another language."""
 
     def __init__(self, *ways):
         self.ways = ways
@@ -38,7 +38,7 @@ class Either:
         return next((found for way in self.ways if (found := way.search(text))), None)
 
 
-REQUEST = Either(tamil.WANTS, re.compile(r"\b(?:freefall|free fall)\b|^(?:open|close|click|go|search|find|look|play|pause|type|write|note|add|read|research|"
+REQUEST = Either(tongues.WANTS, re.compile(r"\b(?:freefall|free fall)\b|^(?:open|close|click|go|search|find|look|play|pause|type|write|note|add|read|research|"
                      r"tell|show|switch|scroll|press|start|make|create|send|reply|turn|set|undo|copy|paste|what|who|how|when|where|why|can you|"
                      r"could you|please|i want|i need|take|put|move|save|download|summari[sz]e|explain|compare|now|then|also|and|no|actually)\b", re.I))
 # Words that take something back. Without one of them an answer to a side question leaves the work alone.

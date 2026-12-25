@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from ffdrive import chess, chessboard, chesstable, listed
+from ffdrive import chess, chessboard, chesstable, listed, stockfish
 
 MIDDLE = "r1bqk2r/ppp2ppp/2n1pn2/3p4/1b1PP3/2N2N2/PPP2PPP/R1BQKB1R b KQkq -"
 
@@ -98,6 +98,59 @@ class Following(unittest.TestCase):
         found = chessboard.rows_in("\n".join(rows) + "\nbottom: white\nturn: black")
         self.assertEqual(found, ("".join(rows), False, -1))
         self.assertIsNone(chessboard.rows_in("I see a chess board."))
+
+
+FAKE = """
+import sys
+moves = []
+for line in sys.stdin:
+    words = line.split()
+    if words[0] == "uci": print("uciok")
+    elif words[0] == "isready": print("readyok")
+    elif words[0] == "position": print("info string", line.strip())
+    elif words[0] == "go":
+        moves = words[words.index("searchmoves") + 1:]
+        if "endless" not in sys.argv: print("info depth 9 score", *sys.argv[1:3], "pv", moves[0]); print("bestmove", sys.argv[3] if len(sys.argv) > 3 else moves[0])
+    elif words[0] == "stop": print("bestmove", moves[0])
+    sys.stdout.flush()
+"""
+
+
+class Strong(unittest.TestCase):
+    """The way to Stockfish, with a stand-in that speaks as it does."""
+
+    def engine(self, *args):
+        engine = stockfish.Engine([sys.executable, "-c", FAKE, *args])
+        self.addCleanup(engine.close)
+        return engine
+
+    def test_the_moves_since_the_beginning_are_told(self):
+        game = chess.Game()
+        self.assertEqual(stockfish.position(game), "position fen rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1")
+        for text in ("e4", "e5", "Nf3"):
+            game.make(game.meant(text)[0])
+        self.assertTrue(stockfish.position(game).endswith("w KQkq - 0 1 moves e2e4 e7e5 g1f3"))
+        self.assertEqual(stockfish.written(chess.Game("8/P6k/8/8/8/8/8/K7 w - -").meant("a8=Q")[0]), "a7a8q")
+
+    def test_its_answer(self):
+        game = chess.Game()
+        first = self.engine("cp", "35").think(game, .1)
+        self.assertEqual((first.worth, first.depth, first.move in game.legal(), first.line), (35, 9, True, [first.move]))
+        self.assertEqual([self.engine("mate", n).think(game, .1).mate() for n in ("1", "3", "-2")], [1, 3, -2])
+        only = game.legal()[5]
+        self.assertEqual(self.engine("cp", "1").think(game, .1, avoid=set(game.legal()) - {only}).move, only)
+
+    def test_stop(self):
+        self.assertTrue(self.engine("endless").think(chess.Game(), 30, stop=lambda: True).move)
+
+    def test_when_it_fails_our_own_program_thinks(self):
+        with self.assertRaises(OSError):
+            self.engine("cp", "1", "a1a9").think(chess.Game(), .1)
+        old = stockfish._engine, stockfish._broken
+        self.addCleanup(lambda: (setattr(stockfish, "_engine", old[0]), setattr(stockfish, "_broken", old[1])))
+        stockfish._engine, stockfish._broken = self.engine("cp", "1", "a1a9"), False
+        self.assertTrue(stockfish.think(chess.Game(), .1, own=.1).move)
+        self.assertTrue(stockfish._broken)
 
 
 class Lines(unittest.TestCase):

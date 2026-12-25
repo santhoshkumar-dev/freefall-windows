@@ -1,8 +1,8 @@
-"""Fetch what Freefall needs to understand Tamil and English in one sentence: the speech model (1.4 GB) and the program that runs it (18 MB).
+"""Fetch what Freefall needs to understand 26 languages of India, each with English in the same sentence: the speech model (1.4 GB) and the program that runs it (18 MB).
 
 Built with Indic-Transcribe-Flex from Bodhan AI / AI4Bharat. The model is under the Indic Open Model License 1.0, transcribe.cpp under the MIT license.
 
-  python tools/get_tamil.py
+  python tools/get_languages.py
 """
 import hashlib
 import io
@@ -49,7 +49,7 @@ def runtime(folder):
 
 
 def model(target):
-    """The model, with the mark for “mixed” writing: English words in Latin letters, Tamil ones in Tamil. transcribe.cpp cannot ask for that by itself."""
+    """The model, with the mark for “mixed” writing: English words in Latin letters, the others in their own. transcribe.cpp cannot ask for that by itself."""
     part, seen, done = target.with_suffix(".part"), hashlib.sha256(), 0
     target.parent.mkdir(exist_ok=True)
     with urllib.request.urlopen(MODEL + "indic-transcribe-flex-Q8_0.gguf", timeout=60) as answer, open(part, "wb") as out:
@@ -82,4 +82,4 @@ if __name__ == "__main__":
     if not weights.exists():
         print("The model …")
         model(weights)
-    print("Ready. Choose “Tamil + English” in Settings → Voice.")
+    print("Ready. Choose your language in Settings → Voice.")

@@ -17,7 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from ffdrive.mind import FOLLOW, HOLD, QUIET, STOP, after_opening, bare, quick, tidy
-from ffdrive import indic_ear, tamil
+from ffdrive import indic_ear, tongues
 from ffdrive.qwen_ear import Qwen, own_words
 
 FRAME = 3200        # 100 ms of 16 kHz mono PCM
@@ -52,7 +52,7 @@ def loudness(frame):
 def unfinished(text):
     """The sentence cannot end here, so a pause is only a pause."""
     text = text.strip()
-    if tamil.GOES_ON.search(text):
+    if tongues.GOES_ON.search(text):
         return True
     if text[-1:] in ".!?" and not text.endswith("..."):
         return False
@@ -66,7 +66,7 @@ WRITES = 600.0      # seconds after the last phrase in which dictation is taken 
 
 def hurries(phrase):
     """They begin with "open …": what that is should be known as soon as possible. And what is to be typed appears while they say it."""
-    if tamil.TAMIL.search(phrase.text):
+    if tongues.OTHER.search(phrase.text):
         return True             # what they want comes last there: “Notepad open பண்ணி …”
     if TYPES.match(phrase.text) or TYPES.match(after_opening(phrase.text)):
         return True
@@ -256,9 +256,9 @@ class Ear:
             self.notify("faint")
         elif meant(phrase.text, phrase.sure):
             self.usual.append((time.monotonic(), phrase.level))
-            if re.search(r"\b(?:stop|end|finish|quit) (?:the )?dictat", tamil.plain(phrase.text), re.I) or bare(phrase.text) in STOP:
+            if re.search(r"\b(?:stop|end|finish|quit) (?:the )?dictat", tongues.plain(phrase.text), re.I) or bare(phrase.text) in STOP:
                 self.writes = 0.0
-            elif time.monotonic() < self.writes or FOLLOW.match(tamil.plain(after_opening(phrase.text) or phrase.text)) or re.search(r"\b(?:start|begin) (?:the )?dictat", tamil.plain(phrase.text), re.I):
+            elif time.monotonic() < self.writes or FOLLOW.match(tongues.plain(after_opening(phrase.text) or phrase.text)) or re.search(r"\b(?:start|begin) (?:the )?dictat", tongues.plain(phrase.text), re.I):
                 self.writes = time.monotonic() + WRITES
             self.notify("final", text=phrase.text)
         else:
@@ -302,10 +302,10 @@ def main():
     beating = threading.Thread(target=beat, daemon=True)
     beating.start()
     try:
-        both = options.get("--language") == "tamil"         # Tamil and English in one sentence
-        model = (indic_ear.Indic if both and indic_ear.there() else Qwen)("--processor" in sys.argv)
-        if both and not indic_ear.there():
-            emit("notice", text="The speech model for Tamil is missing, so I understand only English.")
+        spoken, slow = tongues.code(options.get("--language", "en")), "--processor" in sys.argv       # each language works together with English
+        model = indic_ear.Indic(slow, spoken) if spoken != "en" and indic_ear.there() else Qwen(slow)
+        if spoken != "en" and not indic_ear.there():
+            emit("notice", text=f"The speech model for {tongues.LANGUAGES[spoken][0]} is missing, so I understand only English.")
         model.words = options.get("--words", "")
         from ffdesk.silero import Silero
         ear = Ear(Silero(), emit, (lambda: on_screen(own)) if own else lambda: (), frames_of(options.get("--pause", "")))

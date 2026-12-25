@@ -12,7 +12,7 @@ import unicodedata
 from difflib import SequenceMatcher
 from types import SimpleNamespace
 
-from . import steps, tamil, winutil as wu
+from . import steps, tongues, winutil as wu
 from .listed import BROWSERS
 from .mind import NUMBERS
 from .router import VK_CONTROL, VK_RETURN, _Unexpected
@@ -110,7 +110,7 @@ def _first(words, before, names):
 
 def written(heard, before="", names=(), typed=False):
     """What to write for a phrase when `before` stands left of the cursor. `typed`: these very words, without a sentence made of them."""
-    heard = _figures(" ".join(tamil.signs(heard).split()))
+    heard = _figures(" ".join(tongues.signs(heard).split()))
     heard = re.sub(r"\ball caps (\w+)", lambda m: m[1].upper(), heard, flags=re.I)
     heard = re.sub(r"\b(\w+ )?(?:capital|cap) (?!(?:of|city|cities|gains?|letters?|punishment|market|is|was)\b)(\w)",
                    lambda m: m[0] if m[1] and _ARTICLE.search(m[1]) else (m[1] or "") + AS_IS + m[2].upper(), heard, flags=re.I)
@@ -163,7 +163,7 @@ def _same(word):
 
 
 def _tokens(text):
-    return [(m.start(), m.end(), _same(m[0])) for m in re.finditer(r"(?:[^\W_]|[\u0b80-\u0bff])+(?:['’](?:[^\W_]|[\u0b80-\u0bff])+)*", text)]
+    return [(m.start(), m.end(), _same(m[0])) for m in re.finditer(rf"(?:[^\W_]|[{tongues.LETTERS}])+(?:['’](?:[^\W_]|[{tongues.LETTERS}])+)*", text)]
 
 
 def key(words):
@@ -496,7 +496,7 @@ class Hands(steps.Hands):
                 out = (out[:-1] if out.endswith(".") and was.after.islower() else out).rstrip(" ") + " "
             same = next((n for n, (a, b) in enumerate(zip(typed, out)) if a != b), min(len(typed), len(out)))
             while same and any(unicodedata.category(text[same]).startswith("M") for text in (typed, out) if same < len(text)):
-                same -= 1                   # a letter of Tamil and the sign on it belong together
+                same -= 1                   # a letter and the sign on it belong together, as in Tamil or Hindi
             if not final and same == len(out):
                 continue                    # nothing new, only the last word is open again
             if same < len(typed):

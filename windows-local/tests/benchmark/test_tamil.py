@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from ffdrive import dictate, indic_ear, launcher, local_ear, mind, spoken, tamil
+from ffdrive import dictate, indic_ear, launcher, local_ear, mind, spoken, tamil, tongues
 from ffdrive.cloud import withheld
 
 COMMANDS = [("Notepad open பண்ணு", "open Notepad"), ("YouTube Music-ஐ open பண்ணுங்க.", "open YouTube Music"), ("YouTube திற", "open YouTube"), ("YouTube Music open பண்ணி ஒரு பாட்டு போடு", "open YouTube Music and play a song"),
@@ -51,6 +51,51 @@ class Commands(unittest.TestCase):
         self.assertFalse(local_ear.unfinished("Notepad open பண்ணு"))
 
 
+# What is said, and the English command. None: it stays as it was said, for the model
+TONGUES = [("Notepad open करो", "open Notepad"), ("YouTube खोलो", "open YouTube"), ("YouTube Music open करके एक गाना चलाओ", "open YouTube Music and play a song"), ("Notepad open करो और मैं जो बोल रहा हूँ वो type करो", "open Notepad and type what i am saying"), ("रुको।", "stop"), ("एक मिनट रुको", "wait"), ("हाँ, भेज दो", "yes send it"), ("ठीक है", "yes"), ("नहीं", "no"), ("आवाज़ थोड़ा कम करो", "volume down"), ("नीचे scroll करो", "scroll down"), ("इसे बंद करो", "close this"), ("गाना बंद करो", "pause the music"), ("undo कर दो", "undo"), ("मेरे लिए Delhi का मौसम बताओ", None), ("YouTube मत खोलो", None), ("YouTube open मत करो", None),
+     ("Notepad open చేయి", "open Notepad"), ("YouTube Music open చేసి ఒక పాట పెట్టు", "open YouTube Music and play a song"), ("ఆపు", "stop"), ("సరే", "yes"), ("వద్దు", "no"), ("కిందకి scroll చేయి", "scroll down"), ("Notepad open చేసి నేను చెప్పేది type చేయి", "open Notepad and type what i am saying"), ("YouTube open చేయకు", None), ("ఇప్పుడు టైం ఎంత", None),
+     ("Notepad open ಮಾಡಿ", "open Notepad"), ("YouTube open ಮಾಡಿ ಒಂದು ಹಾಡು ಹಾಕಿ", "open YouTube and play a song"), ("ನಿಲ್ಲಿಸಿ", "stop"), ("ಬೇಡ", "no"), ("YouTube open ಮಾಡಬೇಡಿ", None), ("YouTube open ചെയ്യൂ", "open YouTube"), ("നിർത്തൂ", "stop"), ("ശരി", "yes"), ("വേണ്ട", "no"), ("YouTube open ചെയ്ത് ഒരു പാട്ട് വെക്കൂ", "open YouTube and play a song"), ("YouTube open ചെയ്യരുത്", None),
+     ("YouTube open করো", "open YouTube"), ("YouTube open করে দাও", "open YouTube"), ("YouTube open করে একটা গান চালাও", "open YouTube and play a song"), ("থামো", "stop"), ("হ্যাঁ", "yes"), ("না", "no"), ("YouTube open করো না", None), ("YouTube open कर", "open YouTube"), ("थांब", "stop"), ("नको", "no"), ("YouTube open करून एक गाणं लाव", "open YouTube and play a song"),
+     ("YouTube ખોલો", "open YouTube"), ("બંધ કરો", "stop"), ("હા", "yes"), ("YouTube ਖੋਲ੍ਹੋ", "open YouTube"), ("ਰੁਕੋ", "stop"), ("ਨਹੀਂ", "no"), ("YouTube کھولو", "open YouTube"), ("رکو", "stop"), ("ہاں", "yes"), ("نہیں۔", "no"), ("YouTube open କର", "open YouTube"), ("ବନ୍ଦ କର", "stop"), ("YouTube open কৰক", "open YouTube"), ("নালাগে", "no"), ("YouTube खोल्नुहोस्", "open YouTube"), ("रोक", "stop"), ("हुन्छ", "yes"), ("Notepad open பண்ணு", "open Notepad"), ("Open Notepad", None), ("volume up करो", "volume up"), ("Blinding Lights चलाओ", "play Blinding Lights"), ("दूसरा गाना चलाओ", None)]
+SECRETS = [("मेरा password है tiger77", "tiger77"), ("मेरा password tiger है", "tiger"), ("password tiger77 डालो", "tiger77"), ("OTP 482913 है", "482913"), ("నా password tiger77", "tiger77"), ("ನನ್ನ password tiger77", "tiger77"), ("എന്റെ password tiger77 ആണ്", "tiger77"), ("আমার password হলো tiger77", "tiger77"), ("माझा password tiger77 आहे", "tiger77"), ("મારો password tiger77 છે", "tiger77"), ("ਮੇਰਾ password tiger77 ਹੈ", "tiger77"), ("میرا password tiger77 ہے", "tiger77"), ("मेरा password है हाथी", "हाथी"),
+     ("password reset करो", None), ("मेरा password क्या है", None), ("मैं password भूल गया", None), ("gmail password change करना है", None), ("Notepad खोलो", None)]
+
+
+class Tongues(unittest.TestCase):
+    """The other languages of India."""
+
+    def test_commands(self):
+        for said, want in TONGUES:
+            self.assertEqual(tongues.plain(said), want or said, said)
+
+    def test_secrets_stay_here(self):
+        for said, want in SECRETS:
+            kept = tongues.secret(said)
+            if want is None:
+                self.assertEqual(kept, said)
+            else:
+                self.assertEqual((spoken.told(kept).text, bool(withheld(kept) or spoken.secret(kept))), (want, True), said)
+
+    def test_ordinary_words_are_no_secret(self):
+        for said in ("मुझे कल सुबह जल्दी उठना है", "ఈ రోజు వాతావరణం ఎలా ఉంది", "ಇವತ್ತು ಹವಾಮಾನ ಹೇಗಿದೆ", "ഇന്നത്തെ കാലാവസ്ഥ എങ്ങനെയുണ്ട്", "আজকের আবহাওয়া কেমন", "आज हवामान कसं आहे", "આજે હવામાન કેવું છે", "ਅੱਜ ਮੌਸਮ ਕਿਵੇਂ ਹੈ", "آج موسم کیسا ہے",
+                     "ଆଜି ପାଗ କେମିତି ଅଛି", "আজিৰ বতৰ কেনেকুৱা", "आजको मौसम कस्तो छ", "ᱱᱟᱣᱟ ᱠᱟᱛᱷᱟ", "ꯍꯧꯖꯤꯛ ꯀꯔꯤ ꯇꯧꯔꯤ"):
+            self.assertEqual((withheld(said), withheld(said, "Notepad"), spoken.secret(said)), ("", "", False), said)
+            self.assertEqual(mind.bare(said).replace(" ", ""), said.replace(" ", ""), "no sign is lost")
+
+    def test_the_fixed_rules_know_them(self):
+        for said in ("रुको", "ఆపు", "ನಿಲ್ಲಿಸಿ", "നിർത്തൂ", "থামো", "थांबा", "બંધ કરો", "ਰੁਕੋ", "رکو", "ବନ୍ଦ କର", "বন্ধ কৰক", "बन्द गर"):
+            self.assertIn(mind.bare(said), mind.STOP, said)
+        with patch.object(launcher, "_start_apps", {}):
+            self.assertEqual(mind.opening("YouTube Music open करके एक."), "youtube music")
+            self.assertEqual(mind.opening("YouTube मत खोलो", True), "")
+            self.assertEqual(mind.opening("YouTube open করে দা"), "youtube")
+
+    def test_names_of_languages(self):
+        self.assertEqual([tongues.called(one) for one in ("Hindi", "हिन्दी", "telugu", "English", "Klingon")], ["hi", "hi", "te", "en", ""])
+        self.assertEqual([tongues.code(one) for one in ("english", "tamil", "hi", None, "xx")], ["en", "ta", "hi", "en", "en"])
+        self.assertEqual(len(tongues.LANGUAGES), 27)
+
+
 class Written(unittest.TestCase):
     def test_what_is_written_down(self):
         for before, heard, want in (("", "நான் நாளைக்கு office-க்கு வரேன்.", "நான் நாளைக்கு office-க்கு வரேன்."), ("வணக்கம்", "எப்படி இருக்கீங்க?", " எப்படி இருக்கீங்க?"),
@@ -60,6 +105,10 @@ class Written(unittest.TestCase):
     def test_words_are_found_again(self):
         text = "நான் நாளைக்கு வரேன்"
         self.assertEqual([text[a:b] for a, b in dictate.find(text, "நாளைக்கு")], ["நாளைக்கு"])
+
+    def test_ordinary_tamil_is_no_secret(self):
+        for said in ("நிறுத்து", "சென்னையில் இன்று வானிலை எப்படி இருக்கு", "நான் நாளைக்கு office-க்கு வரேன்", "Major shift 1 கொண்டு வந்தோம்", "YouTube Music open பண்ணி ஒரு பாட்டு போடு", "நீ ஒரு பை தா"):
+            self.assertEqual((withheld(said), withheld(said, "Notepad open பண்ணு"), spoken.secret(said)), ("", "", False), said)
 
     def test_passwords_stay_here(self):
         for said, what, text in (("என் password tiger77", "password", "tiger77"), ("என்னோட password வந்து tiger77.", "password", "tiger77"), ("password tiger77 போடு", "password", "tiger77"), ("என் OTP 482913", "code", "482913"),
@@ -76,13 +125,21 @@ class Ear(unittest.TestCase):
     def ear(self, *texts):
         """The ear with a stand-in for the model."""
         one = object.__new__(indic_ear.Indic)
-        one.words, left, one.heard = "", list(texts), []
+        one.words, one.language, left, one.heard = "", "ta", list(texts), []
         one.ask = lambda sound: (one.heard.append(len(sound)), left.pop(0))[1]
         return one
 
     def test_nobody_spoke(self):
         for noise in ("ம்", "ஹ்ம்.", "", "ம் ம்", "Hmm."):
             self.assertEqual(self.ear(noise).read(bytes(64000)), ("", 0.0), noise)
+
+    def test_what_noise_is_in_the_other_languages(self):
+        for language, noise in (("hi", "REDACTED"), ("te", "[REDACTED]."), ("gu", "100%"), ("kn", "10000")):
+            one = self.ear(noise)
+            one.language = language
+            self.assertEqual(one.read(bytes(64000)), ("", 0.0), noise)
+        one = self.ear("100%")
+        self.assertEqual(one.read(bytes(64000))[0], "100%", "in Tamil somebody has said that")
 
     def test_names_as_they_are_written(self):
         with patch.object(launcher, "_start_apps", {}):

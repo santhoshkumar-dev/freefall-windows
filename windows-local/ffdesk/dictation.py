@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 from PySide6.QtCore import QTimer
 
-from ffdrive import spelling, tamil
+from ffdrive import spelling, tongues
 from ffdrive.dictate import written
 from ffdrive.mind import FOLLOW, GO, NUMBERS, after_opening, bare
 from .own import NAME, SLEEP
@@ -125,7 +125,7 @@ class Dictation:
         d, called = self.d, NAME.match(text)
         if called:
             text = text[called.end():].strip()      # with the name it is a command, also while dictating
-        if (order := tamil.plain(text)) != text and (not self.on or called or END.fullmatch(order) or START.fullmatch(order) or wish(order, bare(order))):
+        if (order := tongues.plain(text)) != text and (not self.on or called or END.fullmatch(order) or START.fullmatch(order) or wish(order, bare(order))):
             text = order                            # the English command. What is only written down stays as it was said
         on, key = self.on and not called, bare(text)
         if d.plan.hold and self.step and self.step.state == "todo":
@@ -220,16 +220,16 @@ class Dictation:
         plan = self.d.plan
         if self.question or self.picked or self.spelled and time.monotonic() - self.spelled < 15 or NAME.match(text) or plan.hold or plan.asked or plan.more or self.d.pending_q:
             return None
-        order = tamil.plain(text)
+        order = tongues.plain(text)
         if self.on:
             if order != text:
-                return None                         # a short phrase in Tamil that may be a command
+                return None                         # a short phrase in another language that may be a command
             key = bare(text)
             if key.split()[:1] and key.split()[0] in COMMANDS and len(key.split()) < 6 or wish(text, key):
                 return None
             return (words, "heard", False) if (words := ENDS.sub("", text)).strip() else None
         rest = after_opening(text) if plan.opening else ""
-        found = TYPE.fullmatch(tamil.plain(rest) if rest else order)
+        found = TYPE.fullmatch(tongues.plain(rest) if rest else order)
         return (said(found[1]), "typed", bool(rest)) if found and not undecided(said(found[1])) else None
 
     def close(self, text):

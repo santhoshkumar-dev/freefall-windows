@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 
-from . import tamil
+from . import tongues
 from .intent import sensitive, strong
 
 GUIDE = """You are Freefall, a voice assistant that controls this Windows PC for its user. Turn what the user just said into steps.
@@ -410,8 +410,8 @@ def nod(key):
 
 
 def bare(text):
-    """A phrase as compared: no punctuation, no name, no politeness. A command in Tamil is the English one."""
-    text = " ".join(re.sub(r"[^\w \u0b80-\u0bff]", "", tamil.plain(text).casefold().replace("’", "'").replace("'", "")).split())
+    """A phrase as compared: no punctuation, no name, no politeness. A command in another language is the English one."""
+    text = " ".join(re.sub(rf"[^\w {tongues.LETTERS}]", "", tongues.plain(text).casefold().replace("’", "'").replace("'", "")).split())
     text = re.sub(r"^(?:(?:hey|ok|okay|please|freefall|free fall)\s+)+(?=\w)", "", text)
     text = re.sub(r"(?<=\w)(?:\s+(?:please|freefall|free fall|right now|now))+$", "", text)
     again = re.fullmatch(r"(.+?)(?: \1)+", text)       # "Stop! Stop! Stop!"
@@ -444,7 +444,7 @@ _QUICK = [(re.compile(pattern, re.I), kind, arg) for pattern, kind, arg in (
 
 
 def tidy(text):
-    text = _POLITE.sub("", " ".join(tamil.plain(text).split()))
+    text = _POLITE.sub("", " ".join(tongues.plain(text).split()))
     while (shorter := _TAIL.sub("", text)) != text:
         text = shorter
     return text.strip().rstrip(".!?").strip()
@@ -481,7 +481,7 @@ def obvious(text):
     """Steps for the few commands that mean the same on every screen: a key, the sound, the player, scrolling, the window or the tab in front,
     and an app of Windows by its name. Everything else has to be understood by somebody who sees the screen."""
     from . import launcher as L, window_actions as WA
-    text = tamil.plain(text)
+    text = tongues.plain(text)
     steps = [s for s in quick(text) or () if s.kind == "volume" or s.kind == "press" and s.arg != "ctrl+s" or s.kind == "media" and (s.arg != "play" or RESUMES.search(text))]
     if steps:
         return steps
@@ -522,7 +522,7 @@ FOLLOW = re.compile(r"\W*(?:(?:please|can you|could you|and|then|now|just|start|
 
 def after_opening(text):
     """What a sentence goes on with behind "open X and": "Open Notepad and type hello" -> "type hello". "" when there is nothing of that kind."""
-    m = _OPENS.fullmatch(_POLITE.sub("", " ".join(tamil.plain(text).split())))
+    m = _OPENS.fullmatch(_POLITE.sub("", " ".join(tongues.plain(text).split())))
     rest = m and _AFTER.fullmatch(m[1])
     return rest[2] if rest else ""
 
