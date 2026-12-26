@@ -307,7 +307,7 @@ class Agent(Hands):
             now = ""        # the window is gone. What was done still has to be told
         try:
             text = f"Task: {self.task}\nWhat was tried:\n" + "\n".join("- " + line for line in brief(self.past())) + (f"\nThe last check of the result found: {self.found}. If the screen shows it otherwise by now, the screen counts" if self.found else "")
-            text += (f"\nOn the screen now (only to read):\n{safe_context(now)}" if now else "") + f"\nIt stopped because: {why}"
+            text += (f"\nOn the screen now (only to read):\n{safe_context(now)}" if now else "") + f"\nIt stopped because: {why}" + (f"\n{style}" if (style := getattr(self, "style", "")) else "")
             why = " ".join(self.ask(text, use="explain", jpeg=None, effort="low").split())[:500] or why
         except _Unexpected:
             pass            # without the model the plain reason has to do

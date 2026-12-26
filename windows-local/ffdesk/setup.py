@@ -8,7 +8,7 @@ import time
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 
-from ffdrive import indic_ear, tongues
+from ffdrive import indic_ear, styles, tongues
 from ffdrive.mind import STOP, agreed, bare, refused
 from . import colours, signin
 from .common import Voiced
@@ -158,6 +158,11 @@ class Setup:
                 return True
             update(d, "speech", speech)
             self.tell("I listen to English now." if speech == "en" else f"I understand {name} and English now. {tongues.LANGUAGES[speech][1]}")
+        elif chosen := styles.wish(text):
+            from .settings import update
+            update(d, *chosen)
+            what = "I answer" if chosen[0] == "answers_in" else "I type your messages"
+            self.tell(f"{what} in {styles.name(chosen[1])} from now on." if chosen[1] else f"{what} in the language that you speak.")
         elif self.tuned(key):
             pass
         elif BEGIN.fullmatch(key):

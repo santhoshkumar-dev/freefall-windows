@@ -19,7 +19,7 @@ from queue import Empty, Queue
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import QApplication
 
-from ffdrive import chessboard, intent, listed, memory, mind, reading, research, tongues
+from ffdrive import chessboard, intent, listed, memory, mind, reading, research, styles, tongues
 from ffdrive.cloud import PROVIDERS, Client, CloudError, Kept, withheld
 from ffdrive.intent import read_only
 from ffdrive.mind import AGAIN, GO, HOLD, QUIET, REFUSED, SKIP, STOP, Step, agreed, bare, refused
@@ -508,11 +508,13 @@ class Plan(QObject):
         learns = bool(self.d.s.get("learn", True) and not self.d.s.get("private"))
         if not learns:
             lines.append("The user does not want that you note things by yourself: never write learn")
+        if way := styles.told(self.d.s.get("answers_in") or "", self.d.s.get("types_in") or ""):
+            lines.append(way)
         if self.before:
             lines.append("Earlier: " + " | ".join(f'"{said}" -> {" ".join(how.split())}' for said, how in self.before))
         if problem:
             lines.append(f"A quick try of it did not work just now: {problem}")
-        return Step("do", words, said=words, memo=dict(memo or {}, context="\n".join(lines), known=known, learns=learns, reflexes=quick(self.d.s)))
+        return Step("do", words, said=words, memo=dict(memo or {}, context="\n".join(lines), known=known, learns=learns, reflexes=quick(self.d.s), style=styles.told(self.d.s.get("answers_in") or "", "")))
 
     @staticmethod
     def longer(words, more):
@@ -1054,7 +1056,7 @@ class Plan(QObject):
     def progress(self, e):
         """How far the running task has got. It goes on from there after an interruption."""
         if step := self.active:
-            step.memo = dict({key: step.memo[key] for key in ("context", "known", "learns", "reflexes") if key in (step.memo or {})}, story=e.get("story") or [], facts=e.get("facts") or [], silent=e.get("silent") or [], links=e.get("links") or [])
+            step.memo = dict({key: step.memo[key] for key in ("context", "known", "learns", "reflexes", "style") if key in (step.memo or {})}, story=e.get("story") or [], facts=e.get("facts") or [], silent=e.get("silent") or [], links=e.get("links") or [])
             step.note = str(e.get("now") or "")
             self.show()
 

@@ -7,12 +7,12 @@ import winreg
 from PySide6.QtCore import QTimer, Qt
 from PySide6.QtWidgets import QApplication, QButtonGroup, QGridLayout, QWidget
 
-from ffdrive import habits, indic_ear, memory, reading, tongues
+from ffdrive import habits, indic_ear, memory, reading, styles, tongues
 
 from . import colours, plans
 from .brain import Brain
 from .common import ROOT
-from .kit import Button, Choice, Dot, Group, Line, Page, Pick, Press, Row, Sheet, Switch, beside, column, empty, scrolling, words
+from .kit import Button, Choice, Dot, Drop, Group, Line, Page, Pick, Press, Row, Sheet, Switch, beside, column, empty, scrolling, words
 
 START_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 SIZES = (15, 19, 24)        # of the answers
@@ -258,9 +258,20 @@ class Settings(Sheet):
                   switch(d, "voice_replies", "Read the answers aloud", "Otherwise they are only shown.")))
         if self.choosing:
             put(self.all_languages(now))
+        put(Group(t, Row("Messages I send", "How Freefall types your replies in WhatsApp and other chats. Tanglish is Tamil in English letters. You can always ask for another way: “tell him in English …”.", self.writes("types_in", "Messages are typed in", now)),
+                  Row("Answers to me", "How Freefall writes to you. Its few fixed phrases, such as “Volume 40 percent”, stay English.", self.writes("answers_in", "Answers are written in", now))))
         put(words("Your voice stays on this PC. A speech model on your graphics card writes down what you say, and only the words go on.", "small"))
         if both:                # its license wants this where the user sees it
             put(words("Languages of India: Built with Indic-Transcribe-Flex from Bodhan AI / AI4Bharat.", "small"))
+
+    def writes(self, key, title, spoken):
+        """The list of the ways to write: Tanglish, Hinglish, English."""
+        one, now = Drop(self.theme, title), self.d.s.get(key) or ""
+        for style, label in styles.choices(spoken):
+            one.addItem(label, style)
+        one.setCurrentIndex(max(0, one.findData(now)))
+        one.activated.connect(lambda _=0: update(self.d, key, one.currentData()))
+        return one
 
     def languages(self):
         """Show all of them, or put the list away again."""
