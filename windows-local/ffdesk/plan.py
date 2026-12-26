@@ -144,7 +144,7 @@ class Model:
     def read(self, guide, text, effort=""):
         """A long page is read by somebody who sees nothing else. A cheaper model does that as well as the big one: 38 of 38 right for a tenth of the price."""
         reader = str(self.d.s.get("reader") or "")
-        if reader and reader != self.settings()[1] and time.monotonic() > self.unread:
+        if reader and self.settings()[0] == "foundry" and reader != self.settings()[1] and time.monotonic() > self.unread:
             try:
                 return self.counted(self.question(guide, text, "read", None, effort, model=reader))
             except CloudError as error:
@@ -197,11 +197,10 @@ class Model:
             def hear(said):
                 if not first:
                     first.append(line)
-                if part and first[0] is line:
+                if part and said and first[0] is line:
                     part(said)
             how = {"computer": True} if computer else {"respond": True} if wired else {}
-            if wired:
-                line.hear = hear
+            line.hear = hear            # whoever writes word by word tells it here
             try:
                 answers.put((line, Client(provider, custom, transport=line).generate(model, guide, text, jpeg=jpeg, effort=effort, **how, **(dict(history=history) if history else {})), None))
             except Exception as error:      # the last one is raised below

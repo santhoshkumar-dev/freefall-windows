@@ -41,7 +41,7 @@ DEFAULTS = {
     "speech": "en",             # the language that the ear on this PC writes down, by its code in ffdrive/tongues.py. All of them also understand English in between
     "reflexes": True,           # for what is quick the model writes a small program, and this PC runs it at the speed of the screen
     "head_start": True,         # “open YouTube and …”: it is opened while the rest of the sentence is still being said
-    "reader": "",               # another model of the same provider that reads long pages, such as a cheaper one. "": the same one does it
+    "reader": "",               # another model on Microsoft Foundry that reads long pages there, such as a cheaper one. "": the same one does it
     "picture_always": False,    # the picture of the window goes along when the list of its controls says too little, or the model asks for it. True: each time
     "eyes": True,               # the AI sees the screen and decides what is meant. False: the planner that knows words only, and its fixed rules
 }

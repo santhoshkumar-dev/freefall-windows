@@ -20,6 +20,13 @@ CARDS = dict(paid=("Freefall plan", "Nothing to set up. No key, and no bill from
              local=("A model on this PC", "Free, and nothing leaves your PC. It needs a strong graphics card.", ""))
 
 
+def only_key(text):
+    """The key in what was pasted: that may be a whole line of an .env file, such as NAME_API_KEY="…"."""
+    text = text.strip()
+    line = re.fullmatch(r"""(?:export\s+)?[A-Z][A-Z0-9_]*(?:KEY|TOKEN|API)\s*[=:]\s*(["']?)(\S+)\1""", text)
+    return line[2] if line else text
+
+
 class Job(QProcess):
     """One question to a provider in a process of its own: which models there are, or whether this one sees. `then(result)`, unless it was given up."""
 
@@ -282,7 +289,7 @@ class Brain(QWidget):
             return False
 
     def change_key(self, how):
-        key = self.key.text().strip()
+        key = only_key(self.key.text())
         self.key.clear()
         try:
             credential(self.code, plans.address(self.s, self.code), how, key)

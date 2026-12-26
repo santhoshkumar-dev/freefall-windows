@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ctypes
+import hashlib
 import json
 import re
 import socket
@@ -42,6 +43,7 @@ class Provider:
     base: str
     protocol: str = "chat"
     discovery: bool = True
+    streams: bool = False       # its answer is taken word by word, so that the first lines are carried out while the rest is still being written
 
 
 class Providers(dict):
@@ -72,7 +74,7 @@ PROVIDERS = Providers({
     "together": Provider("Together AI", "https://api.together.ai/v1"),
     "cerebras": Provider("Cerebras", "https://api.cerebras.ai/v1"),
     "cohere": Provider("Cohere", "https://api.cohere.com", "cohere"),
-    "fireworks": Provider("Fireworks AI", "https://api.fireworks.ai"),
+    "fireworks": Provider("Fireworks AI", "https://api.fireworks.ai", streams=True),
     "moonshot": Provider("Moonshot AI / Kimi (international)", "https://api.moonshot.ai/v1"),
     "alibaba": Provider("Alibaba Cloud Model Studio", ""),
     "zai": Provider("Z.ai / GLM", "https://api.z.ai/api/paas/v4"),
@@ -121,13 +123,17 @@ RECOMMENDED = {
     "together": "deepseek-ai/DeepSeek-V4.1-Flash-1017-fast",
     "groq": "qwen/qwen3.8-27b",
     "cerebras": "gpt-oss-120b",
-    "fireworks": "accounts/fireworks/models/deepseek-v4p1-flash-1017",
+    "fireworks": "accounts/fireworks/models/deepseek-v4p1-flash-1214",       # as good as the ultrafast way to it, 0.2 s slower, for 40 % of the price (2026-12-26)
     "cohere": "command-a-plus-05-2026",
     "perplexity": "openai/gpt-6-luna",
     "moonshot": "kimi-k3.1-pro",
     "alibaba": "qwen-flash",
     "zai": "glm-5.4",
 }
+
+# Its list has the models only, not these faster ways to them. On 2026-12-26 the first one cost 2.5 times as much as the plain model, for about 2.5 times the speed
+ROUTERS = {"fireworks": ("accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast", "accounts/fireworks/routers/deepseek-v4p1-flash-1017-ultrafast")}
+
 
 def coordinate_space(provider, model):
     """How this model writes screen positions. Measured on Groq on 2026-12-22: asked for a
@@ -284,13 +290,15 @@ def quota_message(raw, retry_after=None):
 
 def refusal(status, detail=b"", after=None):
     """What to tell the user about an HTTP status."""
-    messages = {400: "Request or model is incompatible.", 402: "Provider credits are required.", 404: "Model or endpoint is unavailable.",
+    messages = {400: "Request or model is incompatible.", 404: "Model or endpoint is unavailable.",
                 503: "The model is overloaded at the provider. Try again shortly."}
     if status == 429:
         message, code, wait = quota_message(detail, after)
         return CloudError(message, code, status, wait)
     if status in (401, 403):
         return CloudError(NO_ACCESS, "no_access", status, detail="Credentials were rejected." if status == 401 else "Access is forbidden.")
+    if status == 402:
+        return CloudError("Your account at the AI provider is out of credit. Add some on their website, or choose another AI in the settings.", "no_credit", status)
     if 300 <= status < 400:
         return CloudError("Provider redirect blocked.", "redirect", status)
     if status == 400 and b"prompt_cache" in detail[:4096]:
@@ -316,6 +324,7 @@ class Kept:
     so `open` can be called as soon as somebody starts to speak."""
     REST = 50       # seconds after which the other side may have hung up already
     taken = False   # a question is on its way over it
+    hear = None     # is told the answer so far, whenever more of it has come, when the provider writes it word by word
     opening = 0     # so many are just opening it, or looking whether it is still there. A question may wait for that: a new line takes ten times as long
 
     def __init__(self, connect=None):
@@ -373,6 +382,10 @@ class Kept:
                         self.close()
                         if new:
                             raise
+                if reply.status == 200 and "event-stream" in (reply.headers.get("Content-Type") or ""):
+                    written = self._written(reply)
+                    self.used = time.monotonic()
+                    return written
                 raw = reply.read(4 * 1024 * 1024 + 1)
                 self.used = time.monotonic()
             except (OSError, HTTPException) as exc:
@@ -387,6 +400,42 @@ class Kept:
             if not isinstance(decoded, (dict, list)):
                 raise CloudError("Unexpected provider response.", "bad_response")
             return decoded
+
+    def _written(self, reply):
+        """An answer that comes word by word (/chat/completions). -> the same as if it had come at once"""
+        text, used, end, size = "", {}, None, 0
+        try:
+            while line := reply.readline(1024 * 1024):
+                size += len(line)
+                if size > 32 * 1024 * 1024:
+                    raise CloudError("Provider response exceeded the size limit.", "too_large")
+                if not line.startswith(b"data:"):
+                    continue
+                data = line[5:].strip()
+                if data == b"[DONE]":
+                    reply.read(4096)            # up to its end, so that the line can be used again
+                    break
+                event = json.loads(data)
+                if event.get("error"):
+                    code = event["error"].get("code") if isinstance(event["error"], dict) else None
+                    raise refusal(code if type(code) is int and 400 <= code < 600 else 500)
+                used = event.get("usage") or used
+                for choice in (event.get("choices") or [])[:1]:
+                    more = str((choice.get("delta") or {}).get("content") or "")
+                    text, end = text + more, choice.get("finish_reason") or end
+                    if self.hear and (more or not text):
+                        self.hear(text)         # a thought has no words of the answer, but it is a sign of life
+                    if self.hear and choice.get("finish_reason") and text:
+                        self.hear(text + "\n")  # all of its lines are there. What is only bookkeeping follows
+        except (ValueError, AttributeError, TypeError):
+            self.close()
+            raise CloudError("Provider returned invalid JSON.", "bad_json") from None
+        except CloudError:
+            self.close()
+            raise
+        if not reply.isclosed():
+            self.close()
+        return {"choices": [{"message": {"content": text}, "finish_reason": end}], "usage": used}
 
 
 def exchange(base, path, headers, body=None):
@@ -542,6 +591,8 @@ class Client:
                 query = "?" + urlencode({"after_id": result["last_id"]})
             else:
                 break
+        for model in ROUTERS.get(self.provider, ()):
+            found.setdefault(model, {"id": model, "context": None, "vision": None, "pricing": None})
         return [found[model] for model in sorted(found)]
 
     unsparing = set()       # models that do not know the options for what is stored
@@ -690,6 +741,13 @@ class Client:
                 body["max_completion_tokens"] = {"medium": 5000, "high": 9000}.get(effort, 2000)       # thinking counts too
                 body.pop("max_tokens")
                 body["reasoning_effort"] = effort or "low"
+            if self.provider == "fireworks":
+                # It thinks far more than others at the same level: with "low" a simple command cost three times as much and was no better, and "low" was enough for
+                # 8 of 8 hard tasks (2026-12-26). So each level is one lower here. Thinking counts toward the limit, and only what is used costs something.
+                body.update(reasoning_effort={"medium": "low", "high": "high"}.get(effort, "none"), max_tokens={"medium": 16000, "high": 32768}.get(effort, 4000), temperature=0,
+                            prompt_cache_key=hashlib.sha256(instruction.encode("utf-8")).hexdigest()[:32])       # the same guide goes to the same machine, which knows it already
+            if self.spec.streams and isinstance(self.transport, Kept):
+                body["stream"] = True
             path = "/inference/v1/chat/completions" if self.provider == "fireworks" else "/chat/completions"
             result = self.request(path, body)
             choices = result.get("choices") or []
