@@ -13,8 +13,8 @@ from unittest.mock import patch
 from PIL import Image, ImageDraw
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from ffdrive import eyes, listed
-from ffdrive.listed import BUTTON, LINK, SLIDER, TAB, TEXT
+from ffdrive import eyes, listed, uia
+from ffdrive.listed import BUTTON, DOC, IMAGE, LINK, ROW, SLIDER, TAB, TEXT
 
 
 def row(kind, title, x=0, y=0, **more):
@@ -300,6 +300,61 @@ class Opened(unittest.TestCase):
         for act, task, told in ((picture, "Go to the 1st post", True), (page, "Go to the 1st post", False), (picture, "like the picture", False)):
             _, asked = run(World(BUTTONS, act=act), task, "click Queue\ndone: It is open.", "done: It is open.")
             self.assertEqual("The address of the page is still the same" in asked[1], told, task)
+
+
+class Hidden(unittest.TestCase):
+    """“Coimbatore” in a list of cities, 26 December 2026: only its upper edge could be seen, and the click went to the page behind the list, four times."""
+
+    def go(self, scrolls=True, presses=True, over=True):
+        city = row(ROW, "Coimbatore", 40, 283)
+        world, did = World([row(ROW, "Vijayawada", 40, 151), city, row(BUTTON, "Search", 400, 100), row(BUTTON, "Clear", 600, 100)]), []
+
+        def at(win, x, y):
+            hit = next((r for r in world.rows if r["rect"][0] <= x < r["rect"][0] + 120 and r["rect"][1] <= y < r["rect"][1] + 30), None)
+            if hit and not (over and hit["title"] == "Coimbatore" and hit["rect"][1] > 260):
+                return dict(title=hit["title"], kind=hit["kind"], rect=hit["rect"])
+            return dict(title="Adverts of buses", kind=50020, rect=(42, 290, 300, 17))
+
+        def into_view(win, kind, title, rect):
+            did.append(("scrolled to", title))
+            if scrolls:
+                city["rect"] = (40, 200, 120, 30)
+            return True
+
+        def press(win, kind, title, rect):
+            did.append(("pressed", title))
+            if presses:
+                world.rows = [row(TEXT, "From Coimbatore")]
+            return presses
+
+        def act(world, name):
+            world.rows = [row(TEXT, f"From {name}")]
+        world.act = act
+        with patch.object(uia, "at", at), patch.object(uia, "into_view", into_view), patch.object(uia, "press", press):
+            result, _ = run(world, "from Coimbatore", "click Coimbatore #2", "done: From Coimbatore is chosen.")
+        return result["status"], did, world.done
+
+    def test_it_is_scrolled_to_and_then_clicked(self):
+        self.assertEqual(self.go(), ("done", [("scrolled to", "Coimbatore")], ["Coimbatore"]))
+
+    def test_what_still_lies_under_something_is_pressed_itself(self):
+        self.assertEqual(self.go(scrolls=False), ("done", [("scrolled to", "Coimbatore"), ("pressed", "Coimbatore")], []))
+
+    def test_what_can_be_seen_is_just_clicked(self):
+        self.assertEqual(self.go(over=False), ("done", [], ["Coimbatore"]))
+
+    def test_when_nothing_helps_it_is_clicked_as_before(self):
+        self.assertEqual(self.go(scrolls=False, presses=False)[2], ["Coimbatore"])
+
+    def test_parts_of_a_control_are_the_control(self):
+        one = Pretend.__new__(Pretend)
+        button = row(BUTTON, "Send message", 100, 100)
+        for title, kind, rect, hidden in (("Send", TEXT, (110, 105, 40, 20), False), ("", IMAGE, (104, 104, 20, 20), False), ("Send message now", LINK, (0, 0, 900, 300), False), ("Advert", TEXT, (0, 90, 900, 60), True), ("", DOC, (0, 0, 1000, 800), True)):
+            with patch.object(uia, "at", lambda *_: dict(title=title, kind=kind, rect=rect)):
+                self.assertEqual(one.hidden(NS(cls="Chrome_WidgetWin_1"), button, (160, 115)), hidden, title)
+        for answer in (dict(return_value=None), dict(side_effect=OSError("it does not answer"))):
+            with patch.object(uia, "at", **answer):
+                self.assertFalse(one.hidden(NS(cls="Chrome_WidgetWin_1"), button, (160, 115)), "nobody knows, so it is as before")
 
 
 class Links(unittest.TestCase):

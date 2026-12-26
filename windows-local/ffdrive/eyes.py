@@ -176,6 +176,7 @@ class Eyes(Agent):
         super().__init__(emit, stopped, memo=memo, **more)
         self.ear, self.real, self.scope = ear, self.stopped, scope
         self.context = str((memo or {}).get("context") or "")
+        self.style = str((memo or {}).get("style") or "")       # the language and the letters of what the user reads
         self.apps = Every(self.apps)
         from . import winutil as wu
         self.named_apps = set(self.named_apps) | wu.AI_CHAT_EXES        # the user speaks about what is in front, also in a chat with an assistant
@@ -2774,8 +2775,8 @@ class Eyes(Agent):
         def act():
             if how == "click" and not self.holding and self.leads(win, row) and self.follow(win, row):
                 return True
-            now, front = row, win
-            for _ in range(3):
+            now, front, scrolled = row, win, False
+            for _ in range(4):
                 x, y, w, h = now["rect"]
                 l, t, r, b = max(x, front.rect[0]), max(y, front.rect[1]), min(x + w, front.rect[2]), min(y + h, front.rect[3])
                 if r - l < 2 or b - t < 2:
@@ -2784,7 +2785,18 @@ class Eyes(Agent):
                 def still():
                     seen = again(now, self.read(front))
                     return bool(seen and max(abs(p - q) for p, q in zip(seen["rect"], now["rect"])) <= 3)
-                self.clicked = self.tap(front, self.free_spot(front, (l, t, r, b)), how, still)
+                spot = self.free_spot(front, (l, t, r, b))
+                if self.hidden(front, now, spot):
+                    if not scrolled:            # it stands at the edge of a list, or below something: first it has to be seen
+                        scrolled = True
+                        if self.bring(front, now):
+                            front, rows = self.look()
+                            self.before_it(front, now["rect"])
+                            now = again(now, rows) or now
+                            continue
+                    if how == "click" and not self.holding and self.press_itself(front, now):
+                        return True
+                self.clicked = self.tap(front, spot, how, still)
                 self._check()
                 if self.clicked["ok"]:
                     return True
@@ -2796,6 +2808,47 @@ class Eyes(Agent):
                     return False
             return False
         return self.held(act)
+
+    @staticmethod
+    def hidden(win, row, spot):
+        """Whether something else lies at this place of a page: the control is at the edge of a list that scrolls, or under a banner. A click would go to that."""
+        from . import uia
+        if getattr(win, "cls", "") != "Chrome_WidgetWin_1":
+            return False
+        try:
+            found = uia.at(win, *spot)
+        except (OSError, ValueError):
+            found = None
+        if not found:
+            return False                # nobody can tell
+        (x, y, w, h), (a, b, c, d) = row["rect"], found["rect"]
+        name, there = " ".join(row["title"].split()).casefold(), " ".join(str(found["title"]).split()).casefold()
+        inside = a >= x - 4 and b >= y - 4 and a + c <= x + w + 4 and b + d <= y + h + 4
+        return not (inside or name and name == there or name and there and found["kind"] in PRESS and (name in there or there in name))
+
+    def bring(self, win, row):
+        """Scroll until this control can be seen. False when the page cannot do that."""
+        from . import uia
+        try:
+            good = uia.into_view(win, row["kind"], " ".join(row["title"].split()), row["rect"])
+        except (OSError, ValueError):
+            return False
+        if good:
+            self.kept = None
+            time.sleep(.12)             # many pages glide
+        return good
+
+    def press_itself(self, win, row):
+        """What cannot be reached with the pointer is pressed as with the Enter key."""
+        from . import uia
+        try:
+            good = uia.press(win, row["kind"], " ".join(row["title"].split()), row["rect"])
+        except (OSError, ValueError):
+            return False
+        if good:
+            self.clicked = dict(ok=True)
+            self.emit("action", line="press a control itself", status="ok")
+        return good
 
     def leads(self, win, row):
         """The address that this control only leads to, "" when it is no such link or does something as well."""

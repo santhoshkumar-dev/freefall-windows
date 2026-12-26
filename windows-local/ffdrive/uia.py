@@ -282,39 +282,60 @@ def links(win, limit=4000):
     return out
 
 
-def follow(win, title, rect):
-    """Follow a link of a page itself, as the Enter key does on it, whatever lies over it and wherever it has moved to. False when it is not there."""
+def _itself(win, kind, title, rect, act):
+    """Do something with a control itself, not with a place on the screen: the one of this kind and name that is nearest to `rect`. `act(element)` -> whether it could."""
     with session(win.hwnd) as (root, _, engine):
         if prop(root,30002) != win.pid:
             raise OSError("Accessibility identity changed")
         cache = interface(engine,20)
-        query = found = best = pattern = None
+        query = found = best = None
         try:
-            for number in (30005,30001,30010,30022):
+            for number in (30005,30001,30010):
                 call(cache,3,(I,),number)
-            query = interface(engine,23,(I,VARIANT),30003,VARIANT(vt=3,val=50005))
+            query = interface(engine,23,(I,VARIANT),30003,VARIANT(vt=3,val=kind))
             found = interface(root,8,(I,P,P),4,query,cache)
             count, near = I(), None
             call(found,3,(P,),c.byref(count))
             for n in range(min(count.value,4000)):
                 el = interface(found,4,(I,),n)
-                place = prop(el,30001,True) if " ".join(str(prop(el,30005,True) or "").split())==title and prop(el,30010,True) is True and prop(el,30022,True) is False else None
+                place = prop(el,30001,True) if " ".join(str(prop(el,30005,True) or "").split())==title and prop(el,30010,True) is True else None
                 far = max(abs(p-q) for p,q in zip(place[:2],rect[:2])) if place else None
                 if far is None or near is not None and far>=near:
                     release(el)
                 else:
                     release(best)
                     best, near = el, far
-            if not best:
-                return False
-            pattern = interface(best,16,(I,),10000)
-            if not pattern:
-                return False
-            call(pattern,3)
-            return True
+            return bool(best) and act(best)
         finally:
-            for ptr in (pattern,best,found,query,cache):
+            for ptr in (best,found,query,cache):
                 release(ptr)
+
+
+def _pattern(el, number, slot=3):
+    """Use what the app offers for a control: 10000 press it, 10010 choose it, 10017 scroll it into view."""
+    pattern = interface(el,16,(I,),number)
+    if not pattern:
+        return False
+    try:
+        call(pattern,slot)
+        return True
+    finally:
+        release(pattern)
+
+
+def press(win, kind, title, rect):
+    """Press a control itself, as the Enter key does on it, whatever lies over it and wherever it has moved to. False when it is not there or cannot do that."""
+    return _itself(win,kind,title,rect,lambda el: _pattern(el,10000))
+
+
+def follow(win, title, rect):
+    """Follow a link of a page itself."""
+    return press(win,50005,title,rect)
+
+
+def into_view(win, kind, title, rect):
+    """Scroll until this control can be seen, also inside of a small list."""
+    return _itself(win,kind,title,rect,lambda el: _pattern(el,10017))
 
 
 def at(win, x, y):
