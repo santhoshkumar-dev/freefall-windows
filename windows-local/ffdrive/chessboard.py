@@ -147,6 +147,34 @@ class Board:
             out.append((part, tone[k] / part if part > .01 else 0.0, bits[k]))
         return out
 
+    def turn(self, image, signs):
+        """Whose turn it is, by the two squares that nearly every board marks after a move: one is empty now, and on the other stands the piece that came from there.
+        1 White, -1 Black, 0 when the board does not show it for sure. `image` is the board alone, `signs` go from a1 to h8."""
+        from PIL import Image
+        n, squares = SMALL, {}
+        px = image.convert("RGB").resize((8 * n, 8 * n), Image.BOX).load()
+        for k in range(64):
+            x, y = k % 8 * n, k // 8 * n
+            corners = [px[x + u, y + v] for u, v in ((2, 2), (n - 3, 2), (2, n - 3), (n - 3, n - 3))]       # a letter or a number stands in one or two of them
+            squares[k] = tuple(sum(sorted(c[i] for c in corners)[1:3]) / 2 for i in range(3))
+        marked = []
+        for shade in (0, 1):
+            some = [k for k in range(64) if (k % 8 + k // 8) % 2 == shade]
+            usual = [sorted(squares[k][i] for k in some)[16] for i in range(3)]
+            marked += [self.square(k) for k in some if max(abs(a - b) for a, b in zip(squares[k], usual)) > 22]
+        if len(marked) != 2:
+            return 0
+        left, there = sorted(marked, key=lambda sq: signs[sq] != ".")
+        piece = signs[there]
+        if signs[left] != "." or piece in ".?":
+            return 0
+        side, away, up = 1 if piece.isupper() else -1, abs((left & 7) - (there & 7)), ((there >> 3) - (left >> 3))
+        far = abs(up)
+        kind = piece.upper()
+        goes = (kind == "N" and {away, far} == {1, 2} or kind in "BQ" and away == far or kind in "RQ" and 0 in (away, far) or kind == "K" and max(away, far) == 1 or kind == "K" and (away, far) == (2, 0)
+                or kind == "P" and away < 2 and up * side in ((1, 2) if not away else (1,)) or kind != "P" and up * side == 1 and away < 2 and there >> 3 in (0, 7))      # the last: a pawn became this piece
+        return -side if goes else 0
+
     @staticmethod
     def unlike(a, b):
         """How different two pieces look: 0 the same, 1 nothing in common."""

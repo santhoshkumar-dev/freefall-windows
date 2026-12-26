@@ -203,10 +203,24 @@ class Credential(ctypes.Structure):
     ]
 
 
+KEYS = Path(__file__).resolve().parents[1] / ".env.local"       # never part of the source
+
+
+def key_in_file(provider):
+    """The key of this provider from .env.local beside the program, such as FIREWORKS_API_KEY=…, for whoever keeps keys there. None: there is none."""
+    try:
+        text = KEYS.read_text("utf-8-sig")
+    except (OSError, UnicodeError):
+        return None
+    found = re.search(rf"""(?im)^[ \t]*(?:export[ \t]+)?{re.escape(provider)}_API(?:_KEY)?[ \t]*[=:][ \t]*["']?([!-~]+?)["']?[ \t]*$""", text)
+    return found[1] if found else None
+
+
 def credential(provider, base, operation="read", key=None):
+    """"read": the key to work with. "saved": only when it is kept in Windows."""
     if provider == "foundry":      # signs in with the chosen .env file; nothing is stored in Windows
         from .foundry import config
-        if operation != "read":
+        if operation not in ("read", "saved"):
             raise CloudError("Foundry testing uses its .env file, not a saved key.")
         try:
             return "env-file" if endpoint(provider, config()["base"]) == base else None
@@ -232,7 +246,7 @@ def credential(provider, base, operation="read", key=None):
     elif operation == "remove":
         if advapi.CredDeleteW(target, 1, 0) or ctypes.get_last_error() == 1168:
             return None
-    elif operation == "read":
+    elif operation in ("read", "saved"):
         pointer = ctypes.POINTER(Credential)()
         if advapi.CredReadW(target, 1, 0, ctypes.byref(pointer)):
             try:
@@ -240,6 +254,8 @@ def credential(provider, base, operation="read", key=None):
             finally:
                 advapi.CredFree(pointer)
         if ctypes.get_last_error() == 1168:
+            if operation == "read" and (kept := key_in_file(provider)):
+                return kept
             return "none" if keyless(provider, base) else None
     raise CloudError(f"Windows Credential Manager could not complete the operation ({ctypes.get_last_error()}).")
 

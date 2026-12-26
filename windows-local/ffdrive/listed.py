@@ -133,9 +133,10 @@ close = close the whole window with everything in it: one without tabs, or when 
 keep: TEXT = remember something of this page that is needed later on another one: names, days, prices. You see only the list of the window in front, and what you kept
 keep link NAME #N: WORDS = remember the address of this link, with your words about it. keep page: WORDS = the same with the address of the page in front. Never right-click to copy an address
 [link 12] = stands for that address, in every text that you write: in the note, a message or a field it becomes the whole address by itself. "open [link 12]" goes there
-chess play = the game of chess on the board in this window is played for the user's side, the one at the bottom, until it is over. Somebody does it who reads the board exactly, plays well, makes the moves and waits for the other side. Also: chess play black. Never move the pieces with clicks of your own
+chess play = only when they want you to play instead of them ("play it for me"): the game of chess on the board in this window is played for the user's side, the one at the bottom, until it is over. Somebody does it who reads the board exactly, plays well, makes the moves and waits for the other side. Also: chess play black. Never move the pieces with clicks of your own
 chess move MOVE = make this one move there, as the user says it: chess move Nf3, chess move pawn takes d5, chess move castle short
-chess show = an arrow for the best move. chess show always = again for each turn, while they play themselves
+chess show = they play themselves, and an arrow shows their best move: for "next move", "what should I play". It is never for the other side: while that one has the move, it waits. chess show white = the same, when they say that they are White, also when an arrow was for the wrong side
+chess show always = the same again for each of their turns: for "assist me in this game", "help me win"
 chess look = who stands where, who is ahead and the best moves. Take it before you answer a question about the game
 remember: TEXT = keep something about the user for good, when they want that: their name, what they like, who somebody is, how they want things done from now on. One short sentence: "Their name is Omar", "Links open in a new tab"
 learn: TEXT = the same by yourself, when you notice what will help them the next time: the site or app they always take for something, how a name is spelled, what they corrected. Seldom, only what is not known yet, and never what counts only today, what a page or a message says, or anything about health, money or other people
@@ -504,11 +505,29 @@ def news(old, new):
 CLOCK = re.compile(r"\d{1,2}[:.]\d\d(?:[:.]\d\d)?(?: ?[ap]\.?m\.?)?", re.I)
 
 
+RUNS = re.compile(rf"-?{CLOCK.pattern}(?:\s*(?:/|of|\||–|-)\s*-?{CLOCK.pattern})?", re.I)        # also “0:04 / 2:15” of a song or a film
+
+
+def runs(row):
+    """Whether this text is a clock, or how far a song is."""
+    return row["kind"] == TEXT and bool(RUNS.fullmatch(row["title"].strip()))
+
+
+def unclocked(rows):
+    """The list without what goes on by itself: clocks, and beside one the slider that shows how far a song is."""
+    ticks = any(runs(r) for r in rows)
+    return [dict(r, title="clock") if runs(r) else dict(r, value="") if ticks and r["kind"] == SLIDER else r for r in rows]
+
+
 def only_a_clock(old, new):
     """Whether nothing differs but a clock that went on. It says nothing about what a click did."""
-    def rest(rows): return [(r["kind"], r["title"], r.get("value"), r["selected"], r.get("toggle"), r.get("expanded"), r["rect"]) for r in rows if not (r["kind"] == TEXT and CLOCK.fullmatch(r["title"]))]
-    def clocks(rows): return [r["rect"][:2] for r in rows if r["kind"] == TEXT and CLOCK.fullmatch(r["title"])]
-    return rest(old) == rest(new) and len(clocks(old)) == 1 and clocks(old) == clocks(new)
+    def clocks(rows): return [(r["title"], r["rect"][:2]) for r in rows if runs(r)]
+    was, now = clocks(old), clocks(new)
+    if [at for _, at in was] != [at for _, at in now] or sum(a != b for a, b in zip(was, now)) not in (1, 2):      # a calendar that was scrolled has many
+        return False
+
+    def rest(rows): return [(r["kind"], r["title"], r.get("value"), r["selected"], r.get("toggle"), r.get("expanded"), () if runs(r) else r["rect"]) for r in unclocked(rows)]
+    return rest(old) == rest(new)
 
 
 def overtaken(claim, saw, rows):

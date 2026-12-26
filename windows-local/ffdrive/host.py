@@ -138,6 +138,7 @@ class Control:
         self.secrets = []           # what the user has read out for a field while the task runs. It goes into that field and nowhere else
         self.parts = {}             # answers that are still being written, as far as they have come
         self.early = None           # is told such a part
+        self.board = None           # where the user plays with the mouse while the task looks on: a click there does not end it
         self.talking = False        # there is a voice right now
         self.speaking = False       # and words come of it
         self.words = []             # what they said while the task runs, not taken in yet
@@ -1781,6 +1782,10 @@ def arm_hooks(ctl: Control):
                 return
         if getattr(ctl,"confirm_pid",None) and kind.startswith("key") and (front:=wu.foreground()) and front.pid==ctl.confirm_pid:
             return
+        if kind.startswith("mouse") and (board := getattr(ctl, "board", None)):
+            x, y = wu.cursor()
+            if board[0] <= x < board[2] and board[1] <= y < board[3]:
+                return
         if kind != "mouse_move":
             emit("log", msg=f"you took over ({kind.replace('_', ' ')}): stopping")
             ctl.stop.set()
@@ -2166,7 +2171,8 @@ def main() -> int:
         res={"status":"error","summary":f"I could not verify the target or reach {service}. Check the active window and model."}
     finally:
         if ctl.stop.is_set():
-            res={"status":"stopped","summary":"Stopped."}
+            game=(locals().get("res") or {}).get("chess")
+            res={"status":"stopped","summary":"Stopped.",**({"chess":game} if game else {})}        # whoever plays with the mouse ends the task with it. The game goes on, and stays known
     res["total_ms"] = round((time.monotonic() - t0) * 1000)
     res.setdefault("reason", ctl.reason or (R.reason_code(res.get("summary","")) if res.get("status")
                                          in ("failed","unverified","blocked","error") else None))

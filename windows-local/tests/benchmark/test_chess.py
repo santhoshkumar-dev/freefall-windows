@@ -2,6 +2,7 @@
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace as NS
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from ffdrive import chess, chessboard, chesstable, listed, stockfish
@@ -151,6 +152,103 @@ class Strong(unittest.TestCase):
         stockfish._engine, stockfish._broken = self.engine("cp", "1", "a1a9"), False
         self.assertTrue(stockfish.think(chess.Game(), .1, own=.1).move)
         self.assertTrue(stockfish._broken)
+
+
+def drawn(signs, last=(), more=()):
+    """The squares of a board from above, `signs` from a1 to h8: a blot for each piece, another ground for `last`."""
+    from PIL import Image, ImageDraw
+    image = Image.new("RGB", (640, 640))
+    draw = ImageDraw.Draw(image)
+    for sq in range(64):
+        x, y = sq % 8 * 80, (7 - sq // 8) * 80
+        ground = "#739552" if (sq % 8 + sq // 8) % 2 == 0 else "#ebecd0"
+        if sq in (*last, *more):
+            ground = "#b9ca43" if (sq % 8 + sq // 8) % 2 == 0 else "#f5f682"
+        draw.rectangle((x, y, x + 79, y + 79), fill=ground)
+        if signs[sq] != ".":
+            draw.ellipse((x + 18, y + 14, x + 62, y + 68), fill="#f8f8f8" if signs[sq].isupper() else "#3a3a3a")
+    return image
+
+
+def played(*moves):
+    game = chess.Game()
+    for text in moves:
+        game.make(game.meant(text)[0], True)
+    return game
+
+
+class Turn(unittest.TestCase):
+    """26 December 2026: they played White, and the arrows were for Black."""
+
+    def test_the_last_move_that_the_board_shows_tells_whose_turn_it_is(self):
+        board = chessboard.Board(0, 0, 640)
+        for moves, side in ((("e4",), -1), (("e4", "d5", "exd5"), -1), (("e4", "d5", "exd5", "c6"), 1), (("e4", "e5", "Nf3", "Nc6", "Bc4", "Nf6", "O-O"), -1)):
+            game = played(*moves)
+            move = game.past[-1] if isinstance(game.past[-1], int) else game.past[-1][0]
+            self.assertEqual(board.turn(drawn(signs(game), (move & 63, move >> 6 & 63)), signs(game)), side, moves)
+        game = played("e4", "d5")
+        at = [chess.square(name) for name in ("d7", "d5", "e4", "a2")]
+        self.assertEqual(board.turn(drawn(signs(game)), signs(game)), 0, "nothing is marked")
+        self.assertEqual(board.turn(drawn(signs(game), at[:2], at[2:]), signs(game)), 0, "too much is marked")
+        self.assertEqual(board.turn(drawn(signs(game), (at[2], chess.square("a5"))), signs(game)), 0, "no pawn goes like that")
+        turned = chessboard.Board(0, 0, 640)
+        turned.turned = True
+        self.assertEqual(turned.turn(drawn(signs(game)[::-1], [63 - sq for sq in at[:2]]), signs(game)), 1)
+
+    def test_which_side_is_theirs(self):
+        for text, side in (("No no I am playing white so you just mark white.", 1), ("I am playing white, you are marking black mouse.", 1), ("You want to mark only the white moves.", 1), ("I'm black, what should I play", -1),
+                           ("play against black", 1), ("my opponent is white", -1), ("Next move", 0), ("black or white?", 0), ("Can you mark me what move should I make?", 0), ("he plays black, I have white", 1)):
+            self.assertEqual(chesstable.side_of(text), side, text)
+
+    def table(self, game, mine=1, sure=True, coming=()):
+        """A table whose board is not looked at. `coming`: the moves that the other side makes while it waits."""
+        coming, arrows = list(coming), []
+        me = NS(_check=lambda: None, saying="", progress=lambda: None, ear=NS(talking=False, words=[]), real=lambda: False, ink={}, emit=lambda *_, **k: None)
+        one = chesstable.Table(me)
+        one.board, one.window, one.game, one.mine, one.sure = chessboard.Board(0, 0, 640), (0, 0, 640, 640), game, mine, sure
+        one.sit, one.arrows = lambda: None, arrows
+        one.arrow = lambda move: arrows.append((one.game.side, one.game.short(move)))
+
+        def wait():
+            if coming:
+                one.game.make(one.game.meant(coming.pop(0))[0], True)
+                return True
+            return False
+        one.wait = wait
+        return one
+
+    def setUp(self):
+        old = stockfish._broken, chesstable.THINK, chesstable.LATER
+        stockfish._broken, chesstable.THINK, chesstable.LATER = True, .05, .2
+        self.addCleanup(lambda: (setattr(stockfish, "_broken", old[0]), setattr(chesstable, "THINK", old[1]), setattr(chesstable, "LATER", old[2])))
+
+    def test_the_arrow_is_for_their_side(self):
+        one = self.table(played("e4", "d5"))
+        said = one.show()
+        self.assertEqual([side for side, _ in one.arrows], [1])
+        self.assertIn("White", said)
+
+    def test_it_waits_for_the_other_side(self):
+        one = self.table(played("e4", "d5", "exd5"), coming=["c6"])
+        self.assertIn("White", one.show())
+        self.assertEqual([side for side, _ in one.arrows], [1])
+        one = self.table(played("e4", "d5", "exd5"))
+        self.assertIn("turn of Black", one.show())
+        self.assertEqual(one.arrows, [], "never an arrow for the other side")
+
+    def test_a_turn_that_was_only_guessed_gives_way(self):
+        game = chess.Game(played("e4", "d5", "exd5", "c6").fen().replace(" w ", " b "))
+        one = self.table(game, sure=False)
+        one.show()
+        self.assertEqual([side for side, _ in one.arrows], [1])
+        one = self.table(chess.Game(game.fen()), sure=False)
+        self.assertTrue(one.take_in(signs(played("e4", "d5", "exd5", "c6", "dxc6"))), "the next move shows that the guess was wrong")
+        self.assertEqual((one.game.side, one.sure), (-1, True))
+
+    def test_what_they_say_counts(self):
+        one = self.table(played("e4", "d5", "exd5"), mine=1)
+        one.show(side=-1)
+        self.assertEqual(([side for side, _ in one.arrows], one.mine), ([-1], -1))
 
 
 class Lines(unittest.TestCase):

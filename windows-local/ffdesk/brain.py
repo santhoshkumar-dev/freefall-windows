@@ -9,7 +9,7 @@ import threading
 from PySide6.QtCore import QProcess, QTimer, Qt, Signal
 from PySide6.QtWidgets import QApplication, QButtonGroup, QFileDialog, QLineEdit, QWidget
 
-from ffdrive.cloud import PROVIDERS, RECOMMENDED, CloudError, credential, endpoint, read_catalog, valid_model, write_catalog
+from ffdrive.cloud import PROVIDERS, RECOMMENDED, CloudError, credential, endpoint, key_in_file, read_catalog, valid_model, write_catalog
 from ffdrive.mind import bare
 from . import plans
 from .kit import Button, Choice, Drop, Group, Line, Row, beside, column, empty, words
@@ -161,7 +161,7 @@ class Brain(QWidget):
             rows.append(Row("Address", "The address of your own resource there.", (self.where, 1), below=True))
         if self.code != plans.BEHIND:
             saved = self.has_key()
-            self.key = Line("Saved in Windows. Paste another one to replace it" if saved else "Paste your key", name="API key")
+            self.key = Line("Saved in Windows. Paste another one to replace it" if saved else "Found in .env.local. Paste another one to use that instead" if key_in_file(self.code) else "Paste your key", name="API key")
             self.key.setEchoMode(QLineEdit.Password)
             self.key.setMaxLength(2048)
             self.key.setContextMenuPolicy(Qt.NoContextMenu)
@@ -284,7 +284,7 @@ class Brain(QWidget):
 
     def has_key(self):
         try:
-            return credential(self.code, plans.address(self.s, self.code)) not in (None, "none")
+            return credential(self.code, plans.address(self.s, self.code), "saved") not in (None, "none")
         except (CloudError, OSError):
             return False
 

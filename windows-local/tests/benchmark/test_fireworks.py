@@ -1,6 +1,7 @@
 """A provider that writes its answer word by word over HTTPS (Fireworks AI). The server is pretended, on this PC: nothing is sent anywhere."""
 import json
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -8,6 +9,7 @@ from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace as NS
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from ffdesk import brain, plan
@@ -155,6 +157,22 @@ class Words(unittest.TestCase):
 
 
 class Key(unittest.TestCase):
+    def test_a_key_in_a_file_beside_the_program(self):
+        with tempfile.TemporaryDirectory() as place:
+            file = Path(place) / ".env.local"
+            with patch.object(cloud, "KEYS", file):
+                self.assertIsNone(cloud.key_in_file("fireworks"), "there is no such file")
+                for line in ("FIREWORKS_API: fw_abc123", 'export FIREWORKS_API_KEY="fw_abc123"', "OTHER_KEY=x\nfireworks_api_key = fw_abc123\n"):
+                    file.write_text(line, "utf-8")
+                    self.assertEqual(cloud.key_in_file("fireworks"), "fw_abc123")
+                    self.assertIsNone(cloud.key_in_file("groq"), "each provider gets its own key only")
+                file.write_text("FIREWORKS_API_KEY=\n# FIREWORKS_API_KEY=old", "utf-8")
+                self.assertIsNone(cloud.key_in_file("fireworks"))
+                file.write_text("MISTRAL_API_KEY=from-the-file", "utf-8")
+                base = "https://nobody-has-this.example"
+                self.assertEqual(cloud.credential("mistral", base), "from-the-file")
+                self.assertIsNone(cloud.credential("mistral", base, "saved"), "it is not saved in Windows")
+
     def test_a_line_of_an_env_file_is_a_key_too(self):
         for text in ("fw_abc123", "FIREWORKS_API_KEY=fw_abc123", ' export FIREWORKS_API_KEY = "fw_abc123" ', "FIREWORKS_API_KEY='fw_abc123'\n", "FIREWORKS_API: fw_abc123"):
             self.assertEqual(brain.only_key(text), "fw_abc123")

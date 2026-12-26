@@ -282,6 +282,41 @@ def links(win, limit=4000):
     return out
 
 
+def follow(win, title, rect):
+    """Follow a link of a page itself, as the Enter key does on it, whatever lies over it and wherever it has moved to. False when it is not there."""
+    with session(win.hwnd) as (root, _, engine):
+        if prop(root,30002) != win.pid:
+            raise OSError("Accessibility identity changed")
+        cache = interface(engine,20)
+        query = found = best = pattern = None
+        try:
+            for number in (30005,30001,30010,30022):
+                call(cache,3,(I,),number)
+            query = interface(engine,23,(I,VARIANT),30003,VARIANT(vt=3,val=50005))
+            found = interface(root,8,(I,P,P),4,query,cache)
+            count, near = I(), None
+            call(found,3,(P,),c.byref(count))
+            for n in range(min(count.value,4000)):
+                el = interface(found,4,(I,),n)
+                place = prop(el,30001,True) if " ".join(str(prop(el,30005,True) or "").split())==title and prop(el,30010,True) is True and prop(el,30022,True) is False else None
+                far = max(abs(p-q) for p,q in zip(place[:2],rect[:2])) if place else None
+                if far is None or near is not None and far>=near:
+                    release(el)
+                else:
+                    release(best)
+                    best, near = el, far
+            if not best:
+                return False
+            pattern = interface(best,16,(I,),10000)
+            if not pattern:
+                return False
+            call(pattern,3)
+            return True
+        finally:
+            for ptr in (pattern,best,found,query,cache):
+                release(ptr)
+
+
 def at(win, x, y):
     """What a click at this place would reach: dict(title, kind, rect), or None. A banner of the page can lie over a control."""
     with session(win.hwnd) as (_, _, engine):

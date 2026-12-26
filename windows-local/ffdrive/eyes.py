@@ -15,12 +15,13 @@ import io
 import re
 import threading
 import time
+from collections import Counter
 from types import SimpleNamespace
 
-from .agent import AGAIN, BIN, COMMIT, NOTE, SEEKS, SEND, TOOLBAR, Agent, proof_of
+from .agent import AGAIN, BIN, COMMIT, NOTE, SEEKS, SEND, TOOLBAR, Agent, looks, proof_of
 from .cloud_drive import masked, tells, theirs
 from .intent import strong
-from .listed import BROWSERS, BUTTON, DOC, FIELDS, HINT, PRESS, TAB, TIPS, again, brief, head_of, meant, named, parse, private, public, shortlist, sight, together, told, written
+from .listed import BROWSERS, BUTTON, DOC, FIELDS, HINT, LINK, PRESS, TAB, TIPS, again, brief, head_of, meant, named, parse, private, public, shortlist, sight, together, told, unclocked, written
 from .steps import plain
 
 TURNS = 600                 # questions for one task
@@ -36,6 +37,14 @@ PLAYS = re.compile(r"\b(?:play(?:s|ing)?|paused|stopped|resumed|on now)\b", re.I
 SMALL = 160, 100            # the size of the grey pictures that are only compared here, and never sent
 PLAIN = re.compile(r"(?:up|down|left|right|space|[a-z0-9])(?: x\d+)?")        # keys as in a game: what they do shows at once
 CLOSES = re.compile(r"\b(?:close|quit|exit|shut|get rid of)\b", re.I)
+# A click or key of such a name may shut more than was meant, and nobody sees that from the page that is left.
+LOSES = re.compile(r"\b(?:clos\w*|quit|exit|leave|discard|don.?t save|shut|end task|schlie\w+|verlassen|ferm\w+|quitter|cerrar|salir)\b|^(?:ctrl\+(?:shift\+)?w|ctrl\+f4|alt\+f4)$", re.I)
+OPENS = re.compile(r"\b(?:open\w*|go(?:ing)? (?:in)?to|show me|visit|take me|öffne\w*|ouvr\w+|abr\w+)\b", re.I)
+# “close all tabs except this one”: what is to stay open
+STAYS = re.compile(r"\b(?:except(?: for)?|other than|apart from|besides|but(?: not)?|keep|leave|without closing|not)\b(.*)", re.I | re.S)
+THIS = re.compile(r"\b(?:this|current|active|front|i.?m on|i am on|open now)\b", re.I)
+PLAIN_WORDS = set("tab tabs the one ones this that all and other others window windows page pages open opened close closed please only just them everything current browser edge chrome for not new "
+                  "said user then keep leave www com http https".split())
 MOVED = "something on it moved"         # what agent.py says when no control tells what changed
 # What works when nothing that may be used is in front.
 # How a line of the story ends, in one word for the log. No name and no text of the user is in it.
@@ -236,6 +245,10 @@ class Eyes(Agent):
         self.reflexes = (memo or {}).get("reflexes", True)  # the setting: the model may write programs that run at the speed of the screen
         self.known_to, self.lately = 0, []      # how much of the story the model has been told already, and what the user has said since
         self.good = 0                   # actions of this answer that did something
+        self.shown_for = None           # the position that an arrow of “chess show” stands for, and what it says
+        self.was_at = ""                # the page before the last click, when something is to be opened
+        self.refused_done = 0           # how often “done” was not accepted, because what was to stay open is closed
+        self.shutting, self.compared = False, ()      # something was pressed that closes or leaves. Which tabs were gone when that was told last
         self.first = {}                 # the tabs of each browser window, when it was seen first
         self.start_windows = self.windows()
         if self.hides():
@@ -399,15 +412,24 @@ class Eyes(Agent):
             self.answer = None
             self.tell(f'“{odd[0][:80]}” cannot be done. Use only the lines from the list, or write stuck' if odd else "Your answer had no usable line", False)
             return self.give_up("I could not find a way to do that.") if self.trouble >= 6 else None
-        key = tuple((o.verb, o.n, o.name, o.text, o.at) for o in orders if o.verb != "now"), written(rows), scene
+        does = [o for o in orders if o.verb in DOES]
+        named_ = bool(does) and all(o.name and not o.at and o.verb in ("click", "double", "right", "hover") for o in does)      # what a button did shows in the list, also beside a film
+        key = tuple((o.verb, o.n, o.name, o.text, o.at) for o in orders if o.verb != "now"), written(unclocked(rows)), scene
         if self.asked_again:
             self.asked_again = False
             seen.pop(key, None)
         seen[key] = seen.get(key, 0) + 1
-        if seen[key] > 1 and orders[-1].verb not in ("wait", "watch") and (not self.restless or seen[key] > 8):
-            self.trouble += 2           # the same answer to the same screen
-            if self.trouble >= 6 or seen[key] > (12 if self.restless else 3):
+        if seen[key] > 1 and orders[-1].verb not in ("wait", "watch") and (not self.restless or named_ or seen[key] > 8):
+            self.trouble += 1 if named_ else 2           # the same answer to the same screen. What it hears about a button is worth one more try
+            if self.trouble >= 6 and seen[key] > 2 or seen[key] > (12 if self.restless and not named_ else 3):
                 return self.give_up("The same steps led to the same screen again and again.")
+            if named_:
+                lines = "; ".join(self.line(o) for o in does[:3])
+                self.story.append(f"You wrote “{lines}” before, on this same screen, and it led nowhere. " + (
+                    "So it was not done again. " if seen[key] > 2 else "") + "Take another way. When the words of the user do not fit to anything here, they may have been heard wrongly: then ask")
+                if seen[key] > 2:
+                    self.answer = None
+                    return None
         result = self.carry(orders, win, rows, view)
         self.answer = None              # it is used up
         self.progress()
@@ -1074,6 +1096,12 @@ class Eyes(Agent):
             threading.Thread(target=lambda: self.first.__setitem__(win.hwnd, self.tabs(win)), daemon=True).start()
         return True
 
+    @staticmethod
+    def window_of(hwnd):
+        """This window as it is now. None when it is closed."""
+        from . import winutil as wu
+        return next((w for w in wu.top_windows() if w.hwnd == hwnd), None)
+
     def windows(self):
         """Those that were there before this task."""
         from . import winutil as wu
@@ -1241,6 +1269,8 @@ class Eyes(Agent):
             self.unwished, outcome = "", AGAIN
         if order.verb == "click":
             self.cursor = order.name
+        if self.count > count and order.verb in ("click", "double", "press") and LOSES.search(order.name or order.text.partition(" x")[0]):
+            self.shutting = True
         if self.count > count and order.verb != "fast" and self.way is not None:
             self.way = [*self.way, tuple(self.mine)] if order.verb == "click" and self.mine and len(self.way) < 4 and not order.text else None
         if self.count > count:
@@ -1279,10 +1309,63 @@ class Eyes(Agent):
             result["summary"] = order.text or "Done."
         if isinstance(result, dict) and not self.t.moved and any(one.verb in INKS for one in self.t.orders):
             result["drawn"] = True      # it is to be seen on the screen, so nobody has to say it as well
-        if result == AGAIN or not self.t.moved or self.t.sure or self.shown(order.text):
+        if result == AGAIN:
             return result
-        self.story.append("That is carried out. This is the screen after it. Did it work? Then write done, and say how it is now")
+        shut, wrong = self.shut_by_it() if self.shutting else ("", "")
+        if wrong:                       # whatever the model says about it
+            self.refused_done += 1
+            if self.refused_done > 2:
+                return dict(status="unverified", summary=f"Something went wrong: {wrong} is closed, although it was to stay open. ctrl+shift+t opens a closed tab again.")
+            self.trouble = max(2, self.trouble)
+            self.story.append(f"Not done. {shut}{wrong} was to stay open, and it is closed. Put that right: press ctrl+shift+t opens the tab again that was closed last")
+            return AGAIN
+        if not self.t.moved or not shut and (self.t.sure or self.shown(order.text)):
+            if not shut:
+                return result
+            self.story.append(shut + "Compare that with the words of the user, and write done again when it is right")
+            return AGAIN
+        asked, same = self.words(), ""
+        if self.was_at and OPENS.search(asked) and self.page_address(self.window()) == self.was_at:
+            same = "The address of the page is still the same, so no other page was opened: maybe only a picture, a menu or a small window on top of it. "
+        self.story.append(f"That is carried out. {shut}{same}This is the screen after it. Compare it with the words of the user: “{asked}”. Is it exactly that, and not only a part of it, or something else of that kind? "
+                          "Then write done, and say how it is now. If not, put it right")
         return AGAIN
+
+    def words(self):
+        """What the user said last."""
+        return " ".join((self.lately or [self.task.partition("\n")[0]])[-1].split())[:200]
+
+    def page_address(self, win):
+        from .media import address
+        try:
+            return address(win) or "" if win.exe in BROWSERS else ""
+        except (OSError, ValueError):
+            return ""
+
+    def shut_by_it(self):
+        """What the model cannot see when tabs were closed: (which there were and which are left, "" when that was told already; what should have stayed and is gone)."""
+        lines, gone, left, front = [], [], [], ""
+        for hwnd, before in list(self.first.items()):
+            if not before:
+                continue
+            win = self.window_of(hwnd)
+            now = self.tabs(win) if win else []
+            if win and not now or len(now) >= len(before):
+                continue                # they cannot be read, or none is missing
+            names = [title for title, _ in now]
+            missing = list((Counter(title for title, _ in before) - Counter(names)).elements())
+            gone, left, front = gone + missing, left + names, front or next((title for title, first in before if first), "")
+            lines.append("These tabs are gone: " + ", ".join(f'"{masked(title[:50])}"' for title in missing[:12]) + ". Still open: " + (", ".join(f'"{masked(title[:50])}"' for title in names[:12]) or "none") + ". ")
+        if not gone:
+            return "", ""
+
+        def words(text): return {word for word in re.findall(r"[^\W_]{3,}", text.casefold())} - PLAIN_WORDS
+        asked = (self.lately or self.task.splitlines())[-1]
+        stays = m[1] if (m := STAYS.search(asked)) else ""
+        keeps = words(front) if THIS.search(stays) else words(stays)
+        wrong = next((title for title in gone if keeps & words(title)), "") if keeps and not any(keeps & words(title) for title in left) else ""
+        told_, self.compared = not Counter(gone) - Counter(self.compared), gone
+        return "" if told_ else "".join(lines), f'"{masked(wrong[:50])}"' if wrong else ""
 
     def shown(self, claim):
         """Whether the screen proves what was written ahead: everything in this answer had an effect, none of that speaks of a problem, and
@@ -1969,14 +2052,20 @@ class Eyes(Agent):
         if self.t.moved:
             self.look()
         self.table = self.table or chesstable.Table(self, self.chess)
+        said_ = [line for line in self.task.splitlines() if not line.startswith("You asked:")]
+        side = next((one for line in reversed(said_) if (one := chesstable.side_of(line))), 0) or want.side        # their own words count more than what the model makes of them
         done = False
         try:
             if want.kind == "play":
-                said = self.table.play(want.side)
+                said = self.table.play(side)
             elif want.kind == "move":
                 said, done = self.table.move(want.move)
             elif want.kind == "show":
-                said, done = self.table.show(want.always), True
+                if self.shown_for and self.table.game and not want.always and (self.table.sit() or self.table.game.key) == self.shown_for[0]:
+                    return dict(status="done", summary=self.shown_for[1])          # the arrow for this position is there. Asked for again, it would be the same one
+                said, done = self.table.show(want.always, side), True
+                if best := re.search(r"best move for the user, who is \w+: (.+?)\. ", said):
+                    self.shown_for = self.table.game.key, f"Your best move: {best[1]}."
             else:
                 said = self.table.tell()
         except chesstable.Lost as why:
@@ -2044,6 +2133,8 @@ class Eyes(Agent):
             return self.taskbar(tray=not bar[1])
         if (kept := re.fullmatch(r"\[?link (\d+)\]?", name.strip(), re.I)) and int(kept[1]) in self.links:
             return self.visit(self.links[int(kept[1])][1])          # the page itself gave this address
+        if kept and 0 < int(kept[1]) <= len(self.t.listing) and (url := self.leads(self.t.win, self.t.listing[int(kept[1]) - 1])):
+            return self.visit(url)          # its number in the list was meant
         url, self.why = self.address(name), "that did not work"
         if not url:
             if (hwnd := self.opened(name)) and wu.focus(hwnd, timeout=1.5):
@@ -2302,11 +2393,21 @@ class Eyes(Agent):
         if order.verb == "click" and self.t.win.hwnd in self.start_windows and self.shuts(order):
             return self.on_close(order)
         self.t.agreed, self.clicked = "", {}
+        self.was_at = self.page_address(self.t.win) if order.verb != "right" and OPENS.search(self.words()) else ""
         self.holding = [k for k in ("ctrl", "shift", "alt") if k in order.text.split("+")]
         try:
             result = super().on_click(order)
         finally:
             self.holding = []
+        if order.verb == "click" and not order.text and not order.at and self.t.still and not isinstance(result, dict):
+            row = meant(order, self.t.listing)
+            if row and (url := self.leads(self.t.win, row)) and self.story and self.story[-1].endswith("nothing on the screen changed"):
+                came, _ = self.visit(url)           # the page did nothing with it, but the link says where it leads
+                if came:
+                    self.did()
+                    self.patient, self.good, self.kept, self.t.still, self.trouble = True, self.good + 1, None, False, max(0, self.trouble - 1)
+                    self.story[-1] = f'click "{row["title"][:60]}": the page did not react, so the address of the link was opened: {came}'
+                    result = AGAIN
         if self.story and self.story[-1].endswith(": that did not work") and self.clicked.get("ok") is False:       # the reason shows the way around it
             over = self.clicked.get("over")
             self.story[-1] += (f", another window lies over that place: {over}. Move that one away, close it if it came up by itself, or take another way" if over else
@@ -2538,6 +2639,8 @@ class Eyes(Agent):
         self.before_it(win, row["rect"])
 
         def act():
+            if how == "click" and not self.holding and self.leads(win, row) and self.follow(win, row):
+                return True
             now, front = row, win
             for _ in range(3):
                 x, y, w, h = now["rect"]
@@ -2560,6 +2663,32 @@ class Eyes(Agent):
                     return False
             return False
         return self.held(act)
+
+    def leads(self, win, row):
+        """The address that this control only leads to, "" when it is no such link or does something as well."""
+        address = str((row or {}).get("value") or "")
+        return address if row and row["kind"] == LINK and win.exe in BROWSERS and re.match(r"https?://\S+$", address) and looks(row) and not COMMIT.match(row["title"]) else ""
+
+    def risky(self, name, row=None):
+        """“How to delete a post” is the title of a page. Whoever opens it deletes nothing."""
+        return False if row and len(row["title"].split()) > 2 and self.leads(self.t.win, row) else super().risky(name, row)
+
+    def follow(self, win, row):
+        """A link is followed itself, and not some place on it: the middle of a card may be a picture that opens something else, and pages move while they load."""
+        from . import uia, winutil as wu
+        front, (x, y, w, h) = wu.foreground(), row["rect"]
+        if wu.input_desktop().lower() != "default" or not front or front.hwnd != win.hwnd or wu.protected_reason(front):
+            return False                    # the click tells why
+        self.hand((min(max(x + w // 2, win.rect[0] + 1), win.rect[2] - 1), min(max(y + h // 2, win.rect[1] + 1), win.rect[3] - 1)), "click")      # the user sees where it goes
+        self._check()
+        try:
+            good = wu.user32.GetForegroundWindow() == win.hwnd and uia.follow(win, row["title"], row["rect"])
+        except (OSError, ValueError):
+            good = False
+        if good:
+            self.clicked = dict(ok=True)
+            self.emit("action", line="follow a link", status="ok")
+        return good
 
     def press_at(self, win, point, how="click"):
         if (self.hurry or self.serial) and how == "click" and not self.holding:

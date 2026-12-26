@@ -1,0 +1,277 @@
+"""Two checks for every model: the same useless click is not done again and again, and “done” is compared with what is really there. A pretended window and
+a pretended model; nothing is pressed and nothing is sent.
+
+  app/brain/python/python.exe -B tests/benchmark/test_checks.py
+"""
+import sys
+import threading
+import unittest
+from pathlib import Path
+from types import SimpleNamespace as NS
+from unittest.mock import patch
+
+from PIL import Image, ImageDraw
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from ffdrive import eyes, listed
+from ffdrive.listed import BUTTON, LINK, SLIDER, TAB, TEXT
+
+
+def row(kind, title, x=0, y=0, **more):
+    return dict(dict(kind=kind, title=title, rect=(x, y, 120, 30), selected=False, enabled=True, value="", above="", more=[], id="", help=""), **more)
+
+
+class Ear:
+    def __init__(self):
+        self.talking = self.speaking = False
+        self.words, self.heard, self.cv = [], 0, threading.Condition()
+
+    def wait(self, s):
+        with self.cv:
+            self.cv.wait(s)
+
+    def later(self, token, timeout=6): return ""
+
+    def taken(self):
+        words, self.words = self.words, []
+        return words
+
+
+class World:
+    """A browser with some controls and tabs. `act(name)` is what a click there does, `ticks`: a song plays, and its clock goes on whenever somebody looks."""
+
+    def __init__(self, rows, tabs=("Page",), act=lambda world, name: None, ticks=False, moves=False):
+        self.rows, self.open, self.act, self.ticks, self.moves = rows, list(tabs), act, ticks, moves
+        self.done, self.clock, self.square, self.follows, self.at = [], 0, 0, True, "https://example.com/"
+        self.win = NS(hwnd=1, pid=9, exe="msedge.exe", title="Page - Edge", app="Edge", rect=(0, 0, 1000, 800), cls="Chrome_WidgetWin_1")
+
+    def seen(self):
+        self.clock += self.ticks
+        playing = [row(TEXT, f"0:{self.clock % 60:02d} / 2:15", 0, 700), row(SLIDER, "Seek slider", 200, 700, value=str(self.clock))] if self.ticks else []
+        return [dict(r) for r in self.rows] + playing + [row(TAB, title, 130 * n, 0) for n, title in enumerate(self.open)]
+
+    def shot(self):
+        self.square = (self.square + self.moves) % 9
+        image = Image.new("L", eyes.SMALL, 200)
+        ImageDraw.Draw(image).rectangle((10 + self.square * 12, 40, 30 + self.square * 12, 70), fill=20)
+        return image
+
+
+class Pretend(eyes.Eyes):
+    def window(self, tries=5): return self.world.win
+    def read(self, win): return self.world.seen()
+    def windows(self): return {1}
+    def window_of(self, hwnd): return self.world.win if hwnd == 1 else None
+
+    def tabs(self, win):
+        assert win.pid and win.exe and win.rect, "whoever reads the tabs needs a whole window"
+        return [(title, not n) for n, title in enumerate(self.world.open)]
+    def playing(self): return ""
+    def others(self, win): return []
+    def awake(self, win): pass
+    def changed(self, before, timeout=1.2): return super().changed(before, min(timeout, .15))        # nothing is slow here
+
+    def page_address(self, win): return self.world.at
+
+    def follow(self, win, row):
+        self.world.done.append(("follow", row["title"]))
+        self.world.act(self.world, row["title"])
+        return self.world.follows
+
+    def visit(self, url):
+        self.world.done.append(("visit", url))
+        self.world.rows = [row(TEXT, "Another page")]
+        return 'the browser shows "Another page"', True
+    def same_there(self, at, reach=20): return True
+    def refuses(self, win, rows): return False
+    def strayed(self, doing): return False
+    def focused(self, wait=0.0): return "", ""
+    def doubt(self, claim): return ""
+
+    def picture(self, win, rows):
+        self.size = 1000, 800
+        return b"\xff\xd8", 1.0
+
+    def tap(self, win, point, how="click", still=None):
+        x, y = point
+        hit = next(r["title"] for r in reversed(self.world.rows) if r["rect"][0] <= x < r["rect"][0] + r["rect"][2] and r["rect"][1] <= y < r["rect"][1] + r["rect"][3])
+        self.world.done.append(hit)
+        self.world.act(self.world, hit)
+        return dict(ok=True)
+
+
+def run(world, task, *answers, last="stuck: nothing more"):
+    asked, answers = [], list(answers)
+
+    def ask(text, use="see", jpeg=None, effort="", timeout=90, parts=None):
+        asked.append((use, text))
+        return "It did not work." if use == "explain" else answers.pop(0) if answers else last
+    with patch.object(eyes, "glance", lambda rect: world.shot()):
+        one = type("One", (Pretend,), dict(world=world))(lambda *_, **more: None, lambda: False, ear=Ear(), ask=ask, confirm=lambda *_: True, apps=["msedge.exe"], task=task)
+        result = one.work(40)
+    return result, [text for use, text in asked if use == "see"]
+
+
+BUTTONS = [row(BUTTON, name, 200 * n, 200) for n, name in enumerate(("Avatar", "Search", "Home", "Queue"))]
+MENU = [row(LINK, "History", 0, 400), row(LINK, "Settings", 200, 400)]
+
+
+def toggles(world, name):
+    if name == "Avatar":
+        world.rows = BUTTONS if len(world.rows) > 4 else BUTTONS + MENU
+
+
+class Useless(unittest.TestCase):
+    def test_the_clock_of_a_song_is_no_effect(self):
+        def rows(clock, slide, *more): return [row(BUTTON, "Avatar"), row(TEXT, clock, 0, 700), row(SLIDER, "Seek slider", 200, 700, value=slide), *more]
+        self.assertTrue(listed.only_a_clock(rows("0:04 / 2:15", "4"), rows("0:05 / 2:15", "5")))
+        self.assertFalse(listed.only_a_clock(rows("0:04 / 2:15", "4"), rows("0:05 / 2:15", "5", row(LINK, "History", 0, 400))))
+        self.assertFalse(listed.only_a_clock(rows("0:04 / 2:15", "4"), rows("0:04 / 2:15", "90")), "no clock went on, so somebody has moved it")
+        two = [row(TEXT, "0:04", 0, 700), row(TEXT, "2:15", 90, 700)], [row(TEXT, "0:05", 0, 700), row(TEXT, "2:15", 90, 700)]
+        self.assertTrue(listed.only_a_clock(*two), "how far it is, and how long it takes")
+        day = [[row(TEXT, f"{hour + later}:00", 0, 60 * hour) for hour in range(8)] for later in (0, 1)]
+        self.assertFalse(listed.only_a_clock(*day), "a calendar was scrolled")
+
+    def test_a_click_that_does_nothing_while_a_song_plays(self):
+        """“Open Credit”, 26 December 2026: the same menu button again and again, until the user said something else."""
+        for moves in (0, 1):
+            world = World(BUTTONS, ticks=True, moves=moves)
+            result, asked = run(world, "Open Credit", last="click Avatar\nlook")
+            self.assertEqual(result["status"], "failed")
+            self.assertLessEqual(world.done.count("Avatar"), 3, world.done)
+            self.assertLessEqual(len(asked), 6)
+            self.assertIn("led nowhere", asked[-1])
+
+    def test_a_menu_that_only_opens_and_closes(self):
+        world = World(BUTTONS, act=toggles, ticks=True)
+        result, asked = run(world, "Open Credit", last="click Avatar")
+        self.assertEqual(result["status"], "failed")
+        self.assertLessEqual(len(world.done), 6, "opened and closed, and then the same screens come again")
+
+    def test_another_way_after_the_hint_works(self):
+        def act(world, name):
+            if name == "Search":
+                world.rows = [*BUTTONS, row(TEXT, "Results", 0, 500)]
+        world = World(BUTTONS, act=act, ticks=True)
+        result, _ = run(world, "look for it", "click Avatar", "click Avatar", "click Search", "done: The results are there.")
+        self.assertEqual((result["status"], world.done), ("done", ["Avatar", "Avatar", "Search"]))
+        self.assertNotIn("worked, only slowly", "".join(run(World(BUTTONS, ticks=True), "look for it", *["click Avatar"] * 2)[1]), "the clock went on, and nothing else")
+
+    def test_what_helps_may_be_done_as_often_as_needed(self):
+        def more(world, name):
+            world.rows = [r for r in world.rows if r["kind"] != TEXT] + [row(TEXT, f"Quantity {len(world.done) + 1}", 0, 500)]
+        world = World([row(BUTTON, "Plus"), row(BUTTON, "Minus", 200), row(BUTTON, "Buy", 400), row(TEXT, "Quantity 1", 0, 500)], act=more, ticks=True)
+        result, _ = run(world, "make it eight", *["click Plus"] * 7, "done: The quantity is 8.")
+        self.assertEqual((result["status"], len(world.done)), ("done", 7))
+
+
+def closes(keeps):
+    def act(world, name):
+        if name == "Close other tabs":
+            world.open = [title for title in world.open if keeps in title]
+            world.win.title = f"{world.open[0]} - Edge"
+        elif name == "Reopen":
+            world.open = [*world.open, "YouTube Music"]
+    return act
+
+
+class Done(unittest.TestCase):
+    TABS = "YouTube Music", "Mail", "News", "New tab"
+    MENU = [row(BUTTON, name, 200 * n, 200) for n, name in enumerate(("Close other tabs", "Refresh", "Reopen", "Pin"))]
+    CLAIM = "done: All tabs except YouTube Music are closed."
+
+    def test_the_wrong_tabs_were_closed(self):
+        """“Close all the tabs other than YouTube”, 26 December 2026: the empty one was left, and the answer said that all was well."""
+        for task in ("Close all the tabs other than YouTube machine", "close every tab except YouTube Music", "close the other tabs but keep YouTube open"):
+            world = World(self.MENU, self.TABS, closes("New tab"))
+            result, asked = run(world, task, "click Close other tabs\n" + self.CLAIM, last=self.CLAIM)
+            self.assertNotEqual(result["status"], "done", task)
+            self.assertIn("YouTube Music", result["summary"])
+            self.assertIn("closed", result["summary"])
+            self.assertIn("ctrl+shift+t", asked[1])
+            self.assertLessEqual(len(asked), 4)
+
+    def test_it_is_put_right(self):
+        world = World(self.MENU, self.TABS, closes("New tab"))
+        result, asked = run(world, "Close all the tabs other than YouTube", "click Close other tabs\n" + self.CLAIM, "click Reopen", "done: Only YouTube Music and an empty tab are open.")
+        self.assertEqual((result["status"], len(asked)), ("done", 3))
+
+    def test_the_right_ones_cost_no_question_more(self):
+        world = World(self.MENU, self.TABS, closes("YouTube"))
+        result, asked = run(world, "Close all the tabs other than YouTube", "click Close other tabs\n" + self.CLAIM, self.CLAIM)
+        self.assertEqual((result["status"], len(asked)), ("done", 2))
+        self.assertIn('"Mail"', asked[1])
+        self.assertIn("Close all the tabs other than YouTube", asked[1].partition("That is carried out")[2], "it is compared with the words of the user")
+
+    def test_all_but_the_one_in_front(self):
+        world = World(self.MENU, self.TABS, closes("Mail"))
+        result, _ = run(world, "close all tabs except this one", "click Close other tabs\n" + self.CLAIM, last=self.CLAIM)
+        self.assertNotEqual(result["status"], "done")
+        world = World(self.MENU, self.TABS, closes("YouTube"))
+        self.assertEqual(run(world, "close all tabs except this one", "click Close other tabs\n" + self.CLAIM, last=self.CLAIM)[0]["status"], "done")
+
+    def test_what_closes_nothing_is_not_compared(self):
+        def act(world, name): world.rows = [*self.MENU, row(TEXT, "Fresh news", 0, 500)]
+        world = World(self.MENU, self.TABS, act)
+        with patch.object(Pretend, "shut_by_it", side_effect=AssertionError("nobody asked for that")):
+            result, asked = run(world, "refresh the list", "click Refresh", "done: The list is fresh.")
+        self.assertEqual((result["status"], len(asked)), ("done", 2))
+        self.assertNotIn("ctrl+shift+t", asked[1])
+
+
+class Opened(unittest.TestCase):
+    def test_a_picture_on_top_is_no_other_page(self):
+        """“You are opening an image, you are not opening the post”, 26 December 2026."""
+        def picture(world, name): world.rows = [*BUTTONS, row(BUTTON, "Close lightbox", 800, 20)]
+
+        def page(world, name): world.rows, world.at = [row(TEXT, "All of the post")], "https://example.com/post"
+        for act, task, told in ((picture, "Go to the 1st post", True), (page, "Go to the 1st post", False), (picture, "like the picture", False)):
+            _, asked = run(World(BUTTONS, act=act), task, "click Queue\ndone: It is open.", "done: It is open.")
+            self.assertEqual("The address of the page is still the same" in asked[1], told, task)
+
+
+class Links(unittest.TestCase):
+    URL = "https://example.com/post/7"
+    PAGE = [row(LINK, "The first post", 0, 100, value=URL), row(LINK, "Unfollow", 200, 100, value="https://example.com/unfollow"), row(BUTTON, "Reply", 400, 100), row(BUTTON, "Share", 600, 100)]
+
+    def test_a_link_is_followed_and_not_clicked(self):
+        def act(world, name): world.rows = [row(TEXT, "All of the post")]
+        world = World(self.PAGE, act=act)
+        self.assertEqual(run(world, "open the first post", "click The first post #1", "done: The post is open.")[0]["status"], "done")
+        self.assertEqual(world.done, [("follow", "The first post")])
+
+    def test_a_page_that_does_not_react(self):
+        """A result of a search, 25 December 2026: “nothing on the screen changed”, and two more questions."""
+        world = World(self.PAGE, ticks=True)
+        result, asked = run(world, "open the first post", "click The first post #1\ndone: The post is open.", "done: The post is open.")
+        self.assertEqual((result["status"], world.done, len(asked)), ("done", [("follow", "The first post"), ("visit", self.URL)], 2))
+        self.assertIn("the address of the link was opened", asked[1])
+
+    def test_when_it_cannot_be_followed_it_is_clicked(self):
+        world = World(self.PAGE)
+        world.follows = False
+        run(world, "open the first post", "click The first post #1", "done: ok")
+        self.assertEqual(world.done[:2], [("follow", "The first post"), "The first post"])
+
+    def test_what_does_something_is_a_real_click(self):
+        world = World(self.PAGE)
+        run(world, "unfollow them", "click Unfollow #2", "click Reply #3")
+        self.assertEqual(world.done, ["Unfollow", "Reply"], "its address is never opened by itself")
+
+    def test_the_title_of_a_page_is_no_order(self):
+        world = World([row(LINK, "How to delete a post and send it again", 0, 100, value=self.URL), *self.PAGE[1:]])
+        one = type("One", (Pretend,), dict(world=world))(lambda *_, **more: None, lambda: False, ear=Ear(), ask=None, confirm=None, apps=["msedge.exe"], task="open it")
+        one.t = NS(win=world.win, rows=world.rows)
+        self.assertFalse(one.risky(world.rows[0]["title"], world.rows[0]))
+        self.assertTrue(one.risky("Send", row(BUTTON, "Send")))
+        for title in ("Delete this post now", "Buy it now for 5 euros"):
+            self.assertEqual(one.leads(world.win, row(LINK, title, value=self.URL)), "", title)
+
+    def test_the_number_of_a_link_in_the_list(self):
+        world = World(self.PAGE)
+        run(world, "open the first post", "open [link 1]", "done: ok")
+        self.assertEqual(world.done, [("visit", self.URL)])
+
+
+if __name__ == "__main__":
+    unittest.main()

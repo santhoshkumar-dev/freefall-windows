@@ -664,7 +664,7 @@ class Agent(Hands):
         if self.sought and (risky or commits or not row or not looks(row)):
             return self.only_look(doing)
         if tried := self.dead[key]:
-            late = self.changed(self.sign(*before), 5.0)
+            late = self.changed(self.sign(*before), 5.0) and not (self.look()[0].title == before[0].title and only_a_clock(before[1], self.look()[1]))
             if late or tried > 1:
                 self.tell(f'{order.verb} "{name[:60]}": ' + ("the first one worked, only slowly" if late else "refused, it did nothing twice. Take another way"), late)
                 return AGAIN
