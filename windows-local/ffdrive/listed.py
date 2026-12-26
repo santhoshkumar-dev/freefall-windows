@@ -119,6 +119,7 @@ scroll down, scroll up, scroll right, scroll left = see more of the page. "scrol
 find: WORDS = go straight to the place on this page that says WORDS, also when it is scrolled away
 read: QUESTION = the answer from the whole text of this page or document, also from what is scrolled away, without a click. Works in a chat and a document too. The list cuts long texts, with … at the end, and read has all of them. On a page with many things ask for all that fit at once, with every fact you need: "read: all mattresses from 5,000 to 8,000 rupees, with price, size and rating". Behind each comes the mark of its link, such as [link 12]
 open NAME = an app, a window that is open already, or a website by its address: "open Calculator", "open lichess.org". Give a whole address when you are sure of it, that saves steps: "open https://en.wikipedia.org/wiki/Moon". Behind "Also open" stands what is open. An app with several windows has them numbered there: "open Claude 2" goes to that one. “The other one”, “one more” or “not this one” after an app is its other window. A word that sounds like one of these names was heard wrongly and means it: "go to clock" with Slack open is "open Slack", never a website. When they want to see their open or recent apps, press nothing: write done and name them with their numbers
+minimize NAME = put an open app or window away, without going there: minimize Claude 2. minimize = the window in front. Never through the taskbar
 take code = keep the code that stands in the message in front, on this PC. You see it only as •••. enter code = write it into the code field of the page in front
 allow = a window is closed to you and the task needs it: the user is asked for a yes, and then you see it
 small window: top left (or top right, bottom left, bottom right) = move the small window that lies on top. Also: small window: close, small window: bigger, small window: smaller
@@ -158,7 +159,7 @@ none = these words were not meant for you: people who talk to each other, the te
 How to work
 - Do what they asked, all of it and nothing else, with as few steps as possible.
 - Give all lines at once that use this screen. Several things for one field go into one answer: type, press enter, type, press enter. After a click that opens something new, stop: you get the new screen.
-- What they said last counts most. It may correct you, add something, answer your question, or be something new. "No, the other one" means that the last thing was wrong: take it back if it has to be, and do the other one. Words that have nothing to do with you or the task change nothing: go on as before.
+- What they said last counts most. It may correct you, add something, answer your question, or be something new. A new wish ends the task from before: "now go to WhatsApp" while you look something up means that you open WhatsApp, write done, and do not go back to the old task by yourself. "No, the other one" means that the last thing was wrong: take it back if it has to be, and do the other one. Words that have nothing to do with you or the task change nothing: go on as before.
 - "By yourself", "autonomously", "for me", "keep going", "until it is full", "all of them": then it is your job until it is over or they say stop. Go on answer after answer, never ask whether you should go on, and write done only at the real end. In a game read the board from every new picture, play to win, and write one to six moves in one answer: fewer when each one changes what is best next.
 - In "Done so far", what stands behind "new:", "gone:" and "now:" is what that action changed. "the picture changed" means that a key or click arrived where no control tells it, as in a game. An error or a question there comes first.
 - Windows, tabs and messages may come up by themselves: a start page, an advertisement, an update, a cookie question, another app. Look what it is. When it has nothing to do with the task, get rid of it with its own button, escape or "close tab", or go back with open, and go on with the task. Choose no to tracking and to offers.
@@ -972,6 +973,8 @@ def parse(reply, see=False):
             out.append(Order(m[1].lower(), 0, _text(m[2])))
         elif see and (m := re.fullmatch(r"(take|enter|fill in|type)\s+(?:the\s+)?code[.]?", plain, re.I)):
             out.append(Order("takecode" if m[1].lower() == "take" else "entercode"))
+        elif see and (m := re.fullmatch(r"minimi[sz]e\b\s*:?\s*(.{0,80}?)[.]?", plain, re.I)):
+            out.append(Order("minimize", 0, m[1]))
         elif see and re.fullmatch(r"allow\b.*", plain, re.I):
             out.append(Order("allow"))
         elif see and (m := re.fullmatch(r"small window\s*[:=]?\s*(?:to (?:the )?)?((?:top|bottom|upper|lower)?\s*(?:left|right)?|close|bigger|larger|smaller|away)[.]?", plain, re.I)) and m[1].strip():

@@ -34,13 +34,18 @@ class Pretended(unittest.TestCase):
         self.tray = window(15, "twinkle tray.exe", "Twinkle Tray Panel", product="Twinkle Tray", tool=True)
         self.chat = window(16, "localsend_app.exe", "LocalSend", "FLUTTER_RUNNER_WIN32_WINDOW", "localsend")
         self.open = [self.edge, self.setup, self.resolve, self.check, self.chat, self.tray]       # the one in front first
-        self.focused = []
+        self.focused, self.away = [], []
 
+        def put_away(hwnd):
+            self.away.append(hwnd)
+            SMALL[hwnd] = True
+            self.open.sort(key=lambda w: SMALL.get(w.hwnd, False))
+            return True
         def focus(hwnd, timeout=2.0):
             self.focused.append(hwnd)
             self.open.sort(key=lambda w: w.hwnd != hwnd)
             return True
-        for where, name, new in ((winutil, "top_windows", lambda: list(self.open)), (winutil, "foreground", lambda: self.open[0]), (winutil, "focus", focus), (winutil, "product", lambda pid: PRODUCT.get(pid, "")),
+        for where, name, new in ((winutil, "top_windows", lambda: list(self.open)), (winutil, "foreground", lambda: self.open[0]), (winutil, "focus", focus), (winutil, "put_away", put_away), (winutil, "product", lambda pid: PRODUCT.get(pid, "")),
                                  (winutil, "is_tool", lambda hwnd: TOOL.get(hwnd, False)), (winutil, "is_float", lambda w: False), (winutil, "protected_reason", lambda w: None), (launcher, "start_apps", lambda refresh=False: {"davinci resolve": "x", "cloud drive": "y"}),
                                  (launcher, "known_apps", lambda: {"davinci resolve": "x", "cloud drive": "y"}), (window_actions, "app_windows", lambda own=0: [w for w in self.open]), (winutil, "minimised", lambda hwnd: SMALL.get(hwnd, False))):
             p = patch.object(where, name, new)
@@ -145,6 +150,35 @@ class Going(Pretended):
         result = eyes.only_that("go to the second Claude window")
         self.assertEqual((self.focused, result["status"]), ([13], "done"))
         self.assertIn("Multi-account session check", result["summary"])
+
+
+class Away(Pretended):
+    def test_what_is_to_be_put_away(self):
+        for said, want in (("minimize the cloud", 12), ("Minimize Claude.", 12), ("minimise the second Claude window", 13), ("hide LocalSend", 16), ("minimize DaVinci Resolve", 14), ("minimize the music to 10%", None), ("hide the chat list", None),
+                           ("minimize everything", None), ("minimize Blender", None), ("minimize Claude and open Edge", None), ("minimize this", None), ("hide my messages", None)):
+            self.assertEqual(switching.away(said), want, said)
+        winutil.put_away(12)
+        self.assertEqual(switching.away("minimize the cloud"), 13, "the one that is still there")
+        winutil.put_away(13)
+        self.assertIsNone(switching.away("minimize the cloud"), "both are away: somebody has to say so")
+
+    def test_at_once(self):
+        self.assertTrue(eyes.begin(0, "minimize:12", "minimize the cloud", lambda: False))
+        result = eyes.only_that("minimize the cloud")
+        self.assertEqual((self.away, self.focused, result["status"]), ([12], [], "done"))
+        self.assertIn("minimized", result["summary"])
+
+    def test_the_line_of_the_model(self):
+        going = Going("test_open_with_a_number")
+        going.open = self.open
+        for line, want in (("minimize Claude 2", [13]), ("minimize", [11])):
+            self.away.clear()
+            one = going.eye()
+            out, story = going.carry(one, line)
+            self.assertEqual(self.away, want, line)
+            self.assertIn("minimized", story[-1])
+        out, story = going.carry(going.eye(), "minimize Blender")
+        self.assertIn("no open window", story[-1])
 
 
 class Front(unittest.TestCase):

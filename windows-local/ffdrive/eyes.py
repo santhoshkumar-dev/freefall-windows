@@ -69,8 +69,8 @@ SHELL = re.compile(r"(?:the |windows'? |my )*(?:(task ?bar|start ?bar)|(?:(?:sys
 HIDDEN_ICONS = re.compile(r"hidden icons|ausgeblendete symbole|ic[oô]nes masqu|iconos ocultos|icone nascoste|[íi]cones ocultos|verborgen pictogrammen", re.I)
 SENDING = .9                # seconds that the ring runs before something is sent. Nobody is asked: it goes out by itself
 KEYS = {"press", "here", "scroll"}      # what goes to the part under the pointer, or to where the cursor is
-DOES = {"click", "double", "right", "drag", "type", "add", "here", "pick", "press", "scroll", "hover", "open", "search", "note", "noteadd", "select", "fast"}
-AWAY = {*INKS, "allow", "small", "takecode", "watch", "now", "open", "search", "note", "noteadd", "remember", "learn", "forget", "say", "ask", "done", "stuck", "volume", "media", "keep", "more", "none", "wait"}
+DOES = {"click", "double", "right", "drag", "type", "add", "here", "pick", "press", "scroll", "hover", "open", "search", "note", "noteadd", "select", "fast", "minimize"}
+AWAY = {*INKS, "minimize", "allow", "small", "takecode", "watch", "now", "open", "search", "note", "noteadd", "remember", "learn", "forget", "say", "ask", "done", "stuck", "volume", "media", "keep", "more", "none", "wait"}
 WEIGHS = {"ctrl+s", "ctrl+v", "ctrl+x", "delete", "ctrl+enter", "alt+s"}        # keys that change something of the user's
 NOTHING = SimpleNamespace(hwnd=0, pid=0, exe="", title="", cls="", app="nothing", rect=(0, 0, 0, 0))
 # Words that addresses are built with. They tell nobody anything.
@@ -245,6 +245,7 @@ class Eyes(Agent):
         self.reflexes = (memo or {}).get("reflexes", True)  # the setting: the model may write programs that run at the speed of the screen
         self.known_to, self.lately = 0, []      # how much of the story the model has been told already, and what the user has said since
         self.good = 0                   # actions of this answer that did something
+        self.trail, self.ring = [], None        # the lines of the last answers, and how it looked when they were written. The circle in them that the model was told of
         self.shown_for = None           # the position that an arrow of “chess show” stands for, and what it says
         self.was_at = ""                # the page before the last click, when something is to be opened
         self.refused_done = 0           # how often “done” was not accepted, because what was to stay open is closed
@@ -337,6 +338,8 @@ class Eyes(Agent):
             first, _, rest = self.task.partition("\n")
             self.task = "\n".join(part for part in (first, (rest + f'\nThen the user said: "{text}"').strip()[-3000:]) if part)
         if words:
+            self.trail, self.ring = [], None
+            self.story.append(f"“{' '.join(words[-1].split())[:120]}” counts now. When it corrects or completes the task, go on with that. When it is something new, the task from before is over: do only the new thing, and then write done")
             self.patience = PATIENCE
             self.trouble = self.doubts = 0
             self.sought, self.found, self.asked_again = False, "", False
@@ -430,6 +433,12 @@ class Eyes(Agent):
                 if seen[key] > 2:
                     self.answer = None
                     return None
+        if turns := self.circles(orders, does, win, rows):
+            self.trouble += 1
+            if turns > 2 or self.trouble >= 6:
+                return self.give_up("I went in circles between the same places.")
+            self.answer = None
+            return None
         result = self.carry(orders, win, rows, view)
         self.answer = None              # it is used up
         self.progress()
@@ -444,6 +453,36 @@ class Eyes(Agent):
         if result:
             return result
         return self.give_up("Nothing I tried there worked.") if self.trouble >= 6 else None
+
+    def circles(self, orders, does, win, rows):
+        """Going from A to B, to A and to B again, while nothing on them gets another one. A single line cannot show that, and numbers that run on such pages hide it. How often this
+        circle was gone, 0 when it is none. The model hears it the first time, and what it wanted next is not done."""
+        if any(o.verb in ("read", "keep", "keeplink", "ask", "done") for o in orders) or any(o.at or not (o.name or o.text) for o in does):
+            self.trail, self.ring = [], None                # it takes something along, or works in a picture
+            return 0
+        if not does:
+            return 0
+        self.trail = [*self.trail, ("; ".join(self.line(o) for o in does), frozenset((r["kind"], re.sub(r"\d+", "", r["title"])) for r in rows))][-16:]
+
+        def same(a, b): return a[0] == b[0] and len(a[1] & b[1]) >= .8 * max(len(a[1]), len(b[1]), 1)
+        if self.ring:                   # it has been told. One line of the circle may still be the way to where it reads
+            here = self.trail[-1]
+            if any(line == here[0] for line, _ in self.ring[0]) and any(same(("", here[1]), ("", rows)) for _, rows in self.ring[0]):
+                self.ring[1] += 1
+                return 3 if self.ring[1] > 1 else 0
+            self.ring = None
+        for size in (2, 3, 4):
+            now, times = self.trail[-size:], 1
+            if len({line for line, _ in now}) < 2:
+                continue
+            while len(before := self.trail[-size * (times + 1):-size * times or None]) == size and all(same(a, b) for a, b in zip(before, now)):
+                times += 1
+            if times > 1:
+                self.ring = [now, 0]
+                self.story.append("You go in circles: " + ", then ".join(f"“{line}”" for line, _ in now) + ", again and again, and it brings nothing new. The last line was not done. What you look for may stand on a part that the list does not show: "
+                                  "take read on this page. If you know enough, write done. If it is not there, write stuck or ask")
+                return times
+        return 0
 
     def repeats(self, orders):
         """Nearly the same lines were drawn again. Then the hand did something else than was thought, and a third time changes nothing.
@@ -1288,7 +1327,7 @@ class Eyes(Agent):
         if self.count > count and order.verb != "fast" and self.way is not None:
             self.way = [*self.way, tuple(self.mine)] if order.verb == "click" and self.mine and len(self.way) < 4 and not order.text else None
         if self.count > count:
-            self.t.sure = sure and order.verb in ("open", "search", "note", "noteadd", "close", "chess") and outcome != AGAIN
+            self.t.sure = sure and order.verb in ("open", "search", "note", "noteadd", "close", "chess", "minimize") and outcome != AGAIN
             self.weighty = self.weighty or self.weighs(order)
         return outcome
 
@@ -1347,7 +1386,8 @@ class Eyes(Agent):
 
     def words(self):
         """What the user said last."""
-        return " ".join((self.lately or [self.task.partition("\n")[0]])[-1].split())[:200]
+        said = self.lately or re.findall(r'(?m)^(?:Then the user said|The user answered): *"?(.+?)"?$', self.task) or [self.task.partition("\n")[0]]
+        return " ".join(said[-1].split())[:200]
 
     def page_address(self, win):
         from .media import address
@@ -1859,6 +1899,20 @@ class Eyes(Agent):
         return said
 
     on_add = on_type
+
+    def on_minimize(self, order):
+        """Put a window away: the one in front, or an open one by its name, without going there."""
+        from . import switching, winutil as wu
+        win = self.t.win if not order.text or re.fullmatch(r"(?:this|the|current|it|window|\s)+", order.text, re.I) else switching.to_put_away(order.text, self.ui_pid)
+        if not win or not win.hwnd or win.cls in BARS:
+            self.tell(f"minimize {order.text}: there is no open window of that name that is not minimized already", False)
+            return AGAIN
+        gone, name = wu.put_away(win.hwnd), self.name(win)
+        if gone:
+            self.did()
+            self.good, self.kept = self.good + 1, None
+        self.tell(f"minimize {order.text}: " + (f"{name} is minimized" if gone else f"{name} is still there"), gone)
+        return self.then(order, gone)
 
     def on_look(self, order):
         if not self.t.view and self.t.win.hwnd and self.sight_of(self.t.win) not in self.sights:
@@ -2935,6 +2989,11 @@ def begin(own, name, said, hurried):
     global READY, STARTED
     from . import launcher as L, winutil as wu
     ready, READY, STARTED = READY, None, None
+    if name.startswith("minimize:"):
+        win = next((w for w in wu.top_windows() if w.hwnd == int(name[9:])), None)
+        if there := bool(win and wu.put_away(win.hwnd)):
+            STARTED = time.monotonic(), said, f"{WA_name(win)} is minimized", None
+        return there
     if name.startswith("window:"):      # “go to the other Claude window”
         from . import switching
         win = next((w for w in wu.top_windows() if w.hwnd == int(name[7:])), None)

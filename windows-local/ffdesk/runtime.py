@@ -437,7 +437,7 @@ class Runtime(QWidget):
         if not (self.spare and self.spare.poll() is None and not self.task):
             return False
         self.spare.orders.put(dict(start=name, said=said, own=os.getpid()))
-        self.journal.write("EARLY", "to the window that was meant, at once" if name.startswith("window:") else f"open {name}, while the user is still speaking")
+        self.journal.write("EARLY", "to the window that was meant, at once" if name.startswith("window:") else "a window is minimized, at once" if name.startswith("minimize:") else f"open {name}, while the user is still speaking")
         return True
 
     def take_host(self, args, env):

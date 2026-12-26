@@ -501,6 +501,17 @@ def minimised(hwnd: int) -> bool:
     return bool(user32.IsIconic(hwnd))
 
 
+def put_away(hwnd: int) -> bool:
+    """Minimise a window, and see whether it is gone. An app that hangs is not waited for."""
+    if cancelled():
+        return False
+    (user32.ShowWindowAsync if user32.IsHungAppWindow(hwnd) else user32.ShowWindow)(hwnd, 6)
+    end = time.monotonic() + 1.5
+    while not (gone := minimised(hwnd) or not user32.IsWindowVisible(hwnd)) and time.monotonic() < end:
+        time.sleep(0.02)
+    return gone
+
+
 OVERLAY = {"XamlExplorerHostIslandWindow", "MultitaskingViewFrame", "TaskListThumbnailWnd", "ForegroundStaging"}
 OVERLAY_EXES = {"startmenuexperiencehost.exe", "searchhost.exe", "searchapp.exe", "shellexperiencehost.exe"}
 

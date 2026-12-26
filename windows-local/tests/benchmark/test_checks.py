@@ -165,6 +165,78 @@ class Useless(unittest.TestCase):
         self.assertEqual((result["status"], len(world.done)), ("done", 7))
 
 
+def two_pages(world, name):
+    """Two tabs. A number on each of them is another one every time."""
+    if name in ("Billing", "Ultra-fast"):
+        world.done_ = getattr(world, "done_", 0) + 1
+        world.win.title = f"{name} - Edge"
+        world.rows = PAGES + [row(TEXT, f"{name} {what} {world.done_ * n}", 0, 300 + 40 * n) for n, what in enumerate(("tokens", "cents", "questions", "hours", "models"), 1)]
+
+
+PAGES = [row(BUTTON, "Billing"), row(BUTTON, "Ultra-fast", 200), row(BUTTON, "Home", 400), row(BUTTON, "Help", 600)]
+
+
+class Circles(unittest.TestCase):
+    def test_from_one_tab_to_the_other_and_back(self):
+        """“Check if caching is working”, 26 December 2026: two tabs in turn, more than fifteen times."""
+        for moves in (0, 1):
+            world = World(PAGES, act=two_pages, moves=moves)
+            result, asked = run(world, "check if caching is working", *["click Billing", "click Ultra-fast"] * 9)
+            self.assertEqual(result["status"], "failed")
+            self.assertLessEqual(len(world.done), 5, world.done)       # four until it shows, and one that may be the way to where it reads
+            self.assertIn("in circles", asked[-1])
+
+    def test_three_in_turn(self):
+        def act(world, name): world.win.title = f"{name} - Edge"
+        world = World(PAGES, act=act)
+        result, _ = run(world, "look around", *["click Billing", "click Ultra-fast", "click Help"] * 6)
+        self.assertEqual((result["status"], len(world.done) < 9), ("failed", True))
+
+    def test_whoever_finds_another_way_goes_on(self):
+        world = World(PAGES, act=two_pages)
+        result, _ = run(world, "check it", "click Billing", "click Ultra-fast", "click Billing", "click Ultra-fast", "click Home", "done: It works.")
+        self.assertEqual(result["status"], "done")
+
+    def test_the_same_two_buttons_on_new_pages_are_work(self):
+        def next_post(world, name):
+            world.count = getattr(world, "count", 0) + (name == "Next")
+            world.rows = [row(BUTTON, "Like"), row(BUTTON, "Next", 200), *(row(TEXT, f"{word} {'abcdefghij'[world.count]}{'klmnopqrst'[world.count]}", 0, 200 + 40 * n) for n, word in enumerate(("Title", "Author", "Text", "Place", "Mood", "End")))]
+        world = World([row(BUTTON, "Like"), row(BUTTON, "Next", 200)], act=next_post)
+        result, _ = run(world, "like the next six posts", *["click Like", "click Next"] * 6, "done: Six posts are liked.")
+        self.assertEqual((result["status"], len(world.done)), ("done", 12))
+
+    def test_reading_on_both_is_no_circle(self):
+        world = World(PAGES, act=two_pages)
+        with patch.object(Pretend, "on_read", lambda self, order: self.story.append(f"read {order.text}: something") or eyes.AGAIN, create=True):
+            result, _ = run(world, "compare them", *["click Billing", "read: the price", "click Ultra-fast", "read: the speed"] * 3, "done: Both are fine.")
+        self.assertEqual(result["status"], "done")
+
+
+class New(unittest.TestCase):
+    """What is said while a task runs."""
+
+    def test_the_words_said_last_are_what_done_is_compared_with(self):
+        world = World(PAGES, act=two_pages)
+        one = type("One", (Pretend,), dict(world=world))(lambda *_, **more: None, lambda: False, ear=Ear(), ask=None, confirm=None, apps=["msedge.exe"], task="Check if caching is working.")
+        self.assertEqual(one.words(), "Check if caching is working.")
+        one.ear.words = ["Now go to cloud."]
+        one.listen()
+        one.lately = []                 # the model has had them
+        self.assertEqual(one.words(), "Now go to cloud.")
+
+    def test_something_new_ends_what_was_before(self):
+        world = World(PAGES, act=two_pages)
+        one = type("One", (Pretend,), dict(world=world))(lambda *_, **more: None, lambda: False, ear=Ear(), ask=None, confirm=None, apps=["msedge.exe"], task="Check if caching is working.")
+        one.ear.words = ["Now go to cloud."]
+        one.listen()
+        self.assertIn("is over", one.story[-1])
+        self.assertIn("Now go to cloud.", one.story[-1])
+        one.ear.words = []
+        size = len(one.story)
+        one.listen()
+        self.assertEqual(len(one.story), size, "a noise is nothing new")
+
+
 def closes(keeps):
     def act(world, name):
         if name == "Close other tabs":

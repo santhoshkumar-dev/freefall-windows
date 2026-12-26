@@ -475,7 +475,7 @@ def quick(text):
     return None
 
 
-ITSELF = re.compile(r"(?:(?:the|this|that|current|my|active) )*(?:it|this|that|the|my|current|active|window|app|page|screen|browser|one|tab)?", re.I)
+ITSELF = re.compile(r"(?:(?:the|this|that|current|my|active) )*(?:it|this|that|the|my|current|active|window|app|page|screen|browser|one|tab|stuff|thing)?", re.I)
 RESUMES = re.compile(r"\b(?:resume|unpause|continue|go on|carry on|keep)\b", re.I)
 AT_ONCE = {"scroll", "minimize_all", "new_tab", "next_tab", "prev_tab", "reopen_tab", "back", "forward", "close_tab", "minimize", "maximize", "restore", "close"}
 

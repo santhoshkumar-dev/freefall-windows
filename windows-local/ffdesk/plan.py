@@ -332,10 +332,11 @@ class Plan(QObject):
 
     @staticmethod
     def across(text):
-        """“window:…” when the sentence plainly means a window that is open. Then it comes at once."""
+        """“window:…” when the sentence plainly means a window that is open. Then it comes at once. “minimize:…” when it is to go away."""
         from ffdrive import switching, tongues
         try:
-            return f"window:{hwnd}" if (hwnd := switching.clear(tongues.plain(text), os.getpid())) else ""
+            plain = tongues.plain(text)
+            return f"window:{hwnd}" if (hwnd := switching.clear(plain, os.getpid())) else f"minimize:{hwnd}" if (hwnd := switching.away(plain, os.getpid())) else ""
         except (OSError, ValueError):
             return ""
 

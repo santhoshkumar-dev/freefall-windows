@@ -142,6 +142,29 @@ def clear(said, own=0):
     return found.win.hwnd if enough else None
 
 
+PUTS = re.compile(r"(?:(?:ok(?:ay)?|now|please|so|and|can you|could you)[\s,]+)*(?:minimi[sz]e|hide|put away)\s+(.{2,60})", re.I)
+NOT_AWAY = re.compile(r"\d\s*%|\b(?:volume|music|sound|list|menu|panel|bar|all|everything|other|others)\b", re.I)
+
+
+def to_put_away(words, own=0):
+    """The window that is to be minimised. Of an app with several of them the one that lies on top, unless a number or a title says another one."""
+    found = find(words, own)
+    if found.win and found.how in ("number", "title", "other"):
+        return None if wu.minimised(found.win.hwnd) else found.win
+    wins = found.several or ([found.win] if found.win else [])
+    names = {WA.display_name(w) for w in wins}
+    return next((w for w in windows(own) if WA.display_name(w) in names and not wu.minimised(w.hwnd)), None) if found.sure >= .8 else None
+
+
+def away(said, own=0):
+    """The window that a sentence plainly wants put away: “minimize Claude”. None: somebody has to think about it."""
+    m = PUTS.fullmatch(" ".join(said.split()).strip(" .!?"))
+    if not m or MORE.search(m[1]) or NOT_AWAY.search(m[1]):
+        return None
+    win = to_put_away(m[1], own)
+    return win.hwnd if win else None
+
+
 def before(own=0, steps=1):
     """The window that was used before the one in front, as alt+tab knows it."""
     here = front.hwnd if (front := wu.foreground()) else 0
