@@ -893,12 +893,22 @@ class Eyes(Agent):
         if not bar:
             return "", False
         l, t, r, b = wu.monitor_rect_for(bar.hwnd)
+        if wu.shell_over():
+            wu.key_tap(0x1B)            # the task view or Start lies over it
+            time.sleep(.15)
 
         def away(win):              # only a line of it is left on the screen
             return win.rect[1] > b - 12 or win.rect[3] < t + 12 or win.rect[0] > r - 12 or win.rect[2] < l + 12
         along = (r - 150 if tray else (l + r) // 2) if edge in (1, 3) else (b - 150 if tray else (t + b) // 2)
         point = {0: (l, along), 1: (along, t), 2: (r - 1, along)}.get(edge, (along, b - 1))
-        if not self.held(lambda: self.hand(point, "hover")):
+        up = False
+        if hides and not tray:          # the key of Windows for its first button brings it up at once, without a way over the whole screen
+            self._chord(0x5B, ord("T"))
+            end = time.monotonic() + .6
+            while not (up := bool((now := wu.info(bar.hwnd)) and not away(now) and (at := wu.foreground()) and at.cls in BARS)) and time.monotonic() < end:
+                self._check()
+                time.sleep(.02)
+        if not up and not self.held(lambda: self.hand(point, "hover")):
             return "", False
         end = time.monotonic() + 1.6
         while (now := wu.info(bar.hwnd)) and away(now) and time.monotonic() < end:
@@ -953,6 +963,10 @@ class Eyes(Agent):
         self.bar = 0
         if tries == 5:
             self.under_small()
+            if (over := wu.foreground()) and wu._cloaked(over.hwnd) and (wu.shell_over() or over.exe == "explorer.exe"):       # a list of the taskbar that is gone holds the keyboard
+                from . import switching
+                if back := switching.before(self.ui_pid):
+                    wu.focus(back.hwnd, timeout=.8)
         if tries == 5 and (win := wu.foreground()) and win.pid != self.ui_pid and win.cls in ("Progman", "WorkerW", "Shell_TrayWnd"):
             tries = 1 if self.count else 0          # it stays like that: no use in waiting long
         return super().window(tries)
@@ -2135,6 +2149,8 @@ class Eyes(Agent):
             return self.visit(self.links[int(kept[1])][1])          # the page itself gave this address
         if kept and 0 < int(kept[1]) <= len(self.t.listing) and (url := self.leads(self.t.win, self.t.listing[int(kept[1]) - 1])):
             return self.visit(url)          # its number in the list was meant
+        if (came := self.across(name)) is not None:
+            return came
         url, self.why = self.address(name), "that did not work"
         if not url:
             if (hwnd := self.opened(name)) and wu.focus(hwnd, timeout=1.5):
@@ -2168,6 +2184,53 @@ class Eyes(Agent):
         if self.is_open(url, host):
             return "it was open already, and is in front now", True
         return self.visit(url)
+
+    def across(self, name):
+        """To a window that is open: by the name of its app, by its number behind that, or by words of its title. None when none is meant."""
+        from . import launcher as L, switching
+        if re.search(r"://|\.[a-z]{2,}(?:/|$)", name, re.I) or name.casefold().strip() == "notepad":
+            return None                     # an address, or an empty page
+        found = switching.find(name, self.ui_pid)
+        if found.how == "title" or found.sure < .97 and found.how != "number":
+            if self.address(name) or L.resolve_app(name):
+                return None                 # a website or an app is called exactly like that
+        if found.several:
+            app = self.name(found.several[0])
+            return f"{app} has {len(found.several)} windows: {switching.numbered(app, found.several, self.t.win.hwnd)}. “open {app} 1” goes to the first one. When the right one is in front, write done", False
+        if not found.win:
+            return None
+        self.why = f"{self.name(found.win)} is open, but it does not come to the front"
+        what, there = switching.reach(found.win, self.ui_pid)
+        return what, there
+
+    def others(self, win):
+        from . import switching
+        return switching.told(win, self.ui_pid)
+
+    def past_the_taskbar(self, order):
+        """An open app in the taskbar, or the task view: the way over it is slow, and its little windows can neither be read nor used. So it goes to the window itself."""
+        from . import switching
+        row = meant(order, self.t.listing) if self.t.win.cls in BARS and not order.at else None
+        if not row:
+            return None
+        if "taskview" in str(row.get("id") or "").casefold() or re.match(r"(?:task view|aktive anwendungen|vista de tareas|applications actives)", row["title"], re.I):
+            self.story.append("The task view is not needed. Open are: " + ", ".join(switching.told(None, self.ui_pid)) + ". “open NAME” goes there, with several windows “open NAME 2”")
+            return AGAIN
+        if not (m := re.fullmatch(r"(.+?)\s+[-–]\s+(\d+)\s+\D+", row["title"])):
+            return None
+        some = switching.groups(self.ui_pid).get(m[1]) or (found.several or [found.win] * bool(found.win) if (found := switching.find(m[1], self.ui_pid)) else [])
+        if len(some) > 1:
+            self.story.append(f"{m[1]} has {len(some)} windows: {switching.numbered(m[1], some)}. “open {m[1]} 2” goes to the second one")
+            return AGAIN
+        if not some or order.verb != "click":
+            return None
+        what, there = switching.reach(some[0], self.ui_pid)
+        if not there:
+            return None
+        self.did()
+        self.patient, self.good, self.kept = True, self.good + 1, None
+        self.tell(f'click "{row["title"][:60]}": {what}')
+        return AGAIN
 
     def opened(self, name):
         """A window with this name that is open: one of the task first."""
@@ -2392,6 +2455,8 @@ class Eyes(Agent):
     def on_click(self, order):
         if order.verb == "click" and self.t.win.hwnd in self.start_windows and self.shuts(order):
             return self.on_close(order)
+        if order.verb == "click" and (went := self.past_the_taskbar(order)):
+            return went
         self.t.agreed, self.clicked = "", {}
         self.was_at = self.page_address(self.t.win) if order.verb != "right" and OPENS.search(self.words()) else ""
         self.holding = [k for k in ("ctrl", "shift", "alt") if k in order.text.split("+")]
@@ -2418,6 +2483,8 @@ class Eyes(Agent):
 
     def on_hover(self, order):
         """Only the pointer goes there: a menu opens, or a hint."""
+        if went := self.past_the_taskbar(order):
+            return went
         row, point = self.target(order)
         if not row and not point:
             return AGAIN
@@ -2569,9 +2636,21 @@ class Eyes(Agent):
                 import ctypes
                 ctypes.windll.user32.LockWorkStation()
                 return dict(status="done", summary="The PC is locked.")
+        from . import winutil as wu
+        if order.text.partition(" x")[0] in ("win+tab", "ctrl+alt+tab"):
+            from . import switching
+            self.story.append(f"press {order.text}: not needed. Open are: " + ", ".join(switching.told(None, self.ui_pid)) + ". “open NAME” goes there, with several windows “open NAME 2”. When they only want to know them, write done and name them")
+            return AGAIN
+        if m := re.fullmatch(r"alt\+tab(?: x(\d+))?", order.text):
+            from . import switching
+            if win := switching.before(self.ui_pid, int(m[1] or 1)):
+                what, there = switching.reach(win, self.ui_pid)
+                self.did()
+                self.good, self.kept = self.good + there, None
+                self.tell(f"press {order.text}: " + (what or f"{self.name(win)} does not come to the front"), there)
+                return AGAIN
         if self.strayed(f"press {order.text}"):
             return AGAIN
-        from . import winutil as wu
         if order.text.startswith("enter") and self.t.win.exe in wu.SHELL_EXES:
             self.countdown("Run")           # whoever speaks now stops it
         if self.painted() and (after := self.behind(order)) and after.verb in KEYS:
@@ -2856,6 +2935,13 @@ def begin(own, name, said, hurried):
     global READY, STARTED
     from . import launcher as L, winutil as wu
     ready, READY, STARTED = READY, None, None
+    if name.startswith("window:"):      # “go to the other Claude window”
+        from . import switching
+        win = next((w for w in wu.top_windows() if w.hwnd == int(name[7:])), None)
+        what, there = switching.reach(win, own) if win else ("", False)
+        if there:
+            STARTED = time.monotonic(), said, f"{WA_name(win)} is in front{f', window {switching.quoted(win)}' if 'It has' in what else ''}", None
+        return there
     if ready and name not in {*L.SITES, *L.APPS} and any(r["kind"] in PRESS and r["title"].strip().casefold() == name for r in ready[2]):
         READY = ready
         return False                    # “open settings”: there is a button with this name in front of them
@@ -2874,10 +2960,20 @@ def begin(own, name, said, hurried):
     return bool(what)
 
 
+def WA_name(win):
+    from .window_actions import display_name
+    return display_name(win)
+
+
 def only_that(task):
     """The result when the user wanted nothing but what was opened while they spoke, and it is there."""
     global STARTED
     from . import launcher as L, mind
+    if STARTED and STARTED[3] is None:              # a window that was asked for plainly
+        (_, said, what, _), STARTED = STARTED, None
+        if task.partition("\n")[0].strip() == said.strip():
+            return dict(status="done", summary=what + ".")
+        return None
     if not STARTED or time.monotonic() - STARTED[0] > 20 or not mind.only_opens(task) or mind.opening(task, True) != STARTED[1]:
         return None
     _, name, _, sure = STARTED

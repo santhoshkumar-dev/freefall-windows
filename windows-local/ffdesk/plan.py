@@ -322,13 +322,22 @@ class Plan(QObject):
     def begin(self, text, over=False, paused=False):
         """The first words of a sentence are there. When they say what to open, that is not put off until the last one. `over`: the sentence is complete."""
         d = self.d
-        if self.opening or not (d.s.get("head_start", True) and self.eyes and self.enabled()) or not (name := mind.opening(text, over, paused)):
+        if self.opening or not (d.s.get("head_start", True) and self.eyes and self.enabled()) or not (name := mind.opening(text, over, paused) or over and self.across(text)):
             return
         if self.more or self.ignored > 3 or not self.idle() or d.task or d.preview or d.own.question or any(getattr(ear, "on", False) for ear in d.ears) or d.private and d.private.about_to() \
                 or d.sheet and d.in_front(d.sheet) or QApplication.activeModalWidget():
             return                          # the words may be for something else than a new task
         if d.begin_host(name, text):
             self.opening = name
+
+    @staticmethod
+    def across(text):
+        """“window:…” when the sentence plainly means a window that is open. Then it comes at once."""
+        from ffdrive import switching, tongues
+        try:
+            return f"window:{hwnd}" if (hwnd := switching.clear(tongues.plain(text), os.getpid())) else ""
+        except (OSError, ValueError):
+            return ""
 
     def seeing(self):
         """A task that sees the screen is at work, and is told what is said."""

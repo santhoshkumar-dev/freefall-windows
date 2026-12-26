@@ -10,6 +10,7 @@ from __future__ import annotations
 import ctypes
 import math
 import os
+import re
 import struct
 import time
 from ctypes import wintypes
@@ -445,6 +446,71 @@ def release_modifiers() -> None:
             _send([i])
 
 
+_products: dict[str, str] = {}
+
+
+def _image(pid: int) -> str:
+    """The whole path of a program."""
+    h = kernel32.OpenProcess(0x1000, False, pid)
+    if not h:
+        return ""
+    try:
+        buf, size = ctypes.create_unicode_buffer(1024), wintypes.DWORD(1024)
+        return buf.value if kernel32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)) else ""
+    finally:
+        kernel32.CloseHandle(h)
+
+
+def product(pid: int) -> str:
+    """What the maker calls this program: "DaVinci Resolve" for resolve.exe. "" when it says nothing of use."""
+    path = _image(pid)
+    if not path:
+        return ""
+    if path not in _products:
+        _products[path] = _told_by(path)
+    return _products[path]
+
+
+def _told_by(path: str) -> str:
+    ver, name = ctypes.WinDLL("version"), ""
+    size = ver.GetFileVersionInfoSizeW(path, None)
+    data = ctypes.create_string_buffer(size or 1)
+    at, length = ctypes.c_void_p(), ctypes.c_uint()
+    if not size or not ver.GetFileVersionInfoW(path, 0, size, data) or not ver.VerQueryValueW(data, "\\VarFileInfo\\Translation", ctypes.byref(at), ctypes.byref(length)) or length.value < 4:
+        return ""
+    lang, code = (ctypes.c_uint16 * 2).from_address(at.value)
+    for field in ("FileDescription", "ProductName"):
+        if ver.VerQueryValueW(data, f"\\StringFileInfo\\{lang:04x}{code:04x}\\{field}", ctypes.byref(at), ctypes.byref(length)) and length.value:
+            name = re.sub(r"\s*(?:[®™©]|\((?:R|TM|C)\)|\.exe$)", "", ctypes.wstring_at(at.value), flags=re.I).strip()
+            if 1 < len(name) < 40 and not HOST.search(name):
+                return name
+    return ""
+
+
+# Such a program shows the apps of others, and its own name says nothing about them
+HOST = re.compile(r"^(?:electron|java\b.*|openjdk.*|python.*|application frame host|microsoft windows.*|windows explorer|setup.*|installer|.* host(?: process)?)$", re.I)
+
+
+def is_tool(hwnd: int) -> bool:
+    """A palette or a panel that the taskbar does not show either."""
+    style = user32.GetWindowLongW(hwnd, -20)
+    return bool(style & 0x80 and not style & 0x40000)
+
+
+def minimised(hwnd: int) -> bool:
+    return bool(user32.IsIconic(hwnd))
+
+
+OVERLAY = {"XamlExplorerHostIslandWindow", "MultitaskingViewFrame", "TaskListThumbnailWnd", "ForegroundStaging"}
+OVERLAY_EXES = {"startmenuexperiencehost.exe", "searchhost.exe", "searchapp.exe", "shellexperiencehost.exe"}
+
+
+def shell_over() -> bool:
+    """Whether something of Windows itself lies over the windows and holds the keyboard: the task view, Start, the search, a list of the taskbar."""
+    front = info(user32.GetForegroundWindow())
+    return bool(front and (front.cls in OVERLAY or front.exe in OVERLAY_EXES))
+
+
 def _is_front(hwnd: int) -> bool:
     fg = user32.GetForegroundWindow()
     return bool(fg) and (fg == hwnd or user32.GetAncestor(fg, GA_ROOT) == hwnd)
@@ -454,9 +520,16 @@ def focus(hwnd: int, timeout: float = 2.0) -> bool:
     """Bring a top-level window to the foreground (restoring it if minimised)."""
     if cancelled():
         return False
+    if shell_over():                    # nothing comes forward as long as that is there
+        key_tap(0x1B)
+        end = time.monotonic() + 0.4
+        while shell_over() and time.monotonic() < end:
+            time.sleep(0.02)
     if user32.IsIconic(hwnd):
         user32.ShowWindow(hwnd, SW_RESTORE)
-        time.sleep(0.15)
+        end = time.monotonic() + 0.15
+        while user32.IsIconic(hwnd) and time.monotonic() < end:
+            time.sleep(0.01)
     end = time.monotonic() + timeout
     attempt = 0
     while time.monotonic() < end:
@@ -480,10 +553,14 @@ def focus(hwnd: int, timeout: float = 2.0) -> bool:
             user32.BringWindowToTop(hwnd)
             if other and other != me:
                 user32.AttachThreadInput(me, other, False)
+            if attempt > 2 and not _is_front(hwnd):
+                user32.SwitchToThisWindow(hwnd, True)       # what alt+tab itself uses
         else:
             user32.SetForegroundWindow(hwnd)
             user32.BringWindowToTop(hwnd)
-        time.sleep(0.1)
+        wait = time.monotonic() + 0.1
+        while time.monotonic() < wait and not (_is_front(hwnd) and not user32.IsIconic(hwnd)):
+            time.sleep(0.01)
     return _is_front(hwnd)
 
 

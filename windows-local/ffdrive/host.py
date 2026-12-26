@@ -1898,7 +1898,7 @@ def standby():
         return bool(task and "--step" not in task["args"] and not mind.only_opens(dict(zip(task["args"], task["args"][1:])).get("--text", "")))
     while order := orders.get():
         if "start" in order:                # they are still speaking, and it is clear already what is to be opened
-            eyes.begin(order["own"], order["start"], order["said"], hurried)
+            eyes.begin(order["own"], order["start"], order["said"], hurried if not order["start"].startswith("window:") else lambda: False)
             if not waiting():
                 eyes.prepare(order["own"])
         elif "prepare" in order:

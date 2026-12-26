@@ -266,7 +266,8 @@ def windows_called(name: str) -> list:
         if w.exe in BROWSER_EXES:
             return False                # a page may be called like anything
         end = re.split(r"\s+[-–—|]\s+", w.title)[-1]
-        return plain(w.exe.removesuffix(".exe")).startswith(want) or plain(w.title) == want or plain(end) == want
+        made = plain(wu.product(w.pid))
+        return bool(made) and (made == want or len(made) > 4 and (made.startswith(want) or want.startswith(made))) or plain(w.exe.removesuffix(".exe")).startswith(want) or plain(w.title) == want or plain(end) == want
     return [w for w in wu.top_windows() if len(want) > 2 and w.title and fits(w)]
 
 

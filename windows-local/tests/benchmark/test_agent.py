@@ -47,7 +47,7 @@ class Fronts(unittest.TestCase):
         sent, fronts = [], iter([False])
         with mock.patch.object(wu, "_send", lambda items: sent.extend((i.ki.wVk, bool(i.ki.dwFlags & 2)) for i in items) or True), \
                 mock.patch.object(wu, "user32", mock.MagicMock(**{"IsIconic.return_value": 0, "MapVirtualKeyW.return_value": 0})), \
-                mock.patch.object(wu, "_is_front", lambda hwnd: next(fronts, True)), mock.patch.object(wu, "cancelled", lambda: False):
+                mock.patch.object(wu, "shell_over", lambda: False), mock.patch.object(wu, "_is_front", lambda hwnd: next(fronts, True)), mock.patch.object(wu, "cancelled", lambda: False):
             self.assertTrue(wu.focus(5))
         alt, other = 0x12, sent[1][0]
         self.assertEqual(sent, [(alt, False), (other, False), (other, True), (alt, True)])

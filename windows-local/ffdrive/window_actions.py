@@ -101,6 +101,8 @@ def display_name(w: wu.Window) -> str:
     names = names_of(w)
     if w.exe in EXE_NAMES:
         return EXE_NAMES[w.exe][0].title().replace("Chatgpt", "ChatGPT").replace("Vs ", "VS ")
+    if w.exe != "applicationframehost.exe" and (made := wu.product(w.pid)):
+        return made if made != made.lower() else next((part for part in _title_parts(w.title) if part.lower() == made), made.title())
     tail = _title_parts(w.title)
     return tail[-1] if tail else (names[0].title() if names else w.app)
 
@@ -129,6 +131,8 @@ def names_of(w: wu.Window) -> list[str]:
     stem = w.app.lower()
     if stem not in ("applicationframehost", "explorer") and stem not in names:
         names.append(stem)
+    if made := wu.product(w.pid):
+        names.append(made)
     parts = _title_parts(w.title)
     if parts:
         names.append(parts[-1].lower())          # usually the app ("... - Notepad", "ChatGPT")
