@@ -46,7 +46,7 @@ Freefall sees the window in front of you, so you can speak about what is there: 
 
 "Write these points on my screen" works in every window, also in a chat with another assistant. A long text gets a dark card of its own. "Erase that" takes it away.
 You can also give it a job: "play this game by yourself", "go through all of them". It goes on until the job is done or you say stop.
-You can speak 26 languages of India: Tamil, Hindi, Telugu, Kannada, Malayalam, Bengali, Marathi, Gujarati, Punjabi, Urdu, Odia, Assamese, Nepali, Bhojpuri, Maithili, Chhattisgarhi, Haryanvi, Konkani, Sindhi, Kashmiri, Dogri, Sanskrit, Manipuri, Santali, Bodo and Bhili. English works in each of them, also in the same sentence. Choose yours in Settings → Voice → "I speak", or say "switch to Hindi". The speech model for them is fetched once with `python tools/get_languages.py`.
+You can speak English and 26 languages of India: Tamil, Hindi, Telugu, Kannada, Malayalam, Bengali, Marathi, Gujarati, Punjabi, Urdu, Odia, Assamese, Nepali, Bhojpuri, Maithili, Chhattisgarhi, Haryanvi, Konkani, Sindhi, Kashmiri, Dogri, Sanskrit, Manipuri, Santali, Bodo and Bhili. English works in each of them, also in the same sentence. Choose yours in Settings → Voice → "I speak", or say "switch to Hindi". One speech model knows all of them. It is fetched once with `python tools/get_languages.py`.
 
 Speak as you like. A few things go at once, without the AI, in the larger ones of these languages. In all others say these in English. In Tamil, for example:
 

@@ -14,7 +14,7 @@ WINDOW = re.compile(r"\b(?:windows?|apps?|applications?|programs?)\b", re.I)
 FILL = WA.FILLER | {"to", "for", "with", "and", "please", "called", "named", "number", "is"}
 APPS, LONG = 12, 60             # so many apps are told, and so much of a title
 # “go to the second Claude window”, said as plainly as that
-GOES = re.compile(r"(?:(?:ok(?:ay)?|now|please|so|and|can you|could you)[\s,]+)*(?:(?:go|switch|change|jump|move)(?: (?:back|over))? to|focus(?: on)?|bring up|(open|show)(?: me)?)\s+(.{2,90})", re.I)
+GOES = re.compile(r"(?:(?:ok(?:ay)?|now|please|so|and|no|i said|i mean|i meant|yeah|can you|could you)[\s,]+)*(?:(?:go|switch|change|jump|move)(?: (?:back|over))? to|focus(?: on)?|bring up|(open|show)(?: me)?)\s+(.{2,90})", re.I)
 MORE = re.compile(r"[,;:]|\b(?:and|then|but|not|don.?t|tabs?|pages?|sites?|websites?|links?|posts?|chats?|messages?|folders?|files?|videos?|songs?|buttons?|settings?|new)\b", re.I)
 
 
@@ -138,8 +138,26 @@ def clear(said, own=0):
     found = find(m[2], own)
     if not found.win or (front := wu.foreground()) and front.hwnd == found.win.hwnd:
         return None
+    if found.how == "app" and not named and .88 <= found.sure < .97 and alone(m[2], own):
+        return found.win.hwnd               # “go to cloud code”: nothing else that is open sounds like it
     enough = {"number": named and found.sure >= .8, "other": found.sure >= .97 or named and found.sure >= .8, "title": found.sure >= 1 or named, "app": found.sure >= (.8 if named else .97)}[found.how]
     return found.win.hwnd if enough else None
+
+
+def alone(phrase, own=0):
+    """Whether only one of the open apps sounds like this."""
+    sounds = sorted((max(WA.similarity(phrase, n) for n in app_names(wins[0])) for wins in groups(own).values()), reverse=True)
+    return len(sounds) < 2 or sounds[0] - sounds[1] >= .3
+
+
+def nearly(said, own=0):
+    """(what was heard, the open app that it sounds like) when somebody wants to go to an app and its name was not understood: “go to Charger PT” with ChatGPT open. Else None."""
+    m = re.search(r"\b(?:go|switch|change|jump|move|take me)(?: (?:back|over))? to (?:the |my )?(.{3,40}?)(?: (?:app|window|application))?\W*$|\b(?:open|show|bring up) (?:the |my )?(.{3,40}?)(?: (?:app|window|application))?\W*$", " ".join(said.split()), re.I)
+    phrase = m and (m[1] or m[2])
+    if not phrase or MORE.search(phrase) or L.normalize(phrase) in {*L.known_apps(), *L.SITES}:
+        return None
+    sounds = sorted(((max(WA.similarity(phrase, n) for n in app_names(wins[0])), name) for name, wins in groups(own).items()), reverse=True)
+    return (phrase, sounds[0][1]) if sounds and .66 <= sounds[0][0] < .97 and (len(sounds) < 2 or sounds[0][0] - sounds[1][0] >= .15) else None
 
 
 PUTS = re.compile(r"(?:(?:ok(?:ay)?|now|please|so|and|can you|could you)[\s,]+)*(?:minimi[sz]e|hide|put away)\s+(.{2,60})", re.I)

@@ -121,6 +121,21 @@ class Written(unittest.TestCase):
             self.assertEqual(tamil.secret(said), said)
 
 
+class LongOnes(unittest.TestCase):
+    """Who says something long in Tamil makes pauses to think. The verb comes last, so before it everybody can tell that there is more."""
+
+    def test_a_pause_is_only_a_pause(self):
+        from ffdrive.local_ear import unfinished
+        for text in ("என்னோட WhatsApp chat போய் Asha-க்கு", "அவ படம் பார்த்துட்டு இருக்கா அதுக்கு வந்து", "happy birthday அப்படின்னு", "எப்படி desktop-இல்", "அந்த folder-ஐ", "Notepad open பண்ணிட்டு", "அவள் வந்து பார்த்துட்டு"):
+            self.assertTrue(unfinished(text), text)
+        for text in ("Asha-க்கு Hi அப்படின்னு message பண்ணு", "எப்போ free ஆவ அப்படின்னு கேளு", "அதை காட்டு", "இந்த பாட்டை நிறுத்து", "wallpaper மாத்து", "WhatsApp போ", "open Notepad", "நான் சாப்பிட்டேன்", "எப்படி colors மாத்துறது?"):
+            self.assertFalse(unfinished(text), text)
+
+    def test_more_verbs_are_wishes(self):
+        for text in ("அவகிட்ட கேளு", "அதை காமி", "ஒரு பூ வரை", "wallpaper மாத்து"):
+            self.assertTrue(tamil.WANTS.search(text), text)
+
+
 class Ear(unittest.TestCase):
     def ear(self, *texts):
         """The ear with a stand-in for the model."""
@@ -148,6 +163,25 @@ class Ear(unittest.TestCase):
             self.assertEqual(self.ear("free fall, நிறுத்து").read(bytes(64000))[0], "Freefall, நிறுத்து")
             self.assertEqual(self.ear("Mira Shah-க்கு message அனுப்பு").read(bytes(64000), ["Settings", "Asha Rao"])[0], "Mira Shah-க்கு message அனுப்பு")
             self.assertEqual(self.ear("Coper Moon play பண்ணு").read(bytes(64000), ["Copper Moon", "Silver Lines"])[0], "Copper Moon play பண்ணு")
+
+    def test_everyday_words_never_turn_into_a_name(self):
+        shown = ["Mani", "Asha Rao", "Marc", "Tim Hill", "Mira", "Meera Shah", "Add to cart", "Ian"]
+        for text in ("By the way, how many days does February have?", "Save it as a draft.", "Mark it as done.", "Add Priya to the studio team.", "Skip the ad.", "Open the chat with Meera Shah."):
+            self.assertEqual(indic_ear.named(text, shown), text)
+        for heard, meant in (("open many", "open Mani"), ("open the chat with mark", "open the chat with Marc"), ("open Ashurao", "open Asha Rao")):
+            self.assertEqual(indic_ear.named(heard, shown), meant)
+
+    def test_english_is_written_as_english(self):
+        for heard, right in (("let s make it friday instead", "Let's make it friday instead."), ("tell her that i am on my way", "Tell her that I am on my way."), ("don t archive it i still need it", "Don't archive it I still need it."),
+                             ("what is the weather today", "What is the weather today?"), ("do it again", "Do it again."), ("how to cook rice", "How to cook rice."), ("when you are done close it", "When you are done close it."),
+                             ("is it raining", "Is it raining?"), ("asha@example.com", "asha@example.com"), ("Open github.com/asha", "Open github.com/asha"), ("4279", "4279"), ("Yes.", "Yes.")):
+            self.assertEqual(indic_ear.written(heard, True), right)
+        self.assertEqual(indic_ear.written("i ll come, நாளைக்கு பார்க்கலாம்", True), "I'll come, நாளைக்கு பார்க்கலாம்")
+        one = self.ear("open notepad")
+        self.assertEqual(one.read(bytes(64000))[0], "open notepad", "it may be a part of a Tamil sentence")
+        one = self.ear("t i g e r")
+        one.language, one.asked = "en", lambda: True
+        self.assertEqual(one.read(bytes(320000))[0], "t i g e r", "the letters of a password stay as they were said")
 
     def test_a_secret_is_known_by_its_tamil_name(self):
         self.assertIn("password", self.ear("என் கடவுச்சொல் tiger77").read(bytes(64000))[0])

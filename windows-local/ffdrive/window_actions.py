@@ -67,6 +67,9 @@ EXE_NAMES: dict[str, tuple[str, ...]] = {
     "windowsterminal.exe": ("terminal", "windows terminal"), "snippingtool.exe": ("snipping tool",),
     "photos.exe": ("photos",), "wordpad.exe": ("wordpad",), "acrobat.exe": ("acrobat", "pdf"),
 }
+# What a browser asks before a page is left that is not saved, and the button that leaves it
+_LEAVE = re.compile(r"leave|verlassen|quitter|salir|abandonar|sair|reload|changes", re.I)
+_LEAVES = re.compile(r"(?:leave|verlassen|quitter|salir|abandonar|sair)\b", re.I)
 GENERIC = {"browser", "folder", "files", "media player", "pdf", "settings", "code"}
 FILLER = {"the", "this", "that", "these", "my", "current", "active", "app", "application", "window", "windows",
           "program", "one", "thing", "please", "screen", "a", "an", "of", "in", "on", "it", "here", "front"}
@@ -422,6 +425,9 @@ def _uia_scroll_once(win: wu.Window, direction: str, amount: str, guard=lambda:N
     None = no usable scrollable element (the caller falls back to the wheel)."""
     from . import uia
     found: list[tuple[int, bool, int]] = []   # (area, is document, element pointer with our reference)
+    pids = {win.pid}
+    if win.exe == "applicationframehost.exe" and (inner := wu.info(user32.FindWindowExW(win.hwnd, 0, "Windows.UI.Core.CoreWindow", None))):
+        pids.add(inner.pid)                 # Settings and its like: the frame belongs to one program, and what is in it to another
     try:
         with uia.session(win.hwnd) as (root, walker, _engine):
             deadline = time.monotonic() + 1.2
@@ -432,7 +438,7 @@ def _uia_scroll_once(win: wu.Window, direction: str, amount: str, guard=lambda:N
                 count += 1
                 if count > 1500 or depth > 40 or time.monotonic() > deadline:
                     return
-                if uia.prop(el, 30002) != win.pid or uia.prop(el, 30022):     # other process / offscreen
+                if uia.prop(el, 30002) not in pids or uia.prop(el, 30022):     # other process / offscreen
                     return
                 if uia.prop(el, 30019) is not False:                            # password: skip its subtree
                     return
@@ -517,7 +523,7 @@ class Op:
     text: str = ""        # the clause as heard
 
     def label(self) -> str:
-        words = {"close_tab": "Close tab", "new_tab": "New tab", "next_tab": "Next tab", "prev_tab": "Previous tab",
+        words = {"close_tab": "Close tab", "close_others": f"Keep only {self.arg or 'this tab'}", "new_tab": "New tab", "next_tab": "Next tab", "prev_tab": "Previous tab",
                  "reopen_tab": "Reopen closed tab", "select_tab": "Switch tab", "minimize_all": "Show desktop",
                  "focus": "Switch to", "move": "Move", "snap": "Snap", "settings": "Settings", "answer": "Answer",
                  "full": "Full screen" if self.arg == "on" else "Leave full screen"}
@@ -734,6 +740,30 @@ NO_WINDOW = ("minimize_all", "settings", "answer")       # these find their wind
 ROUTER_KINDS = {"open_app", "open_site", "new_tab", "switch", "search"}
 
 
+_TABS = r"(?:tabs?|taps?|tests?)"        # “tests” is how “tabs” is heard now and then
+_SHUT = r"(?:close|shut|remove|delete|clear|kill)(?: down)?"
+_KEEPS = [re.compile(pattern, re.I) for pattern in (
+    rf"(?:just )?{_SHUT} (?:all |every )?(?:of )?(?:the |my |these )?(?:open |browser |other )*{_TABS}(?: open)?,? ?(?:except|but|other than|apart from|besides|without)(?: for)?(?: not)? (?P<keep>.+?)",
+    rf"(?:just )?{_SHUT} (?:all |every )?(?:of )?(?:the |my )?(?:other|remaining|rest of the|rest of my)(?: open| browser)* {_TABS}(?:,? except(?: for)? (?P<keep>.+?))?",
+    rf"(?:just )?(?:keep|leave) (?:only |just )?(?P<keep>.+?)(?: open| alone)?,? (?:(?:and|then|also) )+{_SHUT} (?:all |every )?(?:of )?(?:the |my )?(?:other |others |remaining |rest(?: of the)? |else )?(?:open )?{_TABS}",
+    # Tamil: “X மட்டும் வச்சுட்டு எல்லா tab-ஐயும் close பண்ணு”, “X தவிர …”
+    r"(?P<keep>.+?)(?:-?ஐ)? (?:மட்டும்(?: \S*(?:ட்டு|சு|து))?|தவிர)\s+(?:\S+ )*?(?:tabs?|டேப்)\S*\s+(?:\S+ )*?(?:close|remove|delete|clear|மூடு|மூடிடு|க்ளோஸ்)\S*(?: \S+)?")]
+_THIS_TAB = re.compile(r"(?:the |my )?(?:this|that|current|active|front|one i.?m on|open)(?: one| tab| page)*|(?:the )?one (?:in front|i.?m on)", re.I)
+
+
+def others(text: str) -> Op | None:
+    """“Close all tabs except YouTube Music”, “keep only this one and close the rest”: which tab stays, "" for the one in front. None when it is something else."""
+    t = re.sub(r"\s+", " ", text.strip().rstrip(".!? ").lower())
+    t = re.sub(r"^(?:(?:yeah|yes|okay|ok|now|so|and|then|please|just|can you|could you|i want you to|uh|um)[\s,.]+)+", "", t)
+    for pattern in _KEEPS:
+        if m := pattern.fullmatch(t):
+            keep = re.sub(r"^(?:the|my|only|just)\s+|\s+(?:tab|page|one|open)$", "", (m["keep"] or "").strip(" ,.")).strip()
+            if re.search(r"\b(?:and|then|also)\b", keep):
+                return None                 # two tabs, or something else is wanted as well
+            return Op("close_others", target="browser", arg="" if not keep or _THIS_TAB.fullmatch(keep) else keep, text=text)
+    return None
+
+
 def plan(text: str, router_parse=None) -> list | None:
     """The whole request as a chain of desktop operations, optionally mixed with plain router steps
     ("open Edge and maximize it"). None when any part is something else; the request then goes
@@ -741,6 +771,8 @@ def plan(text: str, router_parse=None) -> list | None:
     t = clean(text)
     if not t or len(t) > 240 or "\n" in t:
         return None
+    if (one := others(t)) is not None:
+        return [one]
     items: list = []
     for c in [c for c in SPLIT.split(t) if c and c.strip()]:
         c = clean(c)
@@ -933,7 +965,7 @@ class Runner:
 
     # -- one operation
     def resolve(self, op: Op, override: str = "") -> Resolution:
-        want = "browser" if op.kind in ("close_tab", "new_tab", "next_tab", "prev_tab", "reopen_tab",
+        want = "browser" if op.kind in ("close_tab", "close_others", "new_tab", "next_tab", "prev_tab", "reopen_tab",
                                          "select_tab", "back", "forward") else "any"
         if op.kind in ("back","forward"):
             cur=self.desk.current()
@@ -944,7 +976,7 @@ class Runner:
             if cur and cur.exe in L.BROWSER_EXES:
                 return Resolution(cur, "current", 1.0)
             browsers = [w for w in self.desk.windows() if w.exe in L.BROWSER_EXES]
-            if op.kind == "close_tab" and op.arg:
+            if op.kind in ("close_tab", "close_others") and op.arg:
                 # "close the Gmail tab": the browser window showing that page.
                 hits = [w for w in browsers if any(similarity(op.arg, n) >= 0.85 for n in page_names(w))]
                 if len(hits)==1:
@@ -1422,6 +1454,7 @@ class Runner:
         from . import parity,evidence
         guard()
         initial=parity.scan(w)
+        shot=_grab(rect)
         self.check()
         if not wu.glide(cx, cy, should_stop=self.stopped):
             raise Stop()
@@ -1439,6 +1472,9 @@ class Runner:
         guard()
         fresh=parity.scan(w)
         guard()
+        from .eyes import differs
+        if differs(shot,_grab(rect)):       # what the app says about itself is not everything: here it can be seen
+            return True,f"Scrolled {name} {'to the ' + amount if amount in ('top','bottom') else direction}."
         if initial and fresh and amount not in ("top","bottom") and evidence.scrolled(initial,fresh,(cx,cy),direction):
             return True,f"Verified movement in {name}."
         if not initial or not fresh or initial!=fresh:
@@ -1473,6 +1509,8 @@ class Runner:
             except (OSError, ValueError, TimeoutError):
                 return False, "I couldn't read the browser's tabs. Nothing closed."
             return ok, msg.replace("Closed the active tab.", f"Closed the {op.arg + ' ' if op.arg else ''}tab (verified).")
+        if k == "close_others":
+            return self.close_others(w, op.arg, guard, strip)
         before = strip()
         active = [t for t in (before or []) if t[2]]
         if k == "new_tab":
@@ -1520,6 +1558,59 @@ class Runner:
                        2.5, 0.15)
             return ok, (f"Went {k} a page (verified)." if ok else f"The page didn't change; there may be nothing to go {k} to.")
         return False, "Unknown browser action."
+
+    def close_others(self, w, name, guard, strip) -> tuple[bool, str]:
+        """Only one tab stays: the one that is named, else the one in front. The others are closed by their own buttons, all in a tenth of a second."""
+        from . import uia
+        tabs = strip()
+        if not tabs:
+            return False, "I couldn't read the browser's tabs. Nothing closed."
+        keep, count = next((t for t in tabs if t[2]), None), dict(first=1, second=2, third=3, fourth=4, fifth=5, last=len(tabs)).get(name, 0)
+        if 0 < count <= len(tabs):
+            keep = tabs[count - 1]
+        elif name:
+            scored = sorted(((max(similarity(name, t[0]), max((similarity(name, p) for p in _title_parts(t[0])), default=0)), t[2], t) for t in tabs), key=lambda x: (-x[0], not x[1]))
+            if scored[0][0] < .6:
+                return False, f'No tab here matches "{name}", so I closed nothing. Open tabs: {", ".join(t[0][:30] for t in tabs[:6])}.'
+            keep = scored[0][2]
+        if not keep:
+            return False, "I couldn't tell which tab is active. Nothing closed."
+        if len(tabs) == 1:
+            return True, f"“{keep[0][:50]}” is the only tab already."
+        if not keep[2]:
+            if not self.select_tab(w, keep, guard):
+                return False, "The tab that should stay could not be selected. Nothing closed."
+            tabs = strip() or []
+            keep = next((t for t in tabs if t[2]), None)
+            if not keep:
+                return False, "I couldn't tell which tab is active. Nothing closed."
+        kept = [False]
+
+        def goes(title):
+            if not kept[0] and re.split(r" - Memory usage", title, flags=re.I)[0] == keep[0]:
+                kept[0] = True              # of two with the same name one stays
+                return False
+            return True
+        guard()
+        try:
+            uia.close_tabs(w, goes, guard)
+        except (OSError, ValueError):
+            return False, "The browser did not let me press the buttons of its tabs."
+        end, left = time.monotonic() + 8, 0
+        while time.monotonic() < end and len(now := strip() or tabs) > 1:
+            self.check()
+            front = wu.foreground()
+            if front and front.hwnd != w.hwnd and front.pid == w.pid and _LEAVE.search(front.title):       # “Leave site?”: they want all of them closed
+                try:
+                    stay = next(r for r in uia.on_screen(front) if r["kind"] == 50000 and _LEAVES.match(r["title"].strip()))
+                    left += uia.press(front, stay["kind"], stay["title"], stay["rect"])
+                except (StopIteration, OSError, ValueError):
+                    break
+            time.sleep(.12)
+        now = strip() or tabs
+        if len(now) > 1:
+            return False, f"{len(tabs) - len(now)} tabs are closed, and {len(now)} are still open: {', '.join(t[0][:30] for t in now[:6])}."
+        return True, f"Closed {len(tabs) - 1} tab{'s' * (len(tabs) > 2)}. Only “{now[0][0][:50]}” is open now (verified)."
 
     def close_tab(self, w, name, guard, chord) -> tuple[bool, str]:
         from . import browser_actions as B

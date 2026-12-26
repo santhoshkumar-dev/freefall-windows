@@ -545,7 +545,7 @@ class Agent(Hands):
         if sums and not re.fullmatch(r"[\d\s.,+*/×÷()=−-]+", order.text):
             self.tell("type: refused, the calculator only takes numbers and signs", False)
             return AGAIN
-        if theirs(place) and not self.sees or not (kind in ("field", "cell") or (self.t.view or self.sees) and kind not in (("button",) if self.sees else ("button", "secret"))):
+        if theirs(place) and not self.sees or not (kind in ("field", "cell", "line") or (self.t.view or self.sees) and kind not in (("button",) if self.sees else ("button", "secret"))):
             self.tell("type: refused, " + ("the user has to do that" if place and kind != "button" else "the cursor is in no field"), False)
             return AGAIN
         if self.sought and not sums and not SEEKS.search(place):
@@ -988,8 +988,7 @@ class Agent(Hands):
             last = next(iter(app_windows(self.ui_pid)), None)       # the app that was used last
             if last and wu.focus(last.hwnd, timeout=1.0):
                 win = wu.foreground()
-        folder = win and win.exe == "explorer.exe" and win.cls in ("CabinetWClass", "#32770", "OperationStatusWindow")        # the last one asks “replace or skip files”
-        if not win or not (folder or names.usable(win, self.ui_pid, self.named_apps, self.sees)):
+        if not win or not (wu.folder(win) or names.usable(win, self.ui_pid, self.named_apps, self.sees)):
             if tries and not (win and (wu.protected_reason(win) or not self.sees and wu.AUTH_TITLE.search(win.title))):
                 self.pause(.25)         # between two windows there is none for a moment
                 return self.window(tries - 1)
@@ -1143,7 +1142,7 @@ class Agent(Hands):
         return False
 
     def focused(self, wait=0.0):
-        """What has the keyboard: ("field" | "cell" | "button" | "secret" | "", its name)."""
+        """What has the keyboard: ("field" | "cell" | "line" of a terminal | "button" | "secret" | "", its name)."""
         from . import uia
         end = time.monotonic() + wait
         while True:
@@ -1152,7 +1151,7 @@ class Agent(Hands):
                 kind, name = uia.focus_name(self.window())
             except (OSError, ValueError):
                 kind, name = "", ""
-            if kind == "field" or time.monotonic() >= end:
+            if kind in ("field", "line") or time.monotonic() >= end:
                 return kind, name or (self.cursor or "a field" if kind == "field" else "")
             time.sleep(.06)
 

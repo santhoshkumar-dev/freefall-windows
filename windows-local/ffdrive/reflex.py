@@ -353,7 +353,8 @@ class Reflex:
         """All that a program is given."""
         return dict(color=self.color, spots=self.spots, texts=self.texts, read=self.read, find=self.find, change=self.change, flashes=self.flashes, still=self.still, until=self.until, wait=self.wait,
                     now=lambda: time.perf_counter() - self.began, click=self.click, double=self.double, right=self.right, move=self.move, drag=self.drag, press=self.press, hold=self.hold, down=self.down, up=self.up,
-                    type=self.type, scroll=self.scroll, print=self.print, stop=self.stop, time=clock(self.wait))
+                    type=self.type, scroll=self.scroll, print=self.print, stop=self.stop, time=clock(self.wait), draw_path=self.draw_path, draw_line=self.draw_line, draw_circle=self.draw_circle,
+                    draw_arc=self.draw_arc, draw_box=self.draw_box, draw_text=self.draw_text)
 
     # -- looking
     def frame(self, question=None, fresh=False):
@@ -741,6 +742,48 @@ class Reflex:
         self.alive()
         self.hands.drag([self.point(one) for one in way], float(seconds))
         self.stale = True
+
+    # -- drawing with the pen or brush of the program in front, see strokes.py
+    def follow(self, line):
+        """One line of the pen, as quickly as a paint program can take it."""
+        from .strokes import seconds
+        self.alive()
+        self.hands.drag([self.point(*one) for one in line], seconds(line))
+        self.stale = True
+
+    def draw_path(self, *points, closed=False):
+        """A line through several places: draw_path([(x, y), (x, y), ...])."""
+        some = list(points[0]) if len(points) == 1 and isinstance(points[0], (list, tuple)) and points[0] and not isinstance(points[0][0], (int, float)) else list(points)
+        if len(some) < 2:
+            raise ValueError("a line needs two places")
+        self.follow([*some, some[0]] if closed else some)
+
+    def draw_line(self, *ends):
+        """draw_line(x1, y1, x2, y2) or draw_line((x1, y1), (x2, y2))"""
+        if len(ends) == 4 and all(isinstance(one, (int, float)) for one in ends):
+            ends = (ends[0], ends[1]), (ends[2], ends[3])
+        self.draw_path(*ends)
+
+    def draw_circle(self, x, y, radius=30, high=None):
+        from .strokes import circle
+        self.follow(circle(float(x), float(y), max(1.0, float(radius)), high and float(high)))
+
+    def draw_arc(self, x, y, radius, begin, end):
+        from .strokes import arc
+        self.follow(arc(float(x), float(y), float(radius), float(radius), float(begin), float(end), 6))
+
+    def draw_box(self, *edges):
+        """draw_box(left, top, right, bottom)"""
+        from .strokes import box
+        some = list(edges[0]) if len(edges) == 1 and isinstance(edges[0], (list, tuple)) else list(edges)
+        a, u, e, d = (float(one) for one in some)
+        self.follow(box(min(a, e), min(u, d), max(a, e), max(u, d)))
+
+    def draw_text(self, x, y, text, size=26):
+        """Words as lines of the pen, their middle at x,y."""
+        from .strokes import letters
+        for line in letters(float(x), float(y), text, float(size)):
+            self.follow(line)
 
     def press(self, *keys, times=1):
         if len(keys) == 2 and isinstance(keys[1], int):

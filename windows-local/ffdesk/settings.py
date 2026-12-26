@@ -7,7 +7,7 @@ import winreg
 from PySide6.QtCore import QTimer, Qt
 from PySide6.QtWidgets import QApplication, QButtonGroup, QGridLayout, QWidget
 
-from ffdrive import habits, indic_ear, memory, reading, styles, tongues
+from ffdrive import called, habits, indic_ear, memory, reading, styles, tongues
 
 from . import colours, plans
 from .brain import Brain
@@ -64,6 +64,8 @@ def update(d, key, value):
         d.journal.write("SET", "the log is switched off")
     d.s[key] = value
     d.save()
+    if key == "called":
+        called.use(value)
     d.journal.write("SET", "", f"{key} = {value}" if isinstance(value, (bool, int, float)) else f"{key} = {str(value)[:40]}")
     if key == "colors":
         d.theme.wear(value)
@@ -71,7 +73,7 @@ def update(d, key, value):
         d.theme.choose(value)
     if key in ("voice_replies", "caption_size") and d.setup:
         d.setup.wear()
-    if key in ("pause", "speech"):
+    if key in ("pause", "speech", "called"):
         d.listener.again()
     if key in ("private", "allow_drive", "gemini_auto_drive", "redact_typing") or key.endswith("_direct_tasks"):
         d.pending_q = None
@@ -161,6 +163,7 @@ class Settings(Sheet):
         self.nav.idToggled.connect(lambda n, on: self.turned(n) if on else None)
         self.brain = None
         self.choosing = False               # the list of the languages is open
+        self.naming = self.wording = False  # a name or a tone in their own words is being written
         self.nav.button(page).setChecked(True)
 
     @property
@@ -168,7 +171,7 @@ class Settings(Sheet):
         return max(0, self.nav.checkedId())
 
     def turned(self, n):
-        self.choosing = False
+        self.choosing = self.naming = self.wording = False
         self.page(n)
 
     def page(self, n):
@@ -250,7 +253,9 @@ class Settings(Sheet):
         both, now = indic_ear.there(), tongues.code(s.get("speech"))
         name, own = tongues.LANGUAGES[now]
         put(Group(t, Row("Microphone on and off", "", Recorder(d)),
-                  Row("I speak", "English works in every language, also in the same sentence." if both else "Other languages need their speech model first, 1.4 GB. Run tools\\get_languages.py once.",
+                  Row("What I call Freefall", f"Say “Hey {called.now() if called.name else 'Ada'}” to wake it up, or to make clear that you mean it. “Freefall” always works too.", self.calls()),
+                  *([self.own_name()] if self.naming else []),
+                  Row("I speak", "English works in every language, also in the same sentence." if both else "The speech model is not on this PC yet, 1.4 GB. Run tools\\get_languages.py once.",
                       Button(t, name if name == own else f"{name} · {own}", self.languages, detail="Change the language that I speak")),
                   Row("How long I may pause", "Freefall waits this long before it answers.", Pick(t, "How long I may pause", ["Short", "Normal", "Long"], nearest(PAUSES, s.get("pause")), lambda n: update(d, "pause", PAUSES[n]))),
                   switch(d, "clean_sound", "Leave out the sound of this PC", "Music, films and voices from your speakers are taken out of what the microphone hears.", True),
@@ -260,9 +265,79 @@ class Settings(Sheet):
             put(self.all_languages(now))
         put(Group(t, Row("Messages I send", "How Freefall types your replies in WhatsApp and other chats. Tanglish is Tamil in English letters. You can always ask for another way: “tell him in English …”.", self.writes("types_in", "Messages are typed in", now)),
                   Row("Answers to me", "How Freefall writes to you. Its few fixed phrases, such as “Volume 40 percent”, stay English.", self.writes("answers_in", "Answers are written in", now))))
+        put(Group(t, Row("Tone of the answers", "How Freefall talks to you. What it does and what it writes to others stays the same.", self.tones()), *([self.own_tone()] if self.wording else [])))
         put(words("Your voice stays on this PC. A speech model on your graphics card writes down what you say, and only the words go on.", "small"))
         if both:                # its license wants this where the user sees it
-            put(words("Languages of India: Built with Indic-Transcribe-Flex from Bodhan AI / AI4Bharat.", "small"))
+            put(words("Speech: Built with Indic-Transcribe-Flex from Bodhan AI / AI4Bharat.", "small"))
+
+    def again_here(self):
+        """The same page anew, with what was just chosen, and at the same place."""
+        at = self.area.verticalScrollBar().value()
+
+        def show():
+            self.page(self.now)
+            QTimer.singleShot(0, self, lambda: self.area.verticalScrollBar().setValue(at))
+        QTimer.singleShot(0, self, show)                                # not from inside of what goes away with it
+
+    def calls(self):
+        """A few names that are heard well, the user's own one, and the way to another."""
+        one, now = Drop(self.theme, "What I call Freefall"), called.name
+        for name in dict.fromkeys(["", *called.EASY, *([now] if now else [])]):
+            one.addItem(f"Hey {name}" if name else "Only Freefall", name)
+        one.addItem("Another name…", None)
+        one.setCurrentIndex(one.count() - 1 if self.naming else max(0, one.findData(now)))
+
+        def choose(_=0):
+            self.naming = one.currentIndex() == one.count() - 1
+            if not self.naming and one.currentData() != called.name:
+                update(self.d, "called", one.currentData())
+            self.again_here()
+        one.activated.connect(choose)
+        return one
+
+    def own_name(self):
+        self.new_name = Line("For example: Chitti", called.name if called.name not in called.EASY else "", "The name for Freefall")
+        self.new_name.returnPressed.connect(self.keep_name)
+        return Row("Another name", "One or two words with at least two syllables. Everyday words such as “okay” would wake it all the time.", (self.new_name, 1), Button(self.theme, "Keep", self.keep_name), below=True)
+
+    def keep_name(self):
+        name = " ".join(self.new_name.text().split())
+        if why := called.problem(name):
+            return self.tell(why)
+        self.naming = False
+        update(self.d, "called", name)
+        self.tell(f"Call me {name} from now on." if name else "Call me Freefall.")
+        self.again_here()
+
+    def tones(self):
+        one, now = Drop(self.theme, "Tone of the answers"), str(self.d.s.get("tone") or "")
+        self.wording = self.wording or now.startswith(styles.MINE)
+        for key, (title, _) in styles.TONES.items():
+            one.addItem(title, key)
+        one.addItem("My own words…", styles.MINE)
+        one.setCurrentIndex(max(0, one.findData(styles.MINE if self.wording else now)))
+
+        def choose(_=0):
+            self.wording = one.currentData() == styles.MINE
+            if not self.wording:
+                update(self.d, "tone", one.currentData())
+            self.again_here()
+        one.activated.connect(choose)
+        return one
+
+    def own_tone(self):
+        now = str(self.d.s.get("tone") or "")
+        self.new_tone = Line("For example: call me boss, one sentence at most", now[len(styles.MINE):] if now.startswith(styles.MINE) else "", "How Freefall should talk to you")
+        self.new_tone.setMaxLength(styles.LONGEST)
+        self.new_tone.returnPressed.connect(self.keep_tone)
+        return Row("In your own words", "", (self.new_tone, 1), Button(self.theme, "Keep", self.keep_tone), below=True)
+
+    def keep_tone(self):
+        text = " ".join(self.new_tone.text().split())
+        self.wording = bool(text)
+        update(self.d, "tone", styles.MINE + text if text else "")
+        self.tell("Good, I talk to you like that from now on." if text else "Okay, I talk the normal way.")
+        self.again_here()
 
     def writes(self, key, title, spoken):
         """The list of the ways to write: Tanglish, Hinglish, English."""
@@ -284,7 +359,7 @@ class Settings(Sheet):
         grid.setContentsMargins(0, 0, 0, 0)
         grid.setSpacing(8)
         for n, (code, (name, own)) in enumerate(tongues.LANGUAGES.items()):
-            one = Choice(self.theme, name, own if own != name else "The best ear for English alone", on=code == now)
+            one = Choice(self.theme, name, own if own != name else "Only English letters", on=code == now)
             one.setAccessibleName(f"{name}, {own}")
             one.clicked.connect(lambda _=False, code=code: self.speak(code))
             grid.addWidget(one, n // 3, n % 3)

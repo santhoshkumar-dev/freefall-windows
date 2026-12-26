@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 import test_plan as base
 from ffdesk import continuous, runtime
-from ffdrive import winutil
+from ffdrive import called, winutil
 
 d, p, v, pump = base.d, base.p, base.v, base.pump
 
@@ -217,6 +217,34 @@ class Sleep(Case):
         self.hear("Freefall, open Notepad.")
         self.assertFalse(v.asleep)
         self.assertTrue(self.runs or self.asked)
+
+    def test_the_name_that_the_user_has_given_it(self):
+        self.addCleanup(called.use, "")
+        called.use("Ada")
+        self.hear("Go to sleep.")
+        self.assertIn("Hey Ada", self.spoken[-1])
+        for words in ("Ada is my friend.", "Hey you.", "Tell Ada that I am late."):
+            self.hear(words)
+            self.assertTrue(v.asleep, words)
+        self.hear("Hey Eida")
+        self.assertFalse(v.asleep)
+        self.hear("Go to sleep.")
+        self.hear("Hey Ada, open Notepad.")
+        self.assertFalse(v.asleep)
+        self.assertTrue(self.runs or self.asked)
+        self.hear("Go to sleep.")
+        self.hear("Freefall, wake up.")
+        self.assertFalse(v.asleep)
+
+    def test_stop_listening_behind_other_words(self):
+        for words in ("Tata tata tata stop listening.", "Okay bye bye, stop listening"):
+            self.hear(words)
+            self.assertTrue(v.asleep, words)
+            self.hear("Wake up.")
+            self.assertFalse(v.asleep)
+        for words in ("Tell him to stop listening", "Don't stop listening", "Why did you stop listening"):
+            self.hear(words)
+            self.assertFalse(v.asleep, words)
 
     def test_talk_about_other_things_does_not_wake(self):
         self.hear("Go to sleep.")

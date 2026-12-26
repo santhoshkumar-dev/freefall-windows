@@ -8,11 +8,12 @@ import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace as NS
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from ffdesk import runtime  # noqa: F401
 from ffdesk import journal, private
-from ffdrive import spelling, spoken
+from ffdrive import spelling, spoken, vault
 
 ASK = "Please say the password again for the Example account."
 
@@ -49,6 +50,15 @@ class Answer(unittest.TestCase):
         self.assertEqual([(one.what, one.text) for one in spoken.answer("omar at example dot com", "password", ask)], [("user", "omar@example.com")])
         self.assertEqual(spoken.wants("Please say your email address."), "", "that is no secret")
 
+    def test_letters_that_the_ear_wrote_in_another_language(self):
+        """The same phrase once more in English letters. A sentence in English is only a translation of it."""
+        ask = "Please say your password."
+        self.assertEqual(spoken.answer("எம் ஏ ஆர் அட் டூ", "password", ask, "M A R at the rate 2")[0].text, "mar@2")
+        self.assertEqual(spoken.answer("மேரிகோல்ட் 24", "password", ask, "Marigold 24")[0].text, "Marigold24")
+        self.assertEqual(spoken.answer("எம் ஏ ஆர்", "password", ask, "So we had to go to the plant in the morning")[0].text, "")
+        self.assertEqual(spoken.answer("எம் ஏ ஆர்", "password", ask)[0].text, "")
+        self.assertIsNone(spoken.answer("எனக்கு அது வேண்டாம்", "password", ask, "I do not want it"))
+
     def test_at_the_rate(self):
         self.assertEqual(spelling.characters("a at the rate b"), ("a@b", []))
 
@@ -80,6 +90,32 @@ class Desk(unittest.TestCase):
         for said in ("Sign in with Google", "I forgot my password", "No retry the password."):
             self.assertFalse(self.say(said)[0], said)
         self.assertFalse(self.say("Open Notepad and write hello", question="")[0])
+
+
+class Field(unittest.TestCase):
+    """No field is found by its kind, because the page is just building itself anew. The cursor stands in the right one."""
+
+    def say(self, what, kinds, sealed=False, found=None):
+        """`kinds`: what has the keyboard at each look."""
+        wrote, kinds, asked = [], list(kinds), []
+        with patch.object(vault, "say_in", lambda *a, **k: asked.append(1) or (found if found and len(asked) > 1 else dict(status="blocked", seen="none", summary="I see no field for that here."))), \
+                patch.object(vault.uia, "focus_name", lambda win: (kinds.pop(0) if len(kinds) > 1 else kinds[0], "")), patch.object(vault.uia, "into_sealed", lambda win: sealed), patch.object(vault.time, "sleep", lambda s: None):
+            came = vault.say_it(NS(exe="example.exe", hwnd=1), what, "", "Tiger77", lambda: True, None, wrote.append)
+        return came["status"], wrote
+
+    def test_the_cursor_is_in_a_password_field(self):
+        self.assertEqual(self.say("password", ["secret"]), ("done", ["Tiger77"]))
+
+    def test_a_password_never_goes_into_another_field(self):
+        self.assertEqual(self.say("password", ["field"]), ("blocked", []))
+        self.assertEqual(self.say("code", ["field"]), ("done", ["Tiger77"]))
+        self.assertEqual(self.say("", ["field"]), ("blocked", []))
+
+    def test_the_only_password_field_gets_the_cursor(self):
+        self.assertEqual(self.say("password", ["", "", "secret"], sealed=True), ("done", ["Tiger77"]))
+
+    def test_the_page_was_only_slow(self):
+        self.assertEqual(self.say("password", [""], found=dict(status="done", seen="sealed")), ("done", []))
 
 
 class Log(unittest.TestCase):

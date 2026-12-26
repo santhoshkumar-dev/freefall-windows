@@ -169,6 +169,10 @@ Other models with 28 of these situations (the local ones with fewer), on a Radeo
 | Check | Result |
 |---|---|
 | Speech recognition with Qwen3-ASR 1.7B (8 bit) on the graphics card: everyday sentences | 186 of 195 right. Moonshine Streaming Medium: 167 |
+| Speech recognition with Indic-Transcribe-Flex, the ear for every language since 26 December 2026: the same everyday sentences | 171 of 195 right, 0.2 s for each. It is weaker than Qwen3-ASR with unusual names (Noor, Viva la Vida) and writes hardly any commas |
+| The same: single short words, and noises in which nobody speaks | 20 of 20, and 24 of 24 stay silent |
+| Sentences that were heard right, with 80 names on the screen: how many of them a name spoils | 0 of 291 (10 before) |
+| Long messages in Tamil and English, only the message and in the user's own words (DeepSeek V4.1 Flash) | 12 of 12 |
 | The same: hard sentences with unusual names and noise | 246 of 304 right. Moonshine: 142 to 144, Whisper: 140 to 160 |
 | The same: titles of songs | 48 of 55 right |
 | Time from the last sound to the text | 0.6 s, with the processor alone about 1 s |

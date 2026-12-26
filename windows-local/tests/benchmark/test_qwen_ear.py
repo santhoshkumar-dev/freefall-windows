@@ -67,6 +67,9 @@ class Asked(unittest.TestCase):
         self.folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(self.folder.cleanup)
         (Path(self.folder.name) / "server.py").write_text(SERVER, "utf-8")
+        there = patch.object(Q, "files", lambda: (Path(__file__),) * 3)         # nothing here needs the model itself
+        there.start()
+        self.addCleanup(there.stop)
 
     def ear(self, *answers, words=()):
         self.answers(SAID + "warm", *answers)       # the first answer is for the warm-up
@@ -234,7 +237,7 @@ class Command(unittest.TestCase):
         with tempfile.TemporaryDirectory() as empty, patch.object(Q, "ROOT", Path(empty)):
             with self.assertRaises(OSError) as problem:
                 Q.Qwen()
-        self.assertEqual(str(problem.exception), "The speech model is missing. Somebody has to run the set-up.")
+        self.assertEqual(str(problem.exception), "The speech model is missing. Somebody has to run tools\\get_languages.py once.")
 
 
 class Alike(unittest.TestCase):

@@ -1,4 +1,6 @@
-"""Qwen3-ASR as the ear, run by llama.cpp in a process of its own on this PC. No sound leaves the computer.
+"""Qwen3-ASR as the ear for English, for a PC that has only this one. All others use indic_ear.py, which knows English as well. What compares how names sound is used by both.
+
+Run by llama.cpp in a process of its own on this PC. No sound leaves the computer.
 
 Only this process can reach that one: it listens on 127.0.0.1, on a port nobody knows, with a key nobody else has, and
 it writes no log. It ends when this process ends, whatever the reason.
@@ -174,7 +176,7 @@ def _apart(a, b):
 def _consonants(heard, name):
     """Every consonant is where it belongs: Rain is not Train."""
     a, b = [[bones(word) for word in text.split()] for text in (heard, name)]
-    return a == b if len(a) == len(b) else "".join(a) == "".join(b)
+    return a == b if len(a) == len(b) else re.sub(r"(.)\1+", r"\1", "".join(a)) == re.sub(r"(.)\1+", r"\1", "".join(b))       # “Educart” for “Add to cart”
 
 
 def _same(heard, name):
@@ -223,7 +225,7 @@ def written_as(words, near):
 class Qwen:
     def __init__(self, slow=False):
         if not all(path.exists() for path in files()):
-            raise OSError("The speech model is missing. Somebody has to run the set-up.")
+            raise OSError("The speech model is missing. Somebody has to run tools\\get_languages.py once.")
         from ffdesk.service_group import ServiceGroup
         self.words = ""                                 # the file with the user's own words
         self.key = secrets.token_hex(24)

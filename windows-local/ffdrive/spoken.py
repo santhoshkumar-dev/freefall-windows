@@ -154,9 +154,9 @@ def _spelled(text):
     return single >= 3 and single >= .5 * len(words)
 
 
-def answer(text, asked, question=""):
+def answer(text, asked, question="", letters=""):
     """What somebody says to a question for something secret: [Told]. It belongs to nobody but this PC, so all counts as the answer that is not clearly something else: then None.
-    A Told without text: it was meant as an answer, and cannot be typed."""
+    A Told without text: it was meant as an answer, and cannot be typed. `letters`: the same phrase in English letters, when the ear wrote it in those of another language."""
     from . import tongues
     text = " ".join(text.replace("’", "'").split())
     if (m := re.match(r"(?:(?:no|nope|make(?: it)?|change it to|try)\b[\s,.]*)+(?=\S)", text, re.I)) and (rest := text[m.end():]) and (re.search(r"\d", _numbers(rest)) or _spelled(rest) or re.match(r"it'?s\b|it is\b", rest, re.I)):
@@ -174,7 +174,8 @@ def answer(text, asked, question=""):
         if not text:
             return before
     if tongues.OTHER.search(text):
-        return [*before, nothing]
+        plain = letters and not tongues.OTHER.search(letters) and (_spelled(letters) or _MIXED.search(letters) or len(letters.split()) < 4)       # a whole sentence would only be a translation
+        return plain and answer(letters, asked, question) or [*before, nothing]
     found = told(text)
     if not (found.what == asked and found.plain):
         rest, then = _END.sub("", _START.sub("", text)), found.then

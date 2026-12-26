@@ -774,6 +774,17 @@ def protected_reason(w: Window | None) -> str | None:
     return None
 
 
+# What belongs to the desktop itself. Everything else with a title bar is a window to work in
+DESKTOP = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "NotifyIconOverflowWindow", "TopLevelWindowForOverflowXamlIsland", "XamlExplorerHostIslandWindow",
+           "Windows.UI.Core.CoreWindow", "ForegroundStaging", "MultitaskingViewFrame", "TaskListThumbnailWnd", "#32768"}
+
+
+def folder(w: Window | None) -> bool:
+    """A window of the Explorer that somebody works in: a folder, or one of its dialogs, such as “Replace or skip files” or “Extract all”. Not the desktop or the taskbar."""
+    return bool(w) and w.exe == "explorer.exe" and w.cls not in DESKTOP and (
+        w.cls in ("CabinetWClass", "ExploreWClass", "#32770", "OperationStatusWindow") or bool(w.title) and user32.GetWindowLongW(w.hwnd, -16) & 0x00C00000 == 0x00C00000)
+
+
 gdi = ctypes.WinDLL("gdi32")
 _I = ctypes.c_int
 for _function, _result, _takes in (

@@ -101,6 +101,20 @@ def meaning(phrase):
     return key in STOP | HOLD | GO | SKIP | AGAIN | QUIET or agreed(key) or refused(key) or nod(key) or bool(quick(phrase))
 
 
+# “No, reply it in English” was about one message. The model kept it for good, and from then on turned every Tamil message into English. The language has its own setting.
+_LANGUAGES = r"(?:tanglish|hinglish|tenglish|kanglish|manglish|english|tamil|hindi|telugu|kannada|malayalam|bengali|marathi|gujarati|punjabi|urdu)"
+WAY = re.compile(rf"(?:they|the user|user|i)\s+(?:want|wants|prefer|prefers|like|likes)\s+(?:me to (?:write|type|send|reply with)\s+)?(?:their |my |the |all |all their )?(?:repl(?:y|ies)|messages?|answers?|responses?|chats?)?(?: (?:to be |should be )?(?:written|typed|sent|in))*\s*(?:in\s+)?"
+                 rf"{_LANGUAGES}(?:\s*\([^)]*\))?(?:\s*(?:letters|script))?(?:,?\s*(?:and )?not (?:in )?{_LANGUAGES})?", re.I)
+SETTING = "In which language I write is a setting: say “reply to me in English” or “always type my messages in Tanglish”, and it stays like that. For one message just say it."
+
+
+def tidy():
+    """Takes away what was kept like that before. What is gone now."""
+    data = load()
+    gone = [one for one in (*data["facts"], *data["learned"]) if WAY.fullmatch(one.strip(" ."))]
+    return gone if gone and clear([("fact", one) for one in gone]) is not None else []
+
+
 def add(kind, *values):
     """Keep a fact, something "learned", a command (phrase, request) or a word. "" or the reason why not, as it is spoken."""
     values = [" ".join(value.split()).strip(" .!?,") for value in values]
@@ -108,6 +122,8 @@ def add(kind, *values):
         return "I did not get that. Please say it in one go."
     if any(map(secret, values)):
         return SECRET
+    if kind in ("fact", "learned") and WAY.fullmatch(values[0]):
+        return SETTING
     if any(len(value) > LONGEST for value in values):
         return "That is too long for me to keep. Please say it in one short sentence."
     if kind == "word":

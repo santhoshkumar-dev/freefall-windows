@@ -31,6 +31,7 @@ class Server(ThreadingHTTPServer):
         super().__init__(("127.0.0.1", 0), Answer)
         self.asked, self.lines, self.pieces, self.pause = [], set(), [], 0
         self.status, self.done = 200, True
+        self.stalls, self.late = [], []         # seconds that a question waits before its answer begins, and behind the greeting
         threading.Thread(target=self.serve_forever, daemon=True).start()
 
     def handle_error(self, *_):
@@ -47,6 +48,7 @@ class Answer(BaseHTTPRequestHandler):
         s = self.server
         s.lines.add(self.client_address)
         s.asked.append((self.path, json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
+        time.sleep(s.stalls.pop(0) if s.stalls else 0)
         if s.status != 200:
             self.send_response(s.status)
             self.send_header("Content-Length", "2")
@@ -61,6 +63,7 @@ class Answer(BaseHTTPRequestHandler):
             self.wfile.write(b"%x\r\n%s\r\n" % (len(data), data))
             self.wfile.flush()
         put(b": they may greet first\n\n")
+        time.sleep(s.late.pop(0) if s.late else 0)
         for one in s.pieces:
             put(b"data: " + json.dumps(one).encode() + b"\n\n")
             time.sleep(s.pause)
@@ -109,6 +112,32 @@ class Words(unittest.TestCase):
         self.line.hear = None
         self.server.pieces = [piece("o"), piece("k", end="stop")]
         self.assertEqual(self.ask()[0], "ok")
+
+    def test_a_question_that_got_stuck_is_asked_again(self):
+        """26 December 2026: three of 939 never got an answer, and the user waited for up to thirteen seconds."""
+        self.line.SILENT = .3
+        self.server.pieces = [piece("click #3", end="stop")]
+        for stuck in ("stalls", "late"):
+            self.server.asked.clear()
+            setattr(self.server, stuck, [1.5])
+            began = time.monotonic()
+            self.assertEqual(self.ask()[0], "click #3", stuck)
+            self.assertLess(time.monotonic() - began, 1.2)
+            self.assertEqual(len(self.server.asked), 2)
+
+    def test_who_thinks_at_length_is_not_disturbed(self):
+        self.line.SILENT = .3
+        self.server.pieces, self.server.pause = [piece(thought="hm"), piece("done: ok", end="stop")], .6
+        self.assertEqual(self.ask()[0], "done: ok")
+        self.assertEqual(len(self.server.asked), 1)
+
+    def test_twice_stuck_is_told(self):
+        self.line.SILENT = .2
+        self.line.connect = lambda host: HTTPConnection("127.0.0.1", self.server.server_port, timeout=.5)
+        self.server.stalls = [1.2, 1.2]
+        with self.assertRaises(CloudError) as caught:
+            self.ask()
+        self.assertEqual(caught.exception.code, "timeout")
 
     def test_an_answer_that_was_cut_off_is_none(self):
         self.server.pieces, self.server.done = [piece("click #")], False

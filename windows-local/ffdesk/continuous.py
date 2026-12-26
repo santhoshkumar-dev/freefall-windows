@@ -19,9 +19,10 @@ from .microphone import Microphone
 from .speech import stop_phrase
 from .spoken import Spoken,interrupts,without_echo
 from . import own,signin
-from ffdrive import memory,tongues
+from ffdrive import called,memory,tongues
 from ffdrive.cloud import permits_text,withheld
 from ffdrive.mind import STOP,agreed,bare,refused
+from ffdrive.spoken import wants
 
 KEEP=960000         # 30 s of audio may wait for a worker that is starting
 WORKERS={"local":"ffdrive/local_ear.py","azure":"ffdrive/foundry_live.py","gemini":"ffdrive/live_session.py"}
@@ -76,6 +77,11 @@ class Continuous(QObject):
         self.unheard,self.unheard_told,self.late=[],0.0,0
         self.announced=False            # that Windows shows a screen of its own
         self.back=QTimer(self,singleShot=True,timeout=self.begin)
+        called.use(getattr(desk,"s",{}).get("called"))
+        self.letters=""                 # the last phrase in English letters, when a password or a code was asked for
+        self.sign=f"Local\\Freefall-letters-{os.getpid()}"       # the ear on this PC looks at it: it is up while one is asked for
+        ctypes.windll.kernel32.CreateEventW.restype=ctypes.c_void_p
+        self.flag=ctypes.c_void_p(ctypes.windll.kernel32.CreateEventW(None,True,False,self.sign))
 
     @property
     def talking(self):
@@ -175,9 +181,16 @@ class Continuous(QObject):
         if self.engine=="local":
             self.paced=self.pace()
 
+    def spell(self):
+        """The ear learns whether the next words are a password or a code. Then letters count, and not the language around them."""
+        d=self.d
+        question=str(d.pending_q[1]) if d.pending_q else getattr(d.plan,"asked","") or ""
+        asked=bool(d.private and (d.private.on or d.private.about_to()) or question and wants(question))
+        (ctypes.windll.kernel32.SetEvent if asked else ctypes.windll.kernel32.ResetEvent)(self.flag)
+
     def how(self):
         """What the worker is told when it starts."""
-        return [str(os.getpid()),"--words",str(memory.WORDS),"--pause",str(self.pace())]+["--language",tongues.code(self.d.s.get("speech"))]+["--processor"]*self.slow if self.engine=="local" else []
+        return [str(os.getpid()),"--asked",self.sign,"--called",called.name,"--words",str(memory.WORDS),"--pause",str(self.pace())]+["--language",tongues.code(self.d.s.get("speech"))]+["--processor"]*self.slow if self.engine=="local" else []
 
     def pace(self):
         """Seconds of silence that end a phrase, by the settings. 0: as Freefall thinks best."""
@@ -313,7 +326,7 @@ class Continuous(QObject):
     def sleep(self):
         self.asleep=True
         self.pending=""
-        self.tell("Okay, I am asleep. Say “Freefall, wake up” when you need me.")
+        self.tell(f"Okay, I am asleep. Say “Hey {called.now()}” or “wake up” when you need me.")
         self.status("Asleep")
         self.listen_with("local")       # nobody expects that a sleeping Freefall sends what is said in the room
 
@@ -411,6 +424,7 @@ class Continuous(QObject):
         elif kind=="hearing":
             self.watch.stop()
             self.talking_since,self.quiet_since=time.monotonic(),0.0
+            self.spell()
             self.starts.append((self.talking_since,0 if self.voice.busy else self.talking_since-self.voice.ended))
             if self.asleep:
                 return
@@ -428,6 +442,7 @@ class Continuous(QObject):
                     d.prepare_host()
         elif kind=="quiet":
             self.talking_since,self.quiet_since=0.0,time.monotonic()
+            self.spell()
             self.watch.start()          # a worker that hangs never says what it heard
         elif kind=="nothing":
             d.journal.noise("a voice or a sound, and no words in it")
@@ -460,10 +475,10 @@ class Continuous(QObject):
             d.journal.noise("words, but much quieter than the user")
             d.plan.heed(False)
             self.rest()
-            d.pill.flash("Too quiet. Say “Freefall” first")
+            d.pill.flash(f"Too quiet. Say “{called.now()}” first")
             now=time.monotonic()
             if now-self.faint<12:
-                self.tell("I hear you only faintly. Please start with “Freefall”.")
+                self.tell(f"I hear you only faintly. Please start with “{called.now()}”.")
                 now=0.0
             self.faint=now
         elif kind=="usage":
@@ -483,8 +498,9 @@ class Continuous(QObject):
             if not self.voice.said and not self.asleep and not (d.private and d.private.on):
                 d.pill.say(self.fit(text),"hearing")
                 if not self.first:
-                    d.plan.begin(text,paused=event.get("paused") is True)
-                    d.writer.partial(text,event.get("paused") is True)
+                    said=called.plain(text)
+                    d.plan.begin(said,paused=event.get("paused") is True)
+                    d.writer.partial(said,event.get("paused") is True)
         elif kind=="final" and text:
             self.failures=self.late=0
             self.unheard.clear()
@@ -492,10 +508,11 @@ class Continuous(QObject):
                 self.unheard_told=0.0
             self.quiet_since=0.0
             self.watch.stop()
+            self.letters=str(event.get("letters") or "")
             try:
                 self.heard(text)
             finally:
-                self.began=0.0
+                self.began,self.letters=0.0,""
                 d.plan.heed(False)
                 d.writer.settle()
 
@@ -523,10 +540,14 @@ class Continuous(QObject):
             if not text:
                 d.plan.advance()
                 return
+        shown,text=text,called.plain(text)     # “Hey Ada, …” is “Freefall, …” from here on
+        if shown!=text:
+            d.journal.write("CALLED",shown)
         if bare(text)=="emergency stop":       # asleep, in private mode, without a plan: it always works
             d.mine(text) or d.plan.hear(text,spoken=True)
             return
         if self.asleep:
+            shown=text
             rest=own.called(text)
             if rest is None:
                 if bare(text) in STOP and (d.task or d.plan.busy):
@@ -538,11 +559,11 @@ class Continuous(QObject):
                 return
             text=rest
         if d.private and d.private.on:
-            d.private.take(text)        # a password or a code: neither shown nor kept nor sent
+            d.private.take(self.letters or text)        # a password or a code: neither shown nor kept nor sent
             return
         self.voice.hush()               # the user talks: be quiet
         d.handsfree.panel.linger()
-        d.pill.say(self.fit(text),"working")
+        d.pill.say(self.fit(shown),"working")
         if self.first:
             if d.mine(text) or d.setup.hear(text) or self.first:
                 return

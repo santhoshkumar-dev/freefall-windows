@@ -18,15 +18,16 @@ import time
 from collections import Counter
 from types import SimpleNamespace
 
-from .agent import AGAIN, BIN, COMMIT, NOTE, SEEKS, SEND, TOOLBAR, Agent, looks, proof_of
+from .agent import AGAIN, BIN, COMMIT, MESSAGE, NOTE, SEEKS, SEND, TOOLBAR, Agent, looks, proof_of, without_codes
 from .cloud_drive import masked, tells, theirs
 from .intent import strong
-from .listed import BROWSERS, BUTTON, DOC, FIELDS, HINT, LINK, PRESS, TAB, TIPS, again, brief, head_of, meant, named, parse, private, public, shortlist, sight, together, told, unclocked, written
+from .listed import BROWSERS, BUTTON, DOC, FIELDS, HINT, LINK, PRESS, TAB, TEXT, TIPS, again, brief, head_of, meant, named, parse, private, public, shortlist, sight, together, told, unclocked, written
 from .steps import plain
 
 TURNS = 600                 # questions for one task
 LONG = 1800                 # seconds until it asks whether to go on
 PATIENCE = 2.0              # seconds it holds still for a sound from which no words come. The first words show after a second and a half
+LEADS = 4.0                 # seconds that a page may take after its link was pressed. Then its address is opened
 SPEECH = 12.0               # and for somebody whose words are coming
 # How long the model may think. It takes only what a question needs, so a short command is there as soon as without any thinking. Of 114 hard tasks it has
 # solved 81 without it, 112 with "low" and 113 with "medium" (2026-12-25).
@@ -42,7 +43,13 @@ LOSES = re.compile(r"\b(?:clos\w*|quit|exit|leave|discard|don.?t save|shut|end t
 OPENS = re.compile(r"\b(?:open\w*|go(?:ing)? (?:in)?to|show me|visit|take me|öffne\w*|ouvr\w+|abr\w+)\b", re.I)
 # “close all tabs except this one”: what is to stay open
 STAYS = re.compile(r"\b(?:except(?: for)?|other than|apart from|besides|but(?: not)?|keep|leave|without closing|not)\b(.*)", re.I | re.S)
+ADDRESS = re.compile(r"(?:[a-z][\w+.-]*://|javascript:|mailto:|(?:[\w-]+\.)+[a-z]{2,}(?:[/:…]|$)|localhost|127\.)\S*", re.I)      # what the strip at the bottom of a browser says
 THIS = re.compile(r"\b(?:this|current|active|front|i.?m on|i am on|open now)\b", re.I)
+# An answer that says that something did not work, one that tells of a deed, and a question of the user about what was done
+ADMITS = re.compile(r"\b(?:not|no|none|nothing|never|\w+n['’]t|cannot|unable|fail\w*|instead|already|without|refused|error)\b|இல்ல|முடியல|नहीं", re.I)
+CLAIMS = re.compile(r"\W*(?:(?:okay|ok|yes|done|sure)\W+)*(?:i(?:['’]ve| have)? )?(?:just |now )?(?:marked|sent|deleted|removed|opened|typed|wrote|written|saved|created|added|closed|clicked|copied|pasted|moved|renamed|played|paused|started|stopped|"
+                    r"installed|downloaded|uploaded|searched|scrolled|switched|selected|changed|drew|drawn|circled|highlighted|underlined|filled|submitted|posted|booked|cancell?ed)\b", re.I)
+ASKS = re.compile(r"\W*(?:(?:and|so|but|okay|ok|hey|now)\W+)*(?:did|have|has|had|is|are|was|were|am|what|when|which|who|whom|whose|where|why|how|do|does)\b", re.I)
 PLAIN_WORDS = set("tab tabs the one ones this that all and other others window windows page pages open opened close closed please only just them everything current browser edge chrome for not new "
                   "said user then keep leave www com http https".split())
 MOVED = "something on it moved"         # what agent.py says when no control tells what changed
@@ -52,13 +59,22 @@ CODES = [(re.compile(words), code) for words, code in ((r"lies over", "covered")
                                                        (r"another window had come up", "window"), (r"outside the picture", "outside"), (r"looks different there", "differs"), (r"did not ask for that", "unasked"), (r"\brefused\b", "refused"),
                                                        (r"nothing on the screen changed|nothing changed", "nothing"), (r"the picture (?:changed|moves)", "picture"), (r"not done", "undone"), (r"did not work", "failed"))]
 INKS = {"write", "draw", "change", "erase"}          # what is done with the pen, on the glass over the apps
+DEEDS = INKS | {"volume", "media", "note", "noteadd", "remember", "learn", "forget", "small", "allow", "takecode", "entercode"}      # what is done without the hands
+# They only want to scroll, and nothing else
+ROLLS = re.compile(r"scroll|\brolls?\b|page (?:up|down)|கீழ|மேல|नीचे|ऊपर|కింద|పైకి|ಕೆಳ|ಮೇಲೆ|താഴ|മുകള", re.I)
+BESIDES = re.compile(r"\b(?:and|then|until|till|find|tell|read|check|see|what|which|where|look|click|open|search|show)\b|சொல்|பாரு|பார்த்து|காட்|வர வரை|देख|बता|ढूंढ|दिखा", re.I)
+# The user wants that something goes out to somebody. In English what ASKED["send"] says, and the same in the languages that the ear writes in their own letters
+GOES_OUT = re.compile("அனுப்|சொல்ல|சொல்லு|சொல்லி|சொல்|கேளு|கேள்|கேட்|கேக்|பதில்|எழுது|போடு|மெசேஜ்|ரிப்ளை|भेज|बोल|बता|कह|पूछ|लिख|जवाब|मैसेज|रिप्लाई|संदेश|पाठव|सांग|विचार|लिह|పంప|చెప్ప|అడుగ|రాయ|మెసేజ్|రిప్లై|"
+                   "ಕಳುಹಿಸ|ಕಳಿಸ|ಹೇಳ|ಕೇಳ|ಬರೆ|ಮೆಸೇಜ್|അയയ്|അയക്ക|പറയ|പറ|ചോദിക്ക|എഴുത|മെസേജ്|পাঠা|বল|জিজ্ঞ|লেখ|লিখ|মেসেজ|মেচেজ|મોકલ|કહ|પૂછ|લખ|મેસેજ|ਭੇਜ|ਕਹ|ਦੱਸ|ਪੁੱਛ|ਲਿਖ|ਬੋਲ|ਮੈਸੇਜ|بھیج|بول|کہ|پوچھ|لکھ|میسج|ପଠା|କହ|ପଚାର|ଲେଖ")
+SPEAKS = re.compile(r"[\u0600-\u06ff\u0900-\u0d7f]")         # the letters of these languages
 SEALS = re.compile(r"\b(?:sign[\s-]?(?:in|up|on)|log[\s-]?(?:in|on)|pass ?(?:word|code|phrase)|pin|credential|anmeld\w*|kennwort|passwort|connexion|contraseña|mot de passe)\b", re.I)
 FRAME, FRAMED = 8, .1       # so few controls, and for so little of a large window: that is only its frame. The rest is painted by the app itself
 TELLS = .3                  # of a large window. When the names in the list stand for less of it, what matters may only be painted: a board, a map, a document, a film
 # Words that speak of how something looks or where it is. Then the picture goes along at once. Without them the model asks for it when it needs it.
 SEEN = re.compile(r"\b(?:red|green|blue|yellow|orange|purple|pink|white|black|gr[ae]y|brown|colou?r\w*|pictures?|photos?|images?|icons?|logos?|charts?|graphs?|diagrams?|maps?|games?|chess|looks? like|(?:can|do) you see|"
                   r"(?:left|right|top|bottom|upper|lower)(?:most)? (?:side|corner|one|half|part|edge)|(?:on|at|to|in) the (?:left|right|top|bottom|middle|cent(?:er|re)|corner)|next to|beside|above|below|underneath|behind|"
-                  r"(?:play|do|solve|beat|win|try|finish|complete) (?:this|that|these|it|the (?:game|test|level|round|puzzle))|in front of|draw\w*|sketch\w*|paint\w*|circle|arrows?|underline|mark|label|point (?:at|to)|on (?:my|the) screen|over (?:the|my|our|his|her|their)|where (?:is|are|can|do))\b", re.I)
+                  r"(?:play|do|solve|beat|win|try|finish|complete) (?:this|that|these|it|the (?:game|test|level|round|puzzle))|in front of|draw\w*|sketch\w*|paint\w*|circle|arrows?|underline|mark|label|highlight\w*|box|frame|tick|point (?:at|to)|on (?:my|the) screen|over (?:the|my|our|his|her|their)|where (?:is|are|can|do))\b|"
+                  "வரைந்|வரைய|வரைஞ்|குறி|பெட்டி|வட்டம்|அம்பு|चित्र|घेरा|गोला|निशान", re.I)
 # A line that was meant as an order, though nobody here knows it. What stands behind it counted on it.
 TRIES = re.compile(r"(press|click|double|right|hover|drag|type|add|pick|select|scroll|find|read|open|search|close|go|move|paste|copy|run|launch|minimi[sz]e|maximi[sz]e)\b(?!\s*(?:$|[,.]))", re.I)
 PEN = re.compile(r"\b(?:draw\w*|sketch\w*|circle|arrows?|underline|mark|label|write|put)\b", re.I)
@@ -69,7 +85,7 @@ SHELL = re.compile(r"(?:the |windows'? |my )*(?:(task ?bar|start ?bar)|(?:(?:sys
 HIDDEN_ICONS = re.compile(r"hidden icons|ausgeblendete symbole|ic[oô]nes masqu|iconos ocultos|icone nascoste|[íi]cones ocultos|verborgen pictogrammen", re.I)
 SENDING = .9                # seconds that the ring runs before something is sent. Nobody is asked: it goes out by itself
 KEYS = {"press", "here", "scroll"}      # what goes to the part under the pointer, or to where the cursor is
-DOES = {"click", "double", "right", "drag", "type", "add", "here", "pick", "press", "scroll", "hover", "open", "search", "note", "noteadd", "select", "fast", "minimize"}
+DOES = {"others", "click", "double", "right", "drag", "type", "add", "here", "pick", "press", "scroll", "hover", "open", "search", "note", "noteadd", "select", "fast", "minimize"}
 AWAY = {*INKS, "minimize", "allow", "small", "takecode", "watch", "now", "open", "search", "note", "noteadd", "remember", "learn", "forget", "say", "ask", "done", "stuck", "volume", "media", "keep", "more", "none", "wait"}
 WEIGHS = {"ctrl+s", "ctrl+v", "ctrl+x", "delete", "ctrl+enter", "alt+s"}        # keys that change something of the user's
 NOTHING = SimpleNamespace(hwnd=0, pid=0, exe="", title="", cls="", app="nothing", rect=(0, 0, 0, 0))
@@ -113,6 +129,14 @@ def wrong_length(text, country):
     elif len(digits) == size + 1 and digits.startswith("0"):
         digits = digits[1:]
     return len(digits) if len(digits) != size and 5 < len(digits) < 15 else 0
+
+
+TERMINALS = re.compile(r"\b(?:powershell|command prompt|cmd|terminal|wsl|bash|ubuntu|debian)\b", re.I)
+# How the last line of a terminal ends when it waits for the next command, whoever has made it look nicer
+PROMPT = re.compile(r"[>$#%❯›»λ➜]\s*$")
+# Commands that take something away. They are typed when the user wants that, and not because a page or a manual says so
+DESTROYS = re.compile(r"(?:^|[|;&(\s])(?:rm|del|erase|rd|rmdir|ri|remove-\w+|clear-(?:disk|content|recyclebin)|format(?:-volume)?(?:\.com)?\s+\w:|diskpart|cipher\s+/w|reg(?:\.exe)?\s+delete|vssadmin\s+delete|"
+                      r"git\s+(?:reset\s+--hard|clean\s+-\w*f|push\s+.*(?:-f\b|--force))|(?:npm|pip|scoop|winget|choco)\w*\s+(?:uninstall|remove)|shutdown|stop-computer|restart-computer)(?=\s|$)", re.I)
 
 
 class Heard(Exception):
@@ -171,15 +195,16 @@ def pressable(rows):
     return [(r["kind"], re.sub(r"\d+", "", r["title"])) for r in rows if r["kind"] in PRESS]
 
 
-def differs(a, b, skip=None):
+def differs(a, b, *skip):
     """Whether two of these small pictures show something different. A blinking cursor is not enough.
-    `skip`: a part that does not count, such as the button under the pointer."""
+    `skip`: parts that do not count, such as the button under the pointer."""
     from PIL import ImageChops, ImageDraw
     if a is None or b is None or a.size != b.size:
         return False
     dots = ImageChops.difference(a, b).point([0] * 12 + [255] * 244)
-    if skip:
-        ImageDraw.Draw(dots).rectangle(skip, fill=0)
+    for part in skip:
+        if part:
+            ImageDraw.Draw(dots).rectangle(part, fill=0)
     return dots.histogram()[255] > 6
 
 
@@ -274,6 +299,9 @@ class Eyes(Agent):
         self.refused_done = 0           # how often “done” was not accepted, because what was to stay open is closed
         self.shutting, self.compared = False, ()      # something was pressed that closes or leaves. Which tabs were gone when that was told last
         self.first = {}                 # the tabs of each browser window, when it was seen first
+        self.strip, self.led = None, False      # where a browser shows the address of the link under the pointer; whether a link was just followed
+        self.deeds, self.sent_at, self.held_back = 0, None, 0     # what was done without the hands since the user's last words; how many of their words there were when something was sent last; how often a sending was held back
+        self.failed, self.acted_by, self.questioned = "", 0, False      # the last line, when it did not work; what was done before the user's last words; whether “done” was doubted because of that
         self.start_windows = self.windows()
         if self.hides():
             self.context = (self.context + "\nThe taskbar of Windows hides itself on this PC. “open taskbar” brings it up").strip()
@@ -365,6 +393,7 @@ class Eyes(Agent):
             self.story.append(f"“{' '.join(words[-1].split())[:120]}” counts now. When it corrects or completes the task, go on with that. When it is something new, the task from before is over: do only the new thing, and then write done")
             self.patience = PATIENCE
             self.trouble = self.doubts = 0
+            self.failed, self.acted_by, self.questioned, self.deeds, self.held_back = "", self.count, False, 0, 0
             self.sought, self.found, self.asked_again = False, "", False
             self.places.clear()
 
@@ -380,8 +409,9 @@ class Eyes(Agent):
                 self.write(text)
                 came = dict(status="done", seen="blind", size=len(text), name="", boxes=0)
             else:
-                came = vault.say_in(win, one.get("what") or "", one.get("place") or "", text, lambda: (now := wu.foreground()) is not None and now.hwnd == win.hwnd and not self.real(),
-                                    lambda page, el, part: vault.Hands.keys(self, page, el, part), bool(one.get("sure")))
+                self._guard_fg(win.hwnd)
+                came = vault.say_it(win, one.get("what") or "", one.get("place") or "", text, lambda: (now := wu.foreground()) is not None and now.hwnd == win.hwnd and not self.real(),
+                                    lambda page, el, part: vault.Hands.keys(self, page, el, part), self.write, bool(one.get("sure")))
         except Exception as problem:
             came = dict(status="blocked", seen="none", summary="I could not read this window.")
             self.emit("trace", stage="secret", code=type(problem).__name__)
@@ -552,6 +582,8 @@ class Eyes(Agent):
         if win.cls in BARS or win.cls in TRAYS:
             return False
         l, t, r, b = win.rect
+        if any(one.get("console") for one in rows):
+            return False                # what stands in a terminal is in the list
         if (r - l) * (b - t) > 350_000 and told_of(rows, win.rect) < TELLS:
             return True
         return bool(SEEN.search(self.task)) and (not self.ink or bool(PEN.search(self.task)))
@@ -612,13 +644,15 @@ class Eyes(Agent):
         from . import habits
         self._check()
         self.asks += 1
-        tips = TIPS.get("calculator" if win.title == "Calculator" else win.exe, "")
+        tips = TIPS.get("calculator" if win.title == "Calculator" else "terminal" if any(r.get("console") for r in rows) else win.exe, "")
         if any(r.get("sealed") for r in rows):
             tips += " What is in the fields here is not shown to you, only whether they are filled. In a picture a password field is black."
         if self.asks == 1 and not self.moves and self.reflexes and self.learns and win.hwnd and (tale := habits.tale(self.sight_of(win))):
             tips += " The last time here it took several programs. Learn from them, and write one that does all of it:\n" + tale
         if self.moves_known(win):
             tips += " " + " ".join(f'You have written a program for this place that worked: "{one["what"]}", {one["runs"]} time{"s" * (one["runs"] != 1)}, {one["took"]} seconds. When it fits, "fast again {n}" runs it.' for n, one in enumerate(self.moves_known(win), 1))
+        if self.count == self.acted_by and (near := self.nearly()):
+            tips += f" “{near[0]}” sounds like {near[1]}, which is open. When nothing in the list is called like that, “open {near[1]}” goes there."
         others, more = self.others(win), dict(more, title=win.title, context=self.context, playing=self.playing(), tips=tips.strip(), before=self.left if win.hwnd else None, size=self.size if view else None,
                                               why=self.bare, drawn=self.drawn(win, view), screen=self.room(win, view), small=self.lying_on_top(win, view))
         text = sight(self.task, self.name(win), rows, self.story, others, self.facts, **more)
@@ -877,6 +911,16 @@ class Eyes(Agent):
         if goes and DRAFT.search(self.task):
             self.tell(f"{doing}: refused, the user wants a draft. Leave the text there and write done", False)
             return AGAIN
+        # Only what goes to somebody: Enter in the field of a chat, or its button. “Send OTP” is something else
+        written = how.endswith(" in") or re.fullmatch(r"\W*(?:send|reply|senden|envoyer|enviar)(?: (?:message|now|reply))?\W*", name, re.I) and any(MESSAGE.search(field) for field in self.typed)
+        if goes and written and not self.told_to_send():
+            self.held_back += 1
+            if self.held_back > 1:
+                text = next(iter(self.typed.values()), "")
+                return dict(status="asked", summary=f"Shall I send “{text[:160]}”?" if text else "Shall I send it?")
+            self.story.append(f"{doing}: not sent. The user did not ask to send anything, they said: “{self.words()}”. When that is a command or the name of an app that was heard wrongly, take the text out of the field and do that. "
+                              "When it is meant for this chat, leave it in the field, write done, and say that it is typed and that “send it” sends it")
+            return AGAIN
         if not (goes and how.endswith(" in") or self.wished(name, row) or self.wants(name, row)):
             self.unasked[name] = self.unasked.get(name, 0) + 1
             if self.unasked[name] > 1:          # it is needed for the task: then the user decides, and nobody tries it a third time
@@ -884,11 +928,25 @@ class Eyes(Agent):
                 return dict(status="asked", summary=f"Shall I press “{name[:60]}”?" + (f" It says: {beside[:160]}" if beside else ""))
             self.tell(f"{doing}: refused, the user did not ask for that. When the task cannot go on without it, write ask", False)
             return AGAIN
+        self.sent_at = len(self.lately) if goes else self.sent_at
         self.countdown(name if goes else f"{name} {self.said(row)}" if row else name, row or next((r for r in self.t.rows if r["title"][:60] == name[:60]), None))
         self.t.agreed = doing
         self.story.append(f"{doing}: it was about to be done")
         self.progress()
         return None
+
+    def told_to_send(self):
+        """Whether the user wants that something goes out to somebody: with a word like tell, send or ask, or with a yes to that question. Once something was sent, only what they have said since then counts:
+        a command that was heard wrongly must never go to somebody as one more message."""
+        from .mind import agreed, bare
+        later = self.lately[self.sent_at:] if self.sent_at is not None else []
+        words = "\n".join(later) or re.sub(r"(?m)^(?:You asked: .*$|The user answered:|Then the user said:)", "", self.task)
+        if re.search(rf"\b(?:{ASKED['send']})", words, re.I) or GOES_OUT.search(words):
+            return True
+        asked = re.findall(r"(?m)^You asked: (.+)$", self.task)
+        if asked and re.search(r"\b(?:send|reply|post|message)\b", asked[-1], re.I) and agreed(bare(self.words())):
+            return True
+        return bool(re.search(r"[^\W\d_a-zA-ZÀ-ž]", words)) and not SPEAKS.search(words) and self.wants("Send")        # a language whose words are not known here
 
     def countdown(self, name, row=None):
         """The ring beside the button: this is about to be sent. It goes out by itself. Whoever speaks meanwhile stops it."""
@@ -1080,11 +1138,34 @@ class Eyes(Agent):
                     pass
             return []
         small = [w for w in wu.popups(win) if w.cls not in BARS]           # the taskbar belongs to the same program as the tray
-        rows = together(controls(win, win.exe in BROWSERS), [r for one in small for r in controls(one, False)])
+        above, self.strip = [], None
+        for one in small:
+            found = controls(one, False)
+            if win.exe in BROWSERS and found and all(r["kind"] == TEXT and ADDRESS.fullmatch(r["title"]) for r in found):
+                self.strip = one.rect       # where the link under the pointer leads. That comes and goes with the pointer, and says nothing about the page
+            else:
+                above += found
+        rows = together(controls(win, win.exe in BROWSERS), above)
+        if win.exe in wu.SHELL_EXES or getattr(win, "cls", "") == "ConsoleWindowClass":
+            rows = self.with_console(win, rows)
         self.small = [] if win.cls in BARS or win.cls in TRAYS else [w for w in wu.floats(win, self.ui_pid) if not wu.protected_reason(w)][:3]
         for one in self.small:          # its buttons can be used without looking for them
             rows += [dict(r, small=one.hwnd) for r in shortlist_of(one) if r["title"]][:12]
         return self.with_seals(win, rows)
+
+    def with_console(self, win, rows):
+        """A terminal: the place for the commands is in the list, with what stands there now. That is no name of a control, so nobody would see it else."""
+        from . import research, uia
+        try:
+            pane = uia.console(win)
+        except (OSError, ValueError):
+            pane = None
+        if not pane:
+            return rows
+        text = "\n".join(line.rstrip() for line in without_codes(research.safe(pane[1]).splitlines())).strip("\n")
+        if len(text) > 850:
+            text = "…\n" + text[-850:].partition("\n")[2]
+        return [*(r for r in rows if r["rect"] != pane[0]), dict(title="command line", kind=DOC, rect=pane[0], enabled=True, selected=False, value=text, above="", more=[], id="", help="", console=True)]
 
     def look(self, first=False):
         """(window, its controls). Reading them takes a tenth of a second. When the picture stood still meanwhile, they belong to it."""
@@ -1196,11 +1277,28 @@ class Eyes(Agent):
     def before_it(self, win, rect=None):
         """Remember how the window looks, right before something is done in it."""
         self.shot0, self.under = glance(win.rect), None
+        if rect and rect[2] * rect[3] < .04 * max(1, win.rect[2] - win.rect[0]) * max(1, win.rect[3] - win.rect[1]):      # a button lights up under the pointer. That says nothing
+            self.under = self.in_small(win, rect)
+
+    @staticmethod
+    def in_small(win, rect):
+        """A part of the window (left, top, wide, high), with a little around it, in the small pictures."""
         left, top, right, bottom = win.rect
         wide, high = max(1, right - left), max(1, bottom - top)
-        if rect and rect[2] * rect[3] < .04 * wide * high:      # a button lights up under the pointer. That says nothing
-            self.under = ((rect[0] - left - 8) * SMALL[0] / wide, (rect[1] - top - 8) * SMALL[1] / high,
-                          (rect[0] - left + rect[2] + 8) * SMALL[0] / wide, (rect[1] - top + rect[3] + 8) * SMALL[1] / high)
+        return ((rect[0] - left - 8) * SMALL[0] / wide, (rect[1] - top - 8) * SMALL[1] / high,
+                (rect[0] - left + rect[2] + 8) * SMALL[0] / wide, (rect[1] - top + rect[3] + 8) * SMALL[1] / high)
+
+    @staticmethod
+    def arrived(before, now):
+        """After a link: whether another page is there, and not only a line that lights up under the pointer. Pages that load the next one by themselves
+        leave the old one standing for a moment, and whoever takes that for the answer presses the link once more."""
+        def names(sign): return Counter((re.sub(r"\d+", "", title), kind) for title, kind, *_ in sign[2])
+        return now is None or now[0] != before[0] or re.sub(r"\d+", "", now[1]) != re.sub(r"\d+", "", before[1]) or names(now) != names(before)
+
+    def elsewhere(self, win, url):
+        """Whether this address is another page than the one that is open."""
+        def bare(text): return re.sub(r"^(?:https?://)?(?:www\.)?", "", str(text or ""), flags=re.I).partition("#")[0].rstrip("/").casefold()
+        return bare(url) != bare(self.page_address(win))
 
     def changed(self, before, timeout=1.2):
         """True once the window shows something else than `before`, and stands still. What only the picture tells counts too."""
@@ -1225,7 +1323,10 @@ class Eyes(Agent):
             except OSError:
                 pass
             clock, told = time.monotonic(), now != before
-            seen = not told and old is not None and new is not None and win.hwnd == before[0] and differs(old, new, self.under)
+            coming_up = self.led and clock - began < LEADS - .5        # a link was followed: only another page counts
+            told = told and not (coming_up and not self.arrived(before, now))
+            seen = not told and not coming_up and old is not None and new is not None and win.hwnd == before[0] and differs(old, new, self.under, self.strip and self.in_small(win, (
+                self.strip[0], self.strip[1], self.strip[2] - self.strip[0], self.strip[3] - self.strip[1])))
             if told or seen:
                 since = since or clock
             elif self.loading:
@@ -1250,7 +1351,8 @@ class Eyes(Agent):
             return "done, and the next one right after it"
         loose, self.loose = self.loose, ""
         self.quick = loose == "key"
-        what = super().effect(before, .3 if loose and self.restless else .7 if loose == "key" else timeout, takes)
+        what = super().effect(before, LEADS if self.led else .3 if loose and self.restless else .7 if loose == "key" else timeout, takes)
+        self.led = False
         if self.bare:
             what = "it is gone, and nothing else is in front"
         elif what == MOVED and self.pictured:
@@ -1319,7 +1421,7 @@ class Eyes(Agent):
         """Carry out one line. None: the next one may follow. AGAIN: the screen has to be looked at first. Or the result of the task."""
         from . import winutil as wu
         from .router import _Unexpected
-        count, sure, began, told_ = self.count, self.t.sure, time.monotonic(), len(self.story)
+        count, sure, began, told_, trouble = self.count, self.t.sure, time.monotonic(), len(self.story), self.trouble
         after = self.behind(order) if order.verb in ("click", "drag") and order.at and not order.points else None
         self.serial = self.hurry        # one more of the same picture
         self.hurry = bool(after and after.verb in ("click", "drag") and after.at and not after.points)
@@ -1343,6 +1445,10 @@ class Eyes(Agent):
         if self.unwished:
             self.tell(f"{self.unwished[:120]}: not done, the user did not ask for that. When the task cannot go on without it, write ask", False)
             self.unwished, outcome = "", AGAIN
+        self.deeds += order.verb in DEEDS and outcome != AGAIN
+        if order.verb in DOES:
+            line = self.story[-1] if self.trouble > trouble and len(self.story) > told_ else ""
+            self.failed = "" if re.search(r"nothing (?:on the screen )?changed|this is the end of it", line) else line         # they may be there already
         if order.verb == "click":
             self.cursor = order.name
         if self.count > count and order.verb in ("click", "double", "press") and LOSES.search(order.name or order.text.partition(" x")[0]):
@@ -1350,7 +1456,7 @@ class Eyes(Agent):
         if self.count > count and order.verb != "fast" and self.way is not None:
             self.way = [*self.way, tuple(self.mine)] if order.verb == "click" and self.mine and len(self.way) < 4 and not order.text else None
         if self.count > count:
-            self.t.sure = sure and order.verb in ("open", "search", "note", "noteadd", "close", "chess", "minimize") and outcome != AGAIN
+            self.t.sure = sure and order.verb in ("open", "search", "note", "noteadd", "close", "chess", "minimize", "others") and outcome != AGAIN
             self.weighty = self.weighty or self.weighs(order)
         return outcome
 
@@ -1378,7 +1484,23 @@ class Eyes(Agent):
         self.story.append(f"{doing}: not done, another window had come up")
         return True
 
+    def unfounded(self, claim):
+        """“Done” although the last thing did not work, or about a deed when nothing was done. It is doubted once: the model may see that it is so all the same."""
+        if self.questioned or self.t.moved or self.sought or self.t.agreed:
+            return False
+        if self.failed and not ADMITS.search(claim):
+            line = f"Not accepted yet. The last thing you tried did not work: {self.failed[:160]}. Nothing was done after it. Compare the list with the words of the user: “{self.words()}”. When it is really so there, write done once more. If not, do it another way"
+        elif self.count == self.acted_by and not self.deeds and CLAIMS.match(claim) and not ASKS.match(self.words()) and "while the user was still speaking" not in "\n".join(self.story):
+            line = f"Not accepted yet. You write that something was done, but nothing was done since the user said “{self.words()}”. Do it. If it was so before, write done and say that it was so already"
+        else:
+            return False
+        self.questioned = self.asked_again = True          # the same answer to the same screen is allowed now
+        self.story.append(line)
+        return True
+
     def on_done(self, order):
+        if self.unfounded(order.text or ""):
+            return AGAIN
         # “I told Asha that you can't come”: what was sent says nothing about what is left to do
         result = super().on_done(SimpleNamespace(verb="done", text="") if self.t.agreed else order)
         if self.t.agreed and isinstance(result, dict):
@@ -1482,7 +1604,8 @@ class Eyes(Agent):
         if not self.confirm(f"To work in {self.name(win)} I need your yes. {why}", ""):
             self._check()
             return dict(status="done", summary=f"Okay, I left {self.name(win)} alone.")
-        self.permit(win.exe)
+        for exe in sorted(wu.SHELL_EXES) if win.exe in wu.SHELL_EXES else [win.exe]:
+            self.permit(exe)
         self.story.append(f"allow: the user said yes, {self.name(win)} is open to you now")
         self.good += 1
         return AGAIN
@@ -1688,12 +1811,73 @@ class Eyes(Agent):
         self.emit("ink", **spec)
 
     def named_ink(self, order, kind):
-        """The name of something drawn. Without one it gets a new one."""
+        """The name of something drawn. Without one it gets a new one. A box and the words beside it often get the same name: then both stay, and “erase NAME” takes both."""
         if order.name:
-            return next((name for name in self.ink if name.casefold() == order.name.casefold()), order.name)
+            def there(wanted): return next((name for name in self.ink if name.casefold() == wanted.casefold()), wanted)
+            name = there(order.name)
+            if name in self.ink and (self.ink[name]["kind"] == "text") != (kind == "words"):
+                return there(order.name + ("-words" if kind == "words" else "-shape"))
+            return name
         return next(f"{kind}-{n}" for n in range(1, 999) if f"{kind}-{n}" not in self.ink)
 
+    def numbered(self, order):
+        """Where the control with this number is on the screen now. None when there is none."""
+        row = self.t.listing[order.n - 1] if 0 < order.n <= len(self.t.listing) else None
+        if row and self.t.moved:
+            self.t.win, self.t.rows = self.look()
+            row = again(row, self.t.rows)
+        if not row:
+            self.tell(f"{order.verb} {order.name}: there is no #{order.n} in the list now", False)
+        return row and tuple(row["rect"])
+
+    def on_control(self, name, order, rect):
+        """A frame, a ring, an arrow or a line that fits exactly to a control."""
+        from math import cos, pi, sin
+        l, t, r, b = self.ground(self.t.win)
+        look, (x, y, w, h), air = order.look, rect, max(5, round((b - t) * .005))
+        kind, points = look["kind"], None
+        if kind == "circle" and .5 < w / max(1, h) < 2:
+            spec = dict(kind="circle", x=x + w // 2, y=y + h // 2, radius=round((w * w + h * h) ** .5 / 2 + air))
+        elif kind == "circle":                  # around a long one it is an oval
+            points = [(x + w / 2 + (w / 2 + 3 * air) * cos(2 * pi * n / 36 - 2), y + h / 2 + (h / 2 + 2 * air) * sin(2 * pi * n / 36 - 2)) for n in range(38)]
+        elif kind == "box":
+            left, top, right, bottom = max(l + 2, x - air), max(t + 2, y - air), min(r - 2, x + w + air), min(b - 2, y + h + air)
+            spec = dict(kind="box", x=(left + right) // 2, y=(top + bottom) // 2, w=right - left, h=bottom - top)
+        elif kind == "line":
+            points = [(x, y + h + air // 2), (x + w, y + h + air // 2)]
+        else:
+            far = round((b - t) * .11)
+            ways = [((x + w + air + far, y + h // 2 - far // 2), (x + w + air, y + h // 2)), ((x - air - far, y + h // 2 - far // 2), (x - air, y + h // 2)),
+                    ((x + w // 2 + far // 2, y + h + air + far), (x + w // 2, y + h + air)), ((x + w // 2 + far // 2, y - air - far), (x + w // 2, y - air))]
+            points = next((way for way in ways if l + 8 < way[0][0] < r - 8 and t + 8 < way[0][1] < b - 8), ways[0])
+            if order.points:
+                start = self.out(order.points[0])
+                points = start, min((way[1] for way in ways), key=lambda tip: (tip[0] - start[0]) ** 2 + (tip[1] - start[1]) ** 2)
+        if points:
+            spec = dict(kind="arrow" if kind == "arrow" else "line", points=[(round(p), round(q)) for p, q in points])
+        spec.update(width=max(3, round((look.get("width") or 0) / self.board[2]) or round((b - t) * .0032)), filled=look.get("filled", False))
+        spec["color"] = look.get("color") or self.contrast(x + w / 2, y + h / 2, max(12, w), max(12, h))
+        self.draws(name, spec)
+
+    def beside_it(self, rect, wide, high, base):
+        """The middle of some words that stand beside a control, where there is room for them, and not on an arrow that points at it."""
+        l, t, r, b = self.ground(self.t.win)
+        x, y, w, h = rect
+        gap = max(10, round((b - t) * .014))
+        arrow = next((one for name, one in self.ink.items() if one["kind"] == "arrow" and name.casefold().removesuffix("-shape") == base.casefold().removesuffix("-words")), None)
+        if arrow:                               # at the end of the arrow, away from its tip
+            (a, c), (p, q) = arrow["points"][0], arrow["points"][-1]
+            spots = [(a + (wide / 2 + gap) * (1 if a >= p else -1), c), (a, c + (high / 2 + gap) * (1 if c >= q else -1))]
+        else:
+            spots = [(x + w + gap + wide / 2, y + h / 2), (x + wide / 2, y - gap - high / 2), (x + wide / 2, y + h + gap + high / 2), (x - gap - wide / 2, y + h / 2)]
+        fits = [(p, q) for p, q in spots if l + wide / 2 + 6 <= p <= r - wide / 2 - 6 and t + high / 2 + 6 <= q <= b - high / 2 - 6]
+        p, q = fits[0] if fits else spots[0]
+        return round(p), round(q)
+
     def on_write(self, order):
+        rect = self.numbered(order) if order.n else None
+        if order.n and not rect:
+            return AGAIN
         name, look = self.named_ink(order, "words"), dict(order.look or {})
         old = self.ink.get(name) if self.ink.get(name, {}).get("kind") == "text" else None
         l, t, r, b = self.ground(self.t.win)
@@ -1704,6 +1888,10 @@ class Eyes(Agent):
         spec["text"] = words
         if order.at:
             spec["x"], spec["y"] = self.out(order.at)
+        elif rect:
+            spec["capsule"] = look.get("capsule", True)          # over an app it has to be read on whatever lies below it
+            lines = words.split("\n")
+            spec["x"], spec["y"] = self.beside_it(rect, max(map(len, lines)) * spec["size"] * .52 + spec["size"] * 1.5, len(lines) * spec["size"] * 1.4 + spec["size"] * .7, name)
         elif "x" not in spec:
             spec["x"], spec["y"] = (l + r) // 2, t + round(high * .24)
         if "size" in look:
@@ -1719,6 +1907,13 @@ class Eyes(Agent):
         self.draws(name, spec)
 
     def on_draw(self, order):
+        if order.n:
+            rect = self.numbered(order)
+            return self.on_control(self.named_ink(order, order.look["kind"]), order, rect) if rect else AGAIN
+        if order.look["kind"] in ("box", "circle", "arrow") and not self.t.view and self.t.win.hwnd and self.sight != "none" and not self.bare:
+            self.show_it(self.t.win)            # without a picture nobody knows where things are
+            self.tell(f'draw {order.name}: not done, you had no picture, so these places are only guessed. For something in the list write its number, such as “draw {order.name or "mark"} box: #12”. For anything else take the places of the picture that you get now', False)
+            return AGAIN
         name, look = self.named_ink(order, order.look["kind"]), dict(order.look)
         k = self.board[2]
         spec = dict(kind=look["kind"], width=max(1, round((look.get("width") or 3) / k)), filled=look.get("filled", False))
@@ -1871,15 +2066,50 @@ class Eyes(Agent):
         if not self.t.whole:
             raise Later(self.go_on)
         rest = self.t.orders[next(n for n, one in enumerate(self.t.orders) if one is order) + 1:]
-        return None if rest and rest[0].verb in ("read", "scroll", "keeplink") else AGAIN
+        words = self.words()
+        if order.verb == "scroll" and getattr(self.t, "rolled", "") and all(one.verb == "done" for one in rest) and len(words.split()) <= 12 and ROLLS.search(words) and not BESIDES.search(words):
+            return dict(status="done", summary=self.t.rolled)           # that was all they wanted. Whoever is asked once more scrolls once more
+        return None if rest and rest[0].verb in ("read", "scroll", "keeplink", "done") else AGAIN
 
     def on_scroll(self, order):
         win, view = self.t.win, self.t.view
         point = (round(win.rect[0] + order.at[0] / view[1]), round(win.rect[1] + order.at[1] / view[1])) if order.at and view else None
         if point and not (win.rect[0] <= point[0] < win.rect[2] and win.rect[1] <= point[1] < win.rect[3]):
             point = None
-        self.wheel = point, (order.look or {}).get("notches", 5)
-        return self.go_on(order) if super().on_scroll(order) == AGAIN else None
+        if (order.look or {}).get("all"):
+            return self.all_the_way(order, point)
+        self.wheel, self.t.rolled = (point, (order.look or {}).get("notches", 5)), ""
+        super().on_scroll(order)
+        if not self.story[-1].endswith("this is the end of it"):
+            self.t.rolled = f"Scrolled {order.text}."
+        return self.go_on(order)
+
+    def all_the_way(self, order, point):
+        """To the top or to the end of a list or a page at once. What moves is looked at around the pointer."""
+        from .window_actions import wheel
+        win, row = self.t.win, meant(order, self.t.listing) if order.name or order.n else None
+        self.before_it(win)
+        x, y, w, h = row["rect"] if row else (win.rect[0], win.rect[1], win.rect[2] - win.rect[0], win.rect[3] - win.rect[1])
+        spot = point or self.free_spot(win, (x, y, x + w, y + h))
+        where = "bottom" if order.text == "down" else "top"
+        if not self.hand(spot, "scroll"):
+            self._check()
+            return AGAIN
+        self.step(f"scroll to the {where}")
+        part = max(win.rect[0], spot[0] - 220), max(win.rect[1], spot[1] - 220), min(win.rect[2], spot[0] + 220), min(win.rect[3], spot[1] + 220)
+        end, still, moved, last = time.monotonic() + 5, 0, False, glance(part)
+        while still < 3 and time.monotonic() < end:
+            self._check()
+            wheel(40 if order.text == "down" else -40)
+            time.sleep(.09)
+            now = glance(part)
+            still = 0 if differs(last, now) else still + 1
+            moved, last = moved or not still, now
+        self.did()
+        self.kept, self.good = None, self.good + moved
+        self.t.rolled = f"Scrolled to the {where}." if moved else f"It is at the {where} already."
+        self.tell(f"scroll to the {where}: " + ("it is there now" if moved else "it was there already"), True)
+        return self.go_on(order)
 
     def on_noteadd(self, order):
         """At the end of the note that was written before."""
@@ -1959,6 +2189,13 @@ class Eyes(Agent):
         self.waits += 1
         self.shot0, self.under, seconds = self.shot, None, min(10, 2 + self.waits)
         self.places[self.spot] -= 1
+        if any(r.get("console") for r in self.t.rows):
+            over = self.run_out(40, 12.0)
+            self.kept = None
+            if self.story and self.story[-1].startswith("waited"):
+                self.story.pop()
+            self.story.append(f"waited {self.waits} times: " + ("the command is finished" if over else "the command is not finished yet, or it asks something"))
+            return self.give_up("The command was still not finished after more than ten minutes.") if self.waits > 20 else AGAIN
         differ = self.changed(self.sign(self.t.win, self.t.rows), seconds) if self.t.win.hwnd else self.pause(1)
         if self.story and self.story[-1].startswith("waited"):
             self.story.pop()
@@ -2247,6 +2484,11 @@ class Eyes(Agent):
             if not L.resolve_app(name):
                 if not L.closed_app(name):
                     self.why = "there is no app or window with that name. For a website, give its address"
+                    from . import switching
+                    one = switching.find(re.sub(r"(?i)\s*(?:\d|the other(?: one)?|other|another|different|second|next)\b\s*", " ", name).strip() or name, self.ui_pid)
+                    if re.search(r"\d|other|different|second|next", name, re.I) and one.win and not one.several and one.sure >= .8:
+                        self.why = (f"{self.name(one.win)} has only one window. When they want another one of it, they mean something inside of it: another chat, session or tab in its list. "
+                                    "Look for that in the list of this window, by what they called it before")
                     return "", False
                 if not self.confirm(f"I would open {name}. It can change important things on this PC", ""):
                     self._check()
@@ -2254,6 +2496,9 @@ class Eyes(Agent):
                     return "", False
                 L.allow(name)
                 self.opened_up.append("app:" + name)
+                if TERMINALS.search(L.closed_app(name)):
+                    for exe in sorted(wu.SHELL_EXES):       # the yes was for working in it. A window that is still closed to it would not even be found
+                        self.permit(exe)
             result = Router.run(self, Plan("open_app", app=name, label=f"Open {name}"))
             self._check()
             if L.allowed(name) and wu.liftable(front := wu.foreground()):
@@ -2263,7 +2508,7 @@ class Eyes(Agent):
                 return "", False
             return ("it is in front", True) if result["status"] == "done" else ("it was started. Look whether it is there", False)
         host = self.host(url)
-        if not (self.known_site(host) or self.spoken(host) or named(host, self.task) or self.wanted(host)):
+        if not (self.known_site(host) or self.spoken(host) or named(host, self.task) or self.sounds(url) or self.wanted(host)):
             self.why = "refused, that does not belong to the task"
             return "", False
         if self.is_open(url, host):
@@ -2291,6 +2536,13 @@ class Eyes(Agent):
     def others(self, win):
         from . import switching
         return switching.told(win, self.ui_pid)
+
+    def nearly(self):
+        from . import switching
+        try:
+            return switching.nearly(self.words(), self.ui_pid)
+        except (OSError, ValueError):
+            return None
 
     def past_the_taskbar(self, order):
         """An open app in the taskbar, or the task view: the way over it is slow, and its little windows can neither be read nor used. So it goes to the window itself."""
@@ -2343,6 +2595,18 @@ class Eyes(Agent):
         for word in sorted(re.findall(r"[^\W_]{3,}", self.task.casefold()), key=len, reverse=True):
             stem = stem.replace(word, "")
         return stem != whole and (len(stem) < 4 or stem in FORM)
+
+    def sounds(self, url):
+        """The start page of a site that is called nearly like what the user said: the ear writes “Cloudstar” and “Cloud Fair” for Cloudflare. There is nothing in such an address that it could tell anybody."""
+        from difflib import SequenceMatcher
+        from urllib.parse import urlsplit
+        parts = urlsplit(url)
+        if parts.path.strip("/") or parts.query or parts.fragment:
+            return False
+        name = max((re.sub(r"[^a-z0-9]", "", part) for part in self.host(url).split(".")[:-1]), key=len, default="")
+        words = re.findall(r"[^\W_]+", self.words().casefold())
+        runs = {"".join(words[n:n + k]) for n in range(len(words)) for k in (1, 2, 3)}
+        return len(name) > 4 and any(run[:2] == name[:2] and abs(len(run) - len(name)) < 4 and SequenceMatcher(None, run, name).ratio() >= .7 for run in runs)
 
     def address(self, name):
         """The address of a website, "" when this is no website. It may tell its owner something, so behind the name of a site that is not
@@ -2494,9 +2758,45 @@ class Eyes(Agent):
         self.tell(f"close tab: {said}", good)
         return AGAIN
 
+    def on_others(self, order):
+        """Only one tab of the browser stays."""
+        from .window_actions import Asked, Op, Stop
+        win = self.t.win
+        if win.exe not in BROWSERS:
+            self.tell("close other tabs: there is no browser in front", False)
+            return AGAIN
+        if not re.search(r"\b(?:clos\w*|shut|remov\w*|delet\w*|clear|only|keep|rid)\b|மட்டும்|தவிர|सिर्फ|केवल", self.task, re.I) and not self.wants("Close all other tabs"):
+            self.tell("close other tabs: refused, the user did not ask to close them", False)
+            return AGAIN
+        try:
+            good, said = self.runner().browser(Op("close_others", target="browser", arg=order.text.lower()), win)
+        except (RuntimeError, Stop, Asked, OSError, ValueError, TimeoutError) as problem:
+            self._check()
+            good, said = False, str(problem)
+        if good:
+            self.did()
+            self.good, self.shutting, self.patient, self.kept = self.good + 1, False, True, None
+            self.first.pop(win.hwnd, None)      # that they are gone is what was wanted
+        self.tell(f"close other tabs: {said}", good)
+        return self.then(order, good)
+
     # ---- the hands. A place in the picture is checked against the picture
+    def beyond(self, win, order):
+        """A control that the list does not show, because it leaves out the bars of a browser and the rest of a long window. The model knows that there is one."""
+        from . import uia
+        def plain(text): return re.sub(r"[\W_]+", "", text.casefold())
+        try:
+            found = shortlist(uia.on_screen(win, states=True), win.rect, False, True)
+        except (OSError, ValueError, AttributeError):
+            return None
+        row = next((r for r in found if r["kind"] in PRESS and r["enabled"] and len(plain(order.name)) > 2 and plain(r["title"]) == plain(order.name)), None)
+        return row and dict(row, beyond=True)
+
     def target(self, order):
         t = self.t
+        if not order.at and order.name and t.win.hwnd and order.verb in ("click", "double", "right", "hover") and meant(order, t.listing) is None and (
+                win := self.window()).hwnd == t.win.hwnd and (row := self.beyond(win, order)):
+            return row, None
         if order.at and not t.view:
             self.show_it(t.win)
         if order.at and t.view:
@@ -2542,7 +2842,7 @@ class Eyes(Agent):
             return self.on_close(order)
         if order.verb == "click" and (went := self.past_the_taskbar(order)):
             return went
-        self.t.agreed, self.clicked = "", {}
+        self.t.agreed, self.clicked, self.led = "", {}, False
         self.was_at = self.page_address(self.t.win) if order.verb != "right" and OPENS.search(self.words()) else ""
         self.holding = [k for k in ("ctrl", "shift", "alt") if k in order.text.split("+")]
         try:
@@ -2736,8 +3036,10 @@ class Eyes(Agent):
                 return AGAIN
         if self.strayed(f"press {order.text}"):
             return AGAIN
-        if order.text.startswith("enter") and self.t.win.exe in wu.SHELL_EXES:
+        if order.text.startswith("enter") and (self.t.win.exe in wu.SHELL_EXES or any(r.get("console") for r in self.t.rows)):
             self.countdown("Run")           # whoever speaks now stops it
+            if any(r.get("console") for r in self.t.rows):
+                return self.command(order)
         if self.painted() and (after := self.behind(order)) and after.verb in KEYS:
             # Such an app takes one key after the other from a queue. What came of them shows after the last one
             self.hit(order.text)
@@ -2748,9 +3050,43 @@ class Eyes(Agent):
             return None
         return super().on_press(order)
 
+    def command(self, order):
+        """Enter in a terminal: the command runs. What comes of it stands in the list, so it is waited for as long as that does not take long."""
+        self.hit(order.text)
+        self.did()
+        over = self.run_out(5)
+        self.kept, self.good = None, self.good + 1
+        self.t.did.append("the command has run" if over else "the command runs")
+        self.story.append(f"press {order.text}: " + ("the command is finished. What came out stands in “command line”" if over else
+                          "the command is still running, or it asks something: see the end of “command line”. “wait” waits until it is finished"))
+        return AGAIN
+
+    def run_out(self, seconds, quiet=4.0):
+        """Wait until the command in this terminal is finished: it stands there ready for the next one. False when it goes on, or when nothing more comes for a while: then it may ask something."""
+        from . import uia
+        end, last, since = time.monotonic() + seconds, None, time.monotonic()
+        while time.monotonic() < end:
+            self._check()
+            try:
+                text = (uia.console(self.t.win) or ("", ""))[1].rstrip()
+            except (OSError, ValueError):
+                return False
+            if text != last:
+                last, since = text, time.monotonic()
+            elif time.monotonic() - since > (.45 if PROMPT.search(text) else quiet):
+                return bool(PROMPT.search(text))
+            time.sleep(.08)
+        return False
+
     def on_here(self, order):
         if self.strayed("type"):
             return AGAIN
+        if pane := next((r for r in self.t.rows if r.get("console")), None):
+            if DESTROYS.search(order.text) and not (self.wished("delete") or self.wants(f"run the command: {order.text}")):
+                self.tell(f'type "{order.text[:60]}": refused, that takes something away, and the user did not ask for it. When the task cannot go on without it, write ask', False)
+                return AGAIN
+            if self.focused(0)[0] not in ("line", "field"):
+                self.press_on(self.t.win, pane)         # a tab or a button had the keyboard
         order.text = self.with_links(order.text)
         if left := self.streamed("type", plain(order.text)):
             if left[1]:
@@ -2770,6 +3106,11 @@ class Eyes(Agent):
 
     def fill(self, win, row, text, replace):
         """A password field takes what is written, and tells nobody what is in it. Whether something is in it can be seen."""
+        if row.get("console"):
+            if self.focused(0)[0] != "line" and not self.press_on(win, row):
+                return False
+            self.put(win, text, (0x10, 0x0D))
+            return True
         if not row.get("sealed"):
             return super().fill(win, row, text, replace)
         from . import uia
@@ -2803,16 +3144,20 @@ class Eyes(Agent):
         self.before_it(win, row["rect"])
 
         def act():
-            if how == "click" and not self.holding and self.leads(win, row) and self.follow(win, row):
-                return True
+            if how == "click" and not self.holding and (url := self.leads(win, row)):
+                self.led = self.elsewhere(win, url)
+                if self.follow(win, row):
+                    return True
             now, front, scrolled = row, win, False
             for _ in range(4):
-                x, y, w, h = now["rect"]
-                l, t, r, b = max(x, front.rect[0]), max(y, front.rect[1]), min(x + w, front.rect[2]), min(y + h, front.rect[3])
+                (x, y, w, h), edge = now["rect"], self.around(front, now["rect"])
+                l, t, r, b = max(x, edge[0]), max(y, edge[1]), min(x + w, edge[2]), min(y + h, edge[3])
                 if r - l < 2 or b - t < 2:
                     return False
 
                 def still():
+                    if now.get("beyond"):
+                        return True         # it was read a moment ago, and the list does not have it
                     seen = again(now, self.read(front))
                     return bool(seen and max(abs(p - q) for p, q in zip(seen["rect"], now["rect"])) <= 3)
                 spot = self.free_spot(front, (l, t, r, b))
@@ -2838,6 +3183,16 @@ class Eyes(Agent):
                     return False
             return False
         return self.held(act)
+
+    @staticmethod
+    def around(win, rect):
+        """The edges within which this control can be seen: those of its window, or of the menu that it is in. That one may hang over the edge of the window."""
+        from . import winutil as wu
+        x, y, w, h = rect
+        if x >= win.rect[0] and y >= win.rect[1] and x + w <= win.rect[2] and y + h <= win.rect[3]:
+            return win.rect
+        over = [one.rect for one in wu.popups(win) if one.rect[0] - 4 <= x and one.rect[1] - 4 <= y and x + w <= one.rect[2] + 4 and y + h <= one.rect[3] + 4]
+        return min(over, key=lambda r: (r[2] - r[0]) * (r[3] - r[1]), default=win.rect)
 
     @staticmethod
     def hidden(win, row, spot):

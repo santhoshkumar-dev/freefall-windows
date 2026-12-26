@@ -1,4 +1,4 @@
-"""The ear on this PC: finds each phrase and writes it down with Qwen3-ASR (qwen_ear.py). No sound leaves the computer.
+"""The ear on this PC: finds each phrase and writes it down with Indic-Transcribe-Flex (indic_ear.py), English and 26 languages of India alike. No sound leaves the computer.
 
 The parent owns the microphone and every desktop action. A phrase is read at the first short pause, so its
 words are usually ready when it is over, and "stop" is passed on at once. Nothing heard is kept or logged.
@@ -17,7 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from ffdrive.mind import FOLLOW, HOLD, QUIET, STOP, after_opening, bare, quick, tidy
-from ffdrive import indic_ear, tongues
+from ffdrive import called, indic_ear, tongues
 from ffdrive.qwen_ear import Qwen, own_words
 
 FRAME = 3200        # 100 ms of 16 kHz mono PCM
@@ -49,10 +49,15 @@ def loudness(frame):
     return (sum(v * v for v in sound) / max(1, len(sound))) ** .5
 
 
+# In Tamil the verb stands at the end. A word that only leads to it says that more comes, however long somebody thinks: “Asha-க்கு”, “desktop-இல்”, “அதுக்கு வந்து”, “happy birthday அப்படின்னு”.
+_HANGS = re.compile(r"\S\s*(?:க்கு|ட்டு|ந்து|த்து|ச்சு|ஞ்சு|ன்னு|னு|ஐ|ஐயும்|இல்|இலிருந்து|லேருந்து|ோட|உடைய|ஓட|ஆக|கூட|ஒரு|இந்த|அந்த|எந்த|என்னோட|போய்|பண்ணி|மாதிரி|பத்தி|உள்ள|வந்தா|னா|ண்டு)[\s.,!?]*$")
+_ENDS = re.compile(r"(?:காட்டு|கூட்டு|ஓட்டு|மாட்டு|நிறுத்து|மாத்து|ஏத்து|சேர்த்து விடு|ஒத்து|கேட்டு சொல்லு)[\s.,!?]*$")
+
+
 def unfinished(text):
     """The sentence cannot end here, so a pause is only a pause."""
     text = text.strip()
-    if tongues.GOES_ON.search(text):
+    if tongues.GOES_ON.search(text) or _HANGS.search(text) and not _ENDS.search(text):
         return True
     if text[-1:] in ".!?" and not text.endswith("..."):
         return False
@@ -136,7 +141,7 @@ class Phrase:
         self.frames, self.voiced, self.quiet = frames, 1, 0
         self.ended, self.done, self.began = 0.0, False, time.monotonic()
         self.seen, self.looked = 0, len(frames)     # voiced frames covered by `text` once somebody paused, frames at the last look
-        self.text, self.sure, self.names = "", 0.0, ()
+        self.text, self.sure, self.names, self.latin = "", 0.0, (), ""
         self.levels = []
 
     @property
@@ -154,6 +159,7 @@ class Ear:
         self.now, self.busy, self.over, self.took = None, False, False, 0.0
         self.writes = 0.0                   # until when every word is written down, as far as can be told from here
         self.usual = deque(maxlen=7)        # how loud the user has been: (when, level)
+        self.latin = lambda: ""             # the last phrase in English letters, when a secret was asked for
         self.news = threading.Condition()
 
     def feed(self, frame):
@@ -194,7 +200,7 @@ class Ear:
         known = sorted(level for at, level in self.usual if now - at < 180)
         fades = 1 - (now - self.usual[-1][0]) / FADES if known else 0
         return fades > 0 and phrase.level < FAR * fades * known[len(known) // 2] and bare(phrase.text) not in AT_ONCE \
-            and not re.search(r"\bfree ?fall\b", phrase.text, re.I)
+            and not called.there(phrase.text)
 
     def learn(self, phrase):
         for n in range(ASKED):
@@ -236,7 +242,7 @@ class Ear:
             text, sure = write(pcm, names)
             self.took = time.monotonic() - since
             with self.news:
-                phrase.text, phrase.sure, phrase.seen = " ".join(text.split()), sure, seen if paused else phrase.seen
+                phrase.text, phrase.sure, phrase.seen, phrase.latin = " ".join(text.split()), sure, seen if paused else phrase.seen, self.latin()
                 if phrase.ended:
                     if phrase.seen == phrase.voiced:
                         self.finish(phrase)
@@ -260,7 +266,7 @@ class Ear:
                 self.writes = 0.0
             elif time.monotonic() < self.writes or FOLLOW.match(tongues.plain(after_opening(phrase.text) or phrase.text)) or re.search(r"\b(?:start|begin) (?:the )?dictat", tongues.plain(phrase.text), re.I):
                 self.writes = time.monotonic() + WRITES
-            self.notify("final", text=phrase.text)
+            self.notify("final", text=phrase.text, **(dict(letters=phrase.latin) if phrase.latin else {}))
         else:
             self.notify("nothing")
 
@@ -285,6 +291,17 @@ class Ear:
             self.news.notify_all()
 
 
+def flag(name):
+    """A sign that the window gives without a word: while it is up, somebody is asked for a password or a code."""
+    import ctypes
+    from ctypes import wintypes
+    kernel = ctypes.WinDLL("kernel32")
+    kernel.OpenEventW.restype, kernel.OpenEventW.argtypes = wintypes.HANDLE, [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
+    kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    handle = kernel.OpenEventW(0x00100000, False, name) if name else None
+    return (lambda: kernel.WaitForSingleObject(handle, 0) == 0) if handle else lambda: False
+
+
 def main():
     own = int(sys.argv[1]) if len(sys.argv) > 1 else 0
     options = dict(zip(sys.argv[2:], sys.argv[3:]))
@@ -303,12 +320,16 @@ def main():
     beating.start()
     try:
         spoken, slow = tongues.code(options.get("--language", "en")), "--processor" in sys.argv       # each language works together with English
-        model = indic_ear.Indic(slow, spoken) if spoken != "en" and indic_ear.there() else Qwen(slow)
+        model = indic_ear.Indic(slow, spoken) if indic_ear.there() else Qwen(slow)          # one ear for all of them. The other one is for a PC that has only that
         if spoken != "en" and not indic_ear.there():
             emit("notice", text=f"The speech model for {tongues.LANGUAGES[spoken][0]} is missing, so I understand only English.")
         model.words = options.get("--words", "")
+        model.asked = flag(options.get("--asked", ""))
         from ffdesk.silero import Silero
-        ear = Ear(Silero(), emit, (lambda: on_screen(own)) if own else lambda: (), frames_of(options.get("--pause", "")))
+        called.use(options.get("--called", ""))
+        mine = [called.name] if called.name else []         # it is spelled like that, however it was heard
+        ear = Ear(Silero(), emit, (lambda: [*mine, *on_screen(own)]) if own else lambda: (), frames_of(options.get("--pause", "")))
+        ear.latin = lambda: getattr(model, "latin", "")
     except (OSError, AttributeError) as problem:
         emit("error", why="local", text=str(problem)[:200])
         return

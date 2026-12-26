@@ -53,6 +53,21 @@ class Log(unittest.TestCase):
         self.log.event(dict(ev="progress", story=[lines[-1]]))
         self.assertEqual(self.text().count(lines[-1]), 2, "the next task may do the same")
 
+    def test_a_line_that_is_told_in_another_way_is_no_new_story(self):
+        """26 December 2026: “it was about to be done” became “the picture changed”, and all lines before it were noted once more, fourteen times."""
+        lines = [f'click "Number {n}": ok' for n in range(9)]
+        self.log.event(dict(ev="progress", story=[*lines, 'click "Delete": it was about to be done']))
+        self.log.event(dict(ev="progress", story=[*lines, 'click "Delete": another page is there', 'click "Next": ok']))
+        self.log.event(dict(ev="progress", story=[*lines[4:], 'click "Delete": another page is there', 'click "Next": ok', "done"]))
+        text = self.text()
+        self.assertEqual([text.count(line) for line in lines], [1] * 9)
+        self.assertEqual([text.count(word) for word in ("about to be done", "another page is there", '"Next"')], [1, 1, 1])
+
+    def test_a_phrase_is_noted_once(self):
+        self.log.heard("Click on payments", by="Reach")
+        self.log.heard("Click on payments")
+        self.assertEqual(self.text().count("Click on payments"), 1)
+
     def test_no_password_and_no_code(self):
         for said in ("my password is tiger77", "மேலே என் password வந்து tiger77", "मेरा password है tiger77", "the code is 482913", "S0mmer!tiger77", "K, X, B, T, seven, seven", "sk-tiger77tiger77tiger77tiger77"):
             self.log.heard(said)

@@ -265,7 +265,7 @@ class Private:
                 text, last = whole, ""      # whatever they say now is the password, also when it sounds like a request
         goes_on = bool(self.piece) and now - self.fresh < GOES_ON
         looks = len(text) < 4000 and (bool(withheld(text, last)) or spoken.secret(text) or spoken.read_out(text) and (goes_on or len(re.findall(r"\w+", text)) > 1 and not re.fullmatch(r"\W*[aeio]+\W+[aeio]+\W*", text, re.I)))
-        given = spoken.answer(text, asked, question) if asked and not refused(bare(text)) and bare(text) not in GO | HOLD | STOP else None
+        given = spoken.answer(text, asked, question, getattr(getattr(d, "listener", None), "letters", "")) if asked and not refused(bare(text)) and bare(text) not in GO | HOLD | STOP else None
         if not looks and given is None:
             return False
         found, *self.queue = spoken.parts(text)

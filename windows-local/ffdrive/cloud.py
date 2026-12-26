@@ -339,6 +339,7 @@ class Kept:
     """`exchange` over one connection that stays open. A new secure connection costs up to a second,
     so `open` can be called as soon as somebody starts to speak."""
     REST = 50       # seconds after which the other side may have hung up already
+    SILENT = 6      # seconds until the first sign of life of an answer that is written word by word. Of a thousand three never came, while the same question on a new line took one second
     taken = False   # a question is on its way over it
     hear = None     # is told the answer so far, whenever more of it has come, when the provider writes it word by word
     opening = 0     # so many are just opening it, or looking whether it is still there. A question may wait for that: a new line takes ten times as long
@@ -385,23 +386,34 @@ class Kept:
         url = urlsplit(base)
         head = {"Accept": "application/json", "Content-Type": "application/json", "User-Agent": "Freefall/1.0", **headers}
         data = None if body is None else json.dumps(body).encode("utf-8")
+        hurry = isinstance(body, dict) and bool(body.get("stream")) and (url.scheme != "http" or self.SILENT < 1)        # a model at home may have to be loaded first
         with self.lock:
             try:
                 while True:
                     line, new = self._line(url.netloc, url.scheme)
+                    sock = line.sock
                     try:
+                        if sock:
+                            sock.settimeout(self.SILENT if hurry else line.timeout)
                         line.request("GET" if data is None else "POST", url.path + path, data, head)
                         reply = line.getresponse()
+                        if reply.status == 200 and "event-stream" in (reply.headers.get("Content-Type") or ""):
+                            written = self._written(reply, (lambda: sock.settimeout(line.timeout)) if sock else None)
+                            self.used = time.monotonic()
+                            return written
                         break
+                    except TimeoutError:
+                        self.close()
+                        if not hurry:
+                            raise
+                        hurry = False           # it got stuck there, and nothing of it was heard: once more, on a new line
                     except (ConnectionError, HTTPException):
                         # Hung up while it was resting: the request was never read, so it may be sent once more.
                         self.close()
                         if new:
                             raise
-                if reply.status == 200 and "event-stream" in (reply.headers.get("Content-Type") or ""):
-                    written = self._written(reply)
-                    self.used = time.monotonic()
-                    return written
+                if sock:
+                    sock.settimeout(line.timeout)
                 raw = reply.read(4 * 1024 * 1024 + 1)
                 self.used = time.monotonic()
             except (OSError, HTTPException) as exc:
@@ -417,12 +429,14 @@ class Kept:
                 raise CloudError("Unexpected provider response.", "bad_response")
             return decoded
 
-    def _written(self, reply):
-        """An answer that comes word by word (/chat/completions). -> the same as if it had come at once"""
+    def _written(self, reply, alive=None):
+        """An answer that comes word by word (/chat/completions). -> the same as if it had come at once. `alive()` is called at the first sign of life."""
         text, used, end, size = "", {}, None, 0
         try:
             while line := reply.readline(1024 * 1024):
                 size += len(line)
+                if alive and line.startswith(b"data:"):
+                    alive = alive()
                 if size > 32 * 1024 * 1024:
                     raise CloudError("Provider response exceeded the size limit.", "too_large")
                 if not line.startswith(b"data:"):

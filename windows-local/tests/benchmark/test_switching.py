@@ -53,6 +53,23 @@ class Pretended(unittest.TestCase):
             self.addCleanup(p.stop)
 
 
+class Nearly(Pretended):
+    """An app whose name was heard wrongly."""
+
+    def test_nothing_else_sounds_like_it(self):
+        self.open.remove(self.check)
+        self.assertEqual(switching.clear("I said go to cloud code."), self.setup.hwnd)
+        self.assertIsNone(switching.clear("go to cloud port"))
+
+    def test_the_model_gets_a_hint(self):
+        chatgpt = window(20, "chatgpt.exe", "ChatGPT", product="ChatGPT")
+        self.open.append(chatgpt)
+        self.assertEqual(switching.nearly("Go to Charger PT"), ("Charger PT", "ChatGPT"))
+        self.assertEqual(switching.nearly("open flawed code"), ("flawed code", "Claude"))
+        for said in ("go to chatgpt", "go to the first tab", "open the mail", "what is this", "go to weather", "scroll down on the chat"):
+            self.assertIsNone(switching.nearly(said), said)
+
+
 class Known(Pretended):
     def test_an_app_that_nobody_has_listed_is_called_as_windows_calls_it(self):
         self.assertEqual([window_actions.display_name(w) for w in self.open], ["Microsoft Edge", "Claude", "DaVinci Resolve", "Claude", "LocalSend", "Twinkle Tray"])

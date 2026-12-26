@@ -145,6 +145,35 @@ class Quick(unittest.TestCase):
 
 
 class Bare(unittest.TestCase):
+    def test_it_is_to_stop_however_they_say_it(self):
+        for said in ("Okay fine stop.", "Okay okay enough", "No no stop", "that is enough", "wait stop", "ஸ்டாப்", "போதும்", "Stop stop it please"):
+            self.assertIn(mind.bare(said), mind.STOP, said)
+        for said in ("Don't stop", "stop the music", "stop there", "Good enough", "enough of this song", "stop listening", "scroll down okay stop", "when should I stop"):
+            self.assertNotIn(mind.bare(said), mind.STOP, said)
+
+    def test_as_the_ear_writes_it(self):
+        """All of these are from the user's own log."""
+        for said, want in (("Set volume 270%.", ("volume", "70")), ("volume 250", ("volume", "50")), ("set volume to 70", ("volume", "70")), ("Pass this song", ("media", "pause")), ("I said pass the song.", ("media", "pause")), ("Post YouTube", ("media", "pause")),
+                           *((said, ("run", "open new tab")) for said in ("Open UTAB", "Open your tap", "Open your tablet.", "Open Newton", "OpenAI Utah", "Can you open new tab?"))):
+            self.assertEqual([(step.kind, step.arg) for step in mind.obvious(said) or ()], [want], said)
+        for said in ("pass the salt", "post the video on Instagram", "open the tap water", "pass me the file"):
+            self.assertIsNone(mind.obvious(said), said)
+
+    def test_all_tabs_but_one(self):
+        from ffdrive.window_actions import plan
+        for said, keep in (("Just close all the tab except YouTube Music.", "youtube music"), ("Keep only YouTube music and then remove all the tests.", "youtube music"), ("YouTube music மட்டும் வச்சுட்டு எல்லா tab-ஐயும் remove பண்ணிடு", "youtube music"),
+                           ("close all other tabs", ""), ("close all tabs except this one", ""), ("Gmail தவிர எல்லா tab-உம் close பண்ணு", "gmail")):
+            self.assertEqual([(op.kind, op.arg) for op in plan(said) or ()], [("close_others", keep)], said)
+            self.assertTrue(mind.obvious(said), said)
+        for said in ("close all tabs", "close all tabs except mail and calendar", "keep the light on and close the door", "delete all pages but the first one"):
+            self.assertFalse([op for op in plan(said) or () if op.kind == "close_others"], said)
+
+    def test_roll_is_how_scroll_is_heard(self):
+        for said, where in (("Roll down", "scroll down"), ("roll up", "scroll up"), ("Wait wait scroll down.", "scroll down."), ("Role down a little", "scroll down a little")):
+            self.assertEqual([step.arg for step in mind.obvious(said) or ()], [where], said)
+        for said in ("roll the dice", "Rolls Royce", "enroll me", "what is the role of the president"):
+            self.assertIsNone(mind.obvious(said), said)
+
     def test_a_word_that_is_called_out_again_and_again_is_that_word(self):
         for said, word in (("Stop. Stop. Stop.", "stop"), ("Stop stop stop stop!", "stop"), ("No, no, no.", "no"), ("Yes, yes, yes!", "yes"), ("Wait, wait, wait.", "wait"),
                            ("Stop it! Stop it!", "stop it"), ("Freefall, stop, stop, stop.", "stop")):

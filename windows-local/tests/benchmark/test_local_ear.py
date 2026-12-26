@@ -222,7 +222,7 @@ class Worker(unittest.TestCase):
                     time.sleep(.01)
                     return super().read(size)
             stdin = SimpleNamespace(buffer=Slow(b"".join(frames)))
-            with patch.object(L, "Qwen", make or Model), patch.object(silero, "Silero", Detector), patch.object(sys, "argv", ["ear", "0", *args]), \
+            with patch.object(L, "Qwen", make or Model), patch.object(L.indic_ear, "there", lambda: False), patch.object(silero, "Silero", Detector), patch.object(sys, "argv", ["ear", "0", *args]), \
                     patch.object(sys, "stdin", stdin), patch.object(sys, "stdout", out):
                 L.main()
             out.seek(0)
@@ -242,6 +242,22 @@ class Worker(unittest.TestCase):
             self.run_main(lambda pcm, names: ("", 0), *args)
             self.assertEqual(self.slow, slow)
 
+    def test_one_ear_for_every_language(self):
+        """What was only for Tamil and the others until 26 December 2026 is the ear for English too."""
+        made = []
+
+        class Indic:
+            def __init__(self, slow, language): made.append(language)
+            def read(self, pcm, names): return "Open Notepad", .9
+            def close(self): pass
+        for language in ("en", "ta"):
+            with tempfile.TemporaryFile("w+", encoding="utf-8") as out, patch.object(L.indic_ear, "there", lambda: True), patch.object(L.indic_ear, "Indic", Indic), patch.object(L, "Qwen", None), patch.object(silero, "Silero", Detector), \
+                    patch.object(sys, "argv", ["ear", "0", "--language", language]), patch.object(sys, "stdin", SimpleNamespace(buffer=io.BytesIO(VOICE * 6))), patch.object(sys, "stdout", out):
+                L.main()
+                out.seek(0)
+                self.assertIn("ready", out.read())
+        self.assertEqual(made, ["en", "ta"])
+
     def test_whatever_goes_wrong_is_told(self):
         def broken(pcm, names):
             raise KeyError("private words")
@@ -253,7 +269,7 @@ class Worker(unittest.TestCase):
         with tempfile.TemporaryDirectory() as empty, patch.object(Q, "ROOT", Path(empty)):
             events = self.run_main(None, make=Q.Qwen)
         self.assertEqual([event["event"] for event in events if event["event"] != "loading"], ["error"])
-        self.assertEqual(events[-1]["text"], "The speech model is missing. Somebody has to run the set-up.")
+        self.assertEqual(events[-1]["text"], "The speech model is missing. Somebody has to run tools\\get_languages.py once.")
 
     def test_a_code_read_out_arrives(self):
         self.assertIn(dict(event="final", text="482 913."), self.run_main(lambda pcm, names: ("482 913.", .9)))

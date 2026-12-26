@@ -21,6 +21,39 @@ def control(title, kind, x=100, y=100, w=200, h=30, **more):
 def names(rows): return [f'{L.KIND[r["kind"]]} {r["title"]}' for r in rows]
 
 
+class Heard(unittest.TestCase):
+    CHATS = [control("Search", L.EDIT, 10, 10), *(control(f"{name} 6:40 pm hello", L.ROW, 10, 60 + 50 * n, 300, 48) for n, name in enumerate(("Me", "Asha", "Trainers", "Omar")))]
+
+    def test_the_third_chat_is_counted_here(self):
+        for said in ("mute the third chart", "I want you to mute the 3rd group.", "open the third WhatsApp chat"):
+            self.assertIn('the ' + said.split("the ")[1].split()[0] + ' line of the list is "Trainers 6:40 pm hello" #4', L.misheard(said, self.CHATS)[-1], said)
+        self.assertEqual(L.nth("open the ninth chat", self.CHATS) + L.nth("the third way", self.CHATS) + L.nth("the third chat", self.CHATS[:3]), "")
+
+    def test_a_chart_is_a_chat_when_there_is_none(self):
+        self.assertIn('"chart" is probably "chat"', L.misheard("click on the chart", self.CHATS))
+        self.assertEqual(L.misheard("click on the chart", [*self.CHATS, control("Chart of sales", L.BUTTON, 9, 900)]), [])
+
+    def test_only_many_words_can_be_a_song(self):
+        for said, can in (("mute the third chart", False), ("I want you to mute the 3rd group.", False), ("Sev", False), ("Oh baby baby hold me tonight under the moonlight", True), ("எப்போ வருவ அப்படின்னு கேளு அவகிட்ட இப்போ", False)):
+            self.assertEqual(L.sings(said), can, said)
+        playing = L.sight("Oh baby baby hold me tonight under the moonlight", "Edge", self.CHATS, [], [], playing="“X” is playing")
+        self.assertIn("may be lines of that song", playing)
+        self.assertNotIn("Sound:", L.sight("mute the third chart", "Edge", self.CHATS, [], [], playing="“X” is paused"))
+        self.assertIn("Sound:", L.sight("play the song again", "Edge", self.CHATS, [], [], playing="“X” is paused"))
+
+
+class OneWord(unittest.TestCase):
+    def test_one_word_that_sounds_like_a_button(self):
+        """“Sev”, while a small window asked whether to save. It was taken for “Not now”."""
+        rows = [control("Save", L.BUTTON, 10, 10), control("Not now", L.BUTTON, 80, 10), control("Home", L.LINK, 10, 80), control("Settlements", L.LINK, 10, 120)]
+        for said in ("Sev", "Seev."):
+            hint = f'"{said.strip(".")}" is probably "Save" #1'
+            self.assertEqual(L.misheard(said, rows), [hint])
+            self.assertEqual(L.misheard(f'go there\nThen the user said: "{said}"', rows), [hint])
+        for said in ("Save", "Yes", "Sev it all", "Stop", "Home", "Payments"):
+            self.assertEqual(L.misheard(said, rows), [], said)
+
+
 class Lists(unittest.TestCase):
     AREA = (0, 0, 1000, 800)
 

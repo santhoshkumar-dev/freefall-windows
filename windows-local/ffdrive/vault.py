@@ -647,6 +647,34 @@ def say_in(win, what, label, text, same, keys, sure=False):
         return dict(status="done", summary="Filled in.", seen="sealed" if sealed else "field", size=len(text), name=name, boxes=boxes)
 
 
+def say_it(win, what, label, text, same, keys, write, sure=False):
+    """`say_in`. When it finds no field: a page that is just building itself anew may not hand out its fields for a moment, and the cursor may stand in the right one all the same."""
+    hides = what in ("password", "pin", "cvv")
+    for turn in range(3):
+        came = say_in(win, what, label, text, same, keys, sure)
+        if came.get("seen") != "none" or not same():
+            return came
+        try:
+            kind = uia.focus_name(win)[0]
+            if hides and kind != "secret" and turn and uia.into_sealed(win):
+                time.sleep(.12)
+                kind = uia.focus_name(win)[0]
+        except (OSError, ValueError):
+            kind = ""
+        if kind == "secret" or kind == "field" and not hides and what:
+            if win.exe in BROWSERS and not sure:
+                with opened(win) as page:
+                    why = page.where()[1]
+                if warning := next((told for pattern, told in CAREFUL if pattern.search(why)), ""):
+                    return blocked(warning, seen="careful")
+            if not same():
+                return blocked("The page changed, so I stopped.", seen="moved")
+            write(text)
+            return dict(status="done", summary="Filled in.", seen="sealed" if kind == "secret" else "field", size=len(text), name="", boxes=0)
+        time.sleep(.3)
+    return came
+
+
 def code_in(text, last=False):
     """The code in the text of a message, or "". Only digits close to the word. `last`: the newest one of a chat, which stands at its end."""
     found = [re.sub(r"\D", "", m[1] or m[2]) for m in re.finditer(
@@ -679,7 +707,8 @@ class Hands(steps.Hands):
             self.write(text)
             return dict(status="done", summary="Written.", seen="blind", size=len(text), name="", boxes=0)
         try:
-            return say_in(win, what, place, text, lambda: self.same(win), self.keys, sure)
+            self.expected = win.hwnd
+            return say_it(win, what, place, text, lambda: self.same(win), self.keys, self.write, sure)
         except (OSError, ValueError):
             return blocked("I could not read this window.", seen="none")
 

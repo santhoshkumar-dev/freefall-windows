@@ -289,7 +289,7 @@ class Repairs(Case):
         for text in ("And then she went to the market again.", "He told them about the garden last year.", "They were laughing about the old car.",
                      "The children had been so loud that day.", "Grandma always made that soup in winter.", "Uncle Ravi never liked the rain."):
             self.say(text)
-        self.assertEqual(len([t for t in self.spoken if "Freefall" in t]), 1, self.spoken)
+        self.assertEqual(len([t for t in self.spoken if "start with “" in t]), 1, self.spoken)
 
     def test_twice_not_understood_is_told_once(self):
         for _ in range(4):

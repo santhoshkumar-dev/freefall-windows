@@ -5,6 +5,7 @@ a pretended model; nothing is pressed and nothing is sent.
 """
 import sys
 import threading
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -13,8 +14,8 @@ from unittest.mock import patch
 from PIL import Image, ImageDraw
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from ffdrive import eyes, listed, uia
-from ffdrive.listed import BUTTON, DOC, EDIT, IMAGE, LINK, ROW, SLIDER, TAB, TEXT
+from ffdrive import eyes, listed, uia, winutil
+from ffdrive.listed import BUTTON, DOC, EDIT, IMAGE, LINK, MENU as ENTRY, ROW, SLIDER, TAB, TEXT
 
 
 def row(kind, title, x=0, y=0, **more):
@@ -427,6 +428,296 @@ class Links(unittest.TestCase):
         world = World(self.PAGE)
         run(world, "open the first post", "open [link 1]", "done: ok")
         self.assertEqual(world.done, [("visit", self.URL)])
+
+
+def order(name, n=0, **more):
+    return listed.Order("click", n, name=name, **more)
+
+
+class Names(unittest.TestCase):
+    """Which control an answer means."""
+    ROWS = [row(ROW, "Search or start a new chat"), row(ROW, "2 unread messages Asha 😍 4:45 pm See you"), row(ROW, "Omar 4:40 pm Asha is here"), row(BUTTON, "Don't save"), row(BUTTON, "Cancel")]
+
+    def test_the_line_of_a_chat_says_more_than_the_name(self):
+        for n in (2, 0):
+            self.assertIs(listed.meant(order("Asha 😍", n), [*self.ROWS[:2], *self.ROWS[3:]]), self.ROWS[1])
+        self.assertIs(listed.meant(order("Asha", 2), self.ROWS), self.ROWS[1])
+        self.assertIs(listed.meant(order("Asha", 3), self.ROWS), self.ROWS[2])
+
+    def test_a_button_is_not_what_is_only_a_part_of_it(self):
+        self.assertIsNone(listed.meant(order("Save", 4), self.ROWS))
+        self.assertIsNone(listed.meant(order("Priya", 2), self.ROWS))
+        self.assertIsNone(listed.meant(order("sha 4", 2), self.ROWS), "half a word is no name")
+
+
+class Edges(unittest.TestCase):
+    """A menu that hangs over the edge of its window, and the dialogs of the Explorer."""
+
+    def test_the_last_line_of_a_menu_below_the_window(self):
+        win = NS(hwnd=1, rect=(100, 100, 900, 700))
+        menu = NS(rect=(300, 500, 600, 1000))
+        with patch.object(winutil, "popups", lambda front: [menu]):
+            self.assertEqual(eyes.Eyes.around(win, (310, 960, 280, 30)), menu.rect)
+            self.assertEqual(eyes.Eyes.around(win, (310, 560, 280, 30)), win.rect)
+            self.assertEqual(eyes.Eyes.around(win, (10, 960, 80, 30)), win.rect, "nothing is there: it stays with the window")
+
+    def test_every_window_of_the_explorer_with_a_title_bar(self):
+        def window(cls, title="Extract Archive", exe="explorer.exe"): return NS(hwnd=5, cls=cls, title=title, exe=exe)
+        with patch.object(winutil.user32, "GetWindowLongW", lambda hwnd, n: 0x14CF0000):
+            self.assertTrue(winutil.folder(window("NativeHWNDHost")))
+            self.assertTrue(winutil.folder(window("CabinetWClass", "")))
+            for no in (window("Progman", "Program Manager"), window("Shell_TrayWnd", ""), window("XamlExplorerHostIslandWindow", "Task View"), window("NativeHWNDHost", ""), window("NativeHWNDHost", exe="other.exe"), None):
+                self.assertFalse(winutil.folder(no))
+        with patch.object(winutil.user32, "GetWindowLongW", lambda hwnd, n: -0x80000000):
+            self.assertFalse(winutil.folder(window("SomethingWithoutAFrame")))
+
+
+class Terminal(unittest.TestCase):
+    """Commands are typed into a window that has no field."""
+
+    def world(self, text="PS C:\\>", focus="line"):
+        world = World([], act=lambda world, name: None)
+        world.win = NS(hwnd=1, pid=9, exe="windowsterminal.exe", title="Windows PowerShell", app="Terminal", rect=(0, 0, 1000, 800), cls="CASCADIA_HOSTING_WINDOW_CLASS")
+        world.text, world.focus = text, focus
+        world.seen = lambda: [row(TAB, "Windows PowerShell"), row(DOC, "command line", 0, 60, value=world.text, console=True)]
+        return world
+
+    def go(self, world, task, *answers, last="stuck: nothing more"):
+        typed = []
+
+        def put(one, win, text, newline=(0x0D,)):
+            typed.append(text)
+            world.text += " " + text
+
+        def hit(one, combo):
+            typed.append(combo)
+            world.text += "\ninstalled fine\nPS C:\\>"
+        with patch.multiple(Pretend, focused=lambda one, wait=0.0: (world.focus, "the command line" if world.focus == "line" else "Windows PowerShell"), put=put, hit=hit, countdown=lambda *a, **k: None,
+                            press_on=lambda one, win, row_, how="click": typed.append("click " + row_["title"]) or setattr(world, "focus", "line") or True), \
+                patch("ffdrive.uia.console", lambda win: ((0, 60, 900, 600), world.text)):
+            result, asked = run(world, task, *answers, last=last)
+        return result, asked, typed
+
+    def test_a_command_is_typed_and_run_and_its_answer_is_seen(self):
+        result, asked, typed = self.go(self.world(), "install the tool", "type: tool install\npress enter", "done: The tool is installed.")
+        self.assertEqual((result["status"], typed), ("done", ["tool install", "enter"]))
+        self.assertIn("the command is finished", asked[1])
+        self.assertIn("installed fine", asked[1])
+        self.assertIn("Commands are typed here", asked[0])
+
+    def test_a_tab_has_the_keyboard(self):
+        result, asked, typed = self.go(self.world(focus="button"), "install the tool", "type: tool install\npress enter", "done: The tool is installed.")
+        self.assertEqual(typed, ["click command line", "tool install", "enter"])
+
+    def test_nothing_is_taken_away_that_nobody_spoke_of(self):
+        result, asked, typed = self.go(self.world(), "install the tool", "type: Remove-Item -Recurse C:\\data\npress enter", "stuck: That would delete something.")
+        self.assertEqual(typed, [])
+        self.assertIn("the user did not ask for it", asked[-1] if "Remove-Item" in asked[-1] else "".join(asked))
+        result, asked, typed = self.go(self.world(), "delete the folder old in the terminal", "type: rmdir old\npress enter", "done: The folder is deleted.")
+        self.assertEqual(typed, ["rmdir old", "enter"])
+
+    def test_harmless_commands(self):
+        for line in ("scoop install ripgrep", "git status", "npm run format", "dir", "echo model", "Get-ChildItem | Format-Table", "cd remove"):
+            self.assertIsNone(eyes.DESTROYS.search(line), line)
+        for line in ("rm -rf x", "del a.txt", "dir; Remove-Item x", "format d:", "git reset --hard", "scoop uninstall x", "shutdown /s"):
+            self.assertIsNotNone(eyes.DESTROYS.search(line), line)
+
+    def test_the_prompt(self):
+        for text in ("PS C:\\Users\\a>", "a@pc:~$", "C:\\>", "~/code ❯", "root#"):
+            self.assertIsNotNone(eyes.PROMPT.search(text), text)
+        for text in ("Downloading 45", "Continue? [Y/n]", "Password:"):
+            self.assertIsNone(eyes.PROMPT.search(text), text)
+
+
+class Leads(unittest.TestCase):
+    """A link whose page comes a moment later. Until then the old one stands there, with the address of the link at its lower edge."""
+
+    def sign(self, *names, title="Projects - Edge", hwnd=1):
+        return hwnd, title, tuple((name, TEXT, False, None, None, None, (0, 0, 9, 9)) for name in names)
+
+    def test_what_is_another_page(self):
+        old = self.sign("Projects", "Open", "3 resources")
+        for same in (self.sign("Projects", "Open", "4 resources"), self.sign("Projects", "Open", "3 resources", title="Projects - Edge")):
+            self.assertFalse(eyes.Eyes.arrived(old, same))
+        for other in (self.sign("Settings", "Save"), self.sign("Projects", "Open", "3 resources", title="Settings - Edge"), self.sign("Projects", "Open", "3 resources", hwnd=2), None):
+            self.assertTrue(eyes.Eyes.arrived(old, other))
+
+    def test_the_strip_with_the_address_does_not_count(self):
+        link = [row(LINK, "Open settings", 10, 100, value="https://example.com/edit")]
+        page, strip, menu = NS(hwnd=1, exe="msedge.exe", cls="Chrome_WidgetWin_1", rect=(0, 0, 1000, 800), title="Projects - Edge", pid=9), NS(hwnd=2, cls="Chrome_WidgetWin_1", rect=(0, 775, 330, 800), title=""), \
+            NS(hwnd=3, cls="Chrome_WidgetWin_1", rect=(200, 200, 400, 400), title="")
+        shows = {1: [row(DOC, "Projects", rect=(0, 0, 1000, 800)), *link], 2: [row(TEXT, "https://example.com/project/abc/edit", 0, 778)], 3: [row(TEXT, "example text", 210, 210), row(ENTRY, "Copy", 210, 240)]}
+        one = Look.__new__(Look)
+        one.trouble, one.task, one.ui_pid, one.seals = 0, "x", 0, (None, 0.0, [])
+        with patch("ffdrive.uia.on_screen", lambda win, **more: [dict(r) for r in shows[win.hwnd]]), patch.object(winutil, "popups", lambda win: [strip, menu]), patch.object(winutil, "floats", lambda *a: []):
+            names = [r["title"] for r in one.read(page)]
+        self.assertNotIn("https://example.com/project/abc/edit", names)
+        self.assertIn("Copy", names)
+        self.assertEqual(one.strip, strip.rect)
+
+    def test_it_waits_for_the_page_and_presses_once(self):
+        def later(world, name):
+            world.comes = time.monotonic() + .7
+        world = World([row(LINK, "Open settings", 10, 100, value="https://example.com/edit"), row(TEXT, "Projects")], act=later)
+        plain = world.seen
+        world.seen = lambda: [row(TEXT, "Settings of the project"), row(BUTTON, "Delete Project")] if getattr(world, "comes", 9e9) < time.monotonic() else plain()
+        world.comes = 9e9
+        with patch.object(Pretend, "changed", eyes.Eyes.changed):
+            result, asked = run(world, "open the settings of the project", "click Open settings", "done: The settings are open.")
+        self.assertEqual(result["status"], "done")
+        self.assertEqual([one for one in world.done], [("follow", "Open settings")])
+        self.assertIn("Delete Project", asked[1])
+
+
+class Look(eyes.Eyes):
+    def __init__(self): pass
+
+
+class Beyond(unittest.TestCase):
+    """A button of the browser itself is not in the list."""
+
+    def test_it_is_found_by_its_whole_name(self):
+        world = World([row(BUTTON, "New project", 0, 200), row(TEXT, "Projects")])
+        pressed = []
+        bar = [row(BUTTON, "New Tab", 300, 5), row(BUTTON, "Refresh", 20, 40)]
+
+        def press(one, win, row_, how="click"):
+            pressed.append(row_["title"])
+            world.rows = [row(TEXT, "A new page")]
+            return True
+        with patch.object(Pretend, "press_on", press), patch("ffdrive.uia.on_screen", lambda win, **more: [dict(r) for r in [*bar, *world.rows]]):
+            result, asked = run(world, "open a new tab", "click New Tab #2", "done: A new tab is open.")
+        self.assertEqual((result["status"], pressed), ("done", ["New Tab"]))
+        with patch.object(Pretend, "press_on", press), patch("ffdrive.uia.on_screen", lambda win, **more: [dict(r) for r in [*bar, *world.rows]]):
+            result, asked = run(world, "press new", "click New #2", "stuck: There is none.")
+        self.assertEqual(pressed, ["New Tab"], "half a name is not enough for what nobody has shown to it")
+
+
+class Doubts(unittest.TestCase):
+    """“Done” right after something that did not work."""
+    ROWS = [row(BUTTON, "Windows"), row(TEXT, "How to install it")]
+
+    def test_it_is_not_believed_at_once(self):
+        with patch("ffdrive.uia.on_screen", lambda win, **more: []):
+            result, asked = run(World(self.ROWS), "open a new tab", "click New Tab #2", "done: The page is open in a new tab.", "stuck: There is no such button.")
+        self.assertIn("Not accepted yet. The last thing you tried did not work", asked[2])
+        self.assertNotEqual(result["status"], "done")
+
+    def test_who_says_so_a_second_time_is_believed(self):
+        with patch("ffdrive.uia.on_screen", lambda win, **more: []):
+            result, asked = run(World(self.ROWS), "show how to install it", "click Install #9", "done: The page shows how to install it.", "done: The page shows how to install it.")
+        self.assertEqual((result["status"], len(asked)), ("done", 3))
+
+    def test_who_admits_it_is_not_asked_again(self):
+        with patch("ffdrive.uia.on_screen", lambda win, **more: []):
+            result, asked = run(World(self.ROWS), "open a new tab", "click New Tab #2", "done: That did not work, there is no such button here.")
+        self.assertEqual((result["status"], len(asked)), ("done", 2))
+
+    def test_a_deed_that_nobody_did(self):
+        result, asked = run(World(self.ROWS), "mark my first booking", "done: Marked your first booking.", "done: It is the third line, I have not marked it.")
+        self.assertEqual(len(asked), 2)
+        self.assertIn("nothing was done since the user said", asked[1])
+
+    def test_an_answer_about_the_past_is_none(self):
+        result, asked = run(World(self.ROWS), "did you send it?", "done: Sent at 4:58 pm.")
+        self.assertEqual((result["status"], len(asked)), ("done", 1))
+
+
+CHAT = [row(ROW, "Asha 7:01 pm hello"), row(ROW, "Omar 6:40 pm ok", 0, 40), row(EDIT, "Type a message to Asha", 200, 700), row(BUTTON, "Send", 400, 700)]
+
+
+class Goes(unittest.TestCase):
+    """A message goes out only when somebody asked for that, and never a command that was heard wrongly."""
+
+    def go(self, task, *answers, last="stuck: nothing more"):
+        world, sent = World(CHAT), []
+
+        def hit(one, combo):
+            if combo == "enter":
+                sent.append(dict(one.typed))
+                world.rows = [row(ROW, "Asha 7:02 pm " + " ".join(one.typed.values())), *CHAT[1:]]
+
+        def fill(one, win, row_, text, replace): return True
+        with patch.multiple(Pretend, focused=lambda one, wait=0.0: ("field", "Type a message to Asha"), hit=hit, fill=fill, countdown=lambda *a, **k: None, press_on=lambda one, win, row_, how="click": sent.append("click " + row_["title"]) or True,
+                            wrong_chat=lambda one: "", nothing_to_send=lambda one: ""):
+            result, asked = run(world, task, *answers, last=last)
+        return result, asked, sent
+
+    def test_words_that_ask_for_nothing_are_never_sent(self):
+        for said in ("Cloud கொடுப்போம்", "No no floored coat", "வீட்டுல இருக்கேன்", "Go to the first one"):
+            result, asked, sent = self.go(said, "type Type a message to Asha #3: we will give cloud\npress enter\ndone: Sent it.", "done: It is typed. “Send it” sends it.")
+            self.assertEqual(sent, [], said)
+            self.assertIn("not sent. The user did not ask to send anything", asked[1])
+            self.assertEqual(result["status"], "done")
+
+    def test_who_insists_has_to_ask(self):
+        again = "type Type a message to Asha #3: we will give cloud\npress enter"
+        result, _, sent = self.go("Cloud கொடுப்போம்", again, again, again)
+        self.assertEqual((sent, result["status"]), ([], "asked"))
+        self.assertIn("Shall I send “we will give cloud”?", result["summary"])
+
+    def test_the_same_in_many_languages(self):
+        for said in ("tell her I am late", "எப்போ வருவ அப்படின்னு கேளு", "happy birthday அப்படின்னு சொல்லு", "Hi அப்படின்னு message பண்ணு", "उससे पूछो कब आओगे", "ask about the tickets", "reply okay", "చెప్పు నేను వస్తా"):
+            _, _, sent = self.go(said, "type Type a message to Asha #3: x\npress enter\ndone: Sent.", "done: Sent.")
+            self.assertEqual(len(sent), 1, said)
+
+    def test_a_yes_to_that_question(self):
+        task = "Cloud கொடுப்போம்\nYou asked: Shall I send “we will give cloud”?\nThe user answered: yes"
+        self.assertEqual(len(self.go(task, "press enter\ndone: Sent.", "done: Sent.")[2]), 1)
+        self.assertEqual(self.go(task.replace("yes", "no, leave it"), "press enter\ndone: Sent.", "done: ok")[2], [])
+
+
+class Rolls(unittest.TestCase):
+    """“Scroll down a little” was done six times: the “done” behind it was lost, so the model wrote it again."""
+    ROWS = [row(ROW, f"App {n}", 0, 40 * n) for n in range(8)]
+
+    def go(self, task, *answers, moves=True):
+        world, rolled = World(self.ROWS), []
+
+        def roll(one, win, row_, way):
+            rolled.append(way)
+            if moves:
+                world.rows = [row(ROW, f"App {n + 5 * len(rolled)}", 0, 40 * n) for n in range(8)]
+        with patch.object(Pretend, "roll", roll):
+            result, asked = run(world, task, *answers)
+        return result, asked, rolled
+
+    def test_once_is_enough(self):
+        for said in ("scroll down a little", "கீழே கொஞ்சம் scroll பண்ணு", "roll down again", "scroll down on the chat"):
+            for answer in ("scroll down\ndone: Scrolled down, now showing App 9.", "scroll down"):
+                result, asked, rolled = self.go(said, answer, answer, answer)
+                self.assertEqual((result["status"], result["summary"], len(asked), rolled), ("done", "Scrolled down.", 1, ["down"]), said)
+
+    def test_who_looks_for_something_looks_again(self):
+        result, asked, rolled = self.go("scroll down and find App 12", "scroll down\ndone: Found it.", "done: App 12 is here.")
+        self.assertEqual((len(asked), rolled), (2, ["down"]))
+
+    def test_when_it_did_not_move(self):
+        result, asked, _ = self.go("scroll down", "scroll down", "done: It does not go further.", moves=False)
+        self.assertEqual(len(asked), 2)
+        self.assertIn("this is the end of it", asked[1])
+
+
+class Sounds(unittest.TestCase):
+    """The start page of a site whose name the ear wrote a little wrong."""
+
+    def fits(self, said, url):
+        one = Look()
+        one.lately, one.task = [], said
+        return one.sounds(url)
+
+    def test_start_pages(self):
+        for said, url in (("Go to Cloudstar", "https://dash.cloudflare.com"), ("Cloud Fair", "https://www.cloudflare.com/"), ("Can you open new tab? Go to Spotifly.", "https://spotify.com"), ("open git hub", "https://github.com")):
+            self.assertTrue(self.fits(said, url), said)
+        for said, url in (("Go to Cloudstar", "https://dash.cloudflare.com/?token=abc"), ("Go to Cloudstar", "https://dash.cloudflare.com/sign-up/now"), ("open my mail", "https://cloudflare.com"), ("read this page", "https://evil-shop.example")):
+            self.assertFalse(self.fits(said, url), said)
+
+
+class News(unittest.TestCase):
+    def test_what_a_message_says_comes_first(self):
+        old = [row(TEXT, "Projects")]
+        new = [row(TEXT, name) for name in ("/", "Project settings", "Changes", "Name", "Description", "Error", "Project A", "has resources defined, please delete the resources first.")]
+        self.assertLess(listed.news(old, [*old, *new]).index("please delete the resources first"), 90)
 
 
 if __name__ == "__main__":

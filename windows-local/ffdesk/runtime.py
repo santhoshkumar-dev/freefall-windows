@@ -41,6 +41,8 @@ DEFAULTS = {
     "speech": "en",             # the language that the ear on this PC writes down, by its code in ffdrive/tongues.py. All of them also understand English in between
     "answers_in": "",           # how Freefall writes its answers, see ffdrive/styles.py: "" as they speak, "en" English, "ta" Tamil, "ta-latn" Tanglish
     "types_in": "",             # the same for what it types for them to others: messages, replies, comments
+    "tone": "",                 # how it talks to the user: "" as usual, "friendly", "professional", "short", "playful", or "own:" and their own words
+    "called": "",               # another name that it listens to, such as "Ada". "Freefall" always works, see ffdrive/called.py
     "reflexes": True,           # for what is quick the model writes a small program, and this PC runs it at the speed of the screen
     "clean_sound": True,        # while this PC plays something, its sound is taken out of what the microphone hears
     "head_start": True,         # “open YouTube and …”: it is opened while the rest of the sentence is still being said

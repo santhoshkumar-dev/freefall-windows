@@ -4,6 +4,7 @@ import time
 
 from PySide6.QtCore import QTimer
 
+from ffdrive.called import by_name
 from ffdrive.cloud import withheld
 from ffdrive.intent import differs, only_names
 from ffdrive.mind import agreed, bare, refused
@@ -13,6 +14,9 @@ SLEEP = {"sleep", "stop listening", "stop listening to me", "you can stop listen
          "mic off", "microphone off", "pause listening"}
 WAKE = {"wake up", "start listening", "listen to me", "listen", "voice wake up", "turn on the microphone", "turn on the mic", "unmute the microphone",
         "unmute the mic", "microphone on", "mic on", "resume listening", "are you there", "freefall", "free fall"}
+# “Okay bye bye, stop listening”: it stands at the end, and nobody else is told to
+ENDS = re.compile(r"(?:^|\W)(?:stop listening|go to sleep)\W*$", re.I)
+OTHERS = re.compile(r"\b(?:don['’]?t|do not|never|if|when|whether|to stop|to go|why|did|does|you|him|her|them|they|he|she|and)\b", re.I)
 REPEAT = {"say that again", "say it again", "what did you say", "pardon", "come again", "repeat what you said", "what was that", "say again",
           "can you say that again", "could you say that again", "read it again", "read that again"}
 MORE = {"read on", "read more", "tell me more", "keep reading", "go on reading", "whats the rest", "the rest"}
@@ -39,7 +43,7 @@ def called(text):
 
 def exact(text):
     """Like bare(), with the name left in: “close” and “close Freefall” are not the same."""
-    text = " ".join(re.sub(r"[^\w ]", "", text.casefold()).split()).replace("free fall", "freefall")
+    text = " ".join(re.sub(r"[^\w ]", "", by_name(text).casefold()).split()).replace("free fall", "freefall")
     return re.sub(r"^(?:please|can you|could you) | please$", "", text)
 
 
@@ -120,7 +124,7 @@ class Own:
             d.set_mode(MODES[key])
             ear.tell("Drive mode. I can work on your computer." if d.mode() == "drive" else
                      "View mode. I only answer questions. Say “drive mode” when I should work for you.")
-        elif key in SLEEP:
+        elif key in SLEEP or ENDS.search(text) and len(text.split()) <= 14 and not OTHERS.search(text):
             ear.sleep()
         elif key in REPEAT:
             ear.tell(ear.voice.last or "I have not said anything yet.", 600)

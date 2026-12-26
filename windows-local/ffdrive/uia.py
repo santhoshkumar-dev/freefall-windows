@@ -218,7 +218,7 @@ def on_screen(win, limit=6000, states=False):
     wanted = (30005,30001,30003,30010,30019,30079,30002,*(STATES.values() if states else ()))
     rows = []
     with session(win.hwnd) as (root, _, engine):
-        if prop(root,30002) != win.pid:
+        if not _mine(root,win):
             raise OSError("Accessibility identity changed")
         cache = interface(engine,20)
         query = found = seen = public = None
@@ -257,7 +257,7 @@ def links(win, limit=4000):
     """[(name, address)] of every link of the page in a browser, in reading order, also of those that are scrolled away."""
     out = []
     with session(win.hwnd) as (root, _, engine):
-        if prop(root,30002) != win.pid:
+        if not _mine(root,win):
             raise OSError("Accessibility identity changed")
         cache = interface(engine,20)
         query = found = None
@@ -285,7 +285,7 @@ def links(win, limit=4000):
 def _itself(win, kind, title, rect, act):
     """Do something with a control itself, not with a place on the screen: the one of this kind and name that is nearest to `rect`. `act(element)` -> whether it could."""
     with session(win.hwnd) as (root, _, engine):
-        if prop(root,30002) != win.pid:
+        if not _mine(root,win):
             raise OSError("Accessibility identity changed")
         cache = interface(engine,20)
         query = found = best = None
@@ -371,10 +371,72 @@ def _document(el, limit):
             release(ptr)
 
 
+def _pane(el):
+    """Whether this is the part of a terminal in which commands are typed: Windows Terminal, or the old console. It takes the keyboard, and it is no field."""
+    return prop(el,30012)=="TermControl" or prop(el,30011)=="Text Area" and prop(el,30003)==50030
+
+
+def _seen(el, limit=20000):
+    """The text of a control as far as it can be seen right now, without what has scrolled away."""
+    pattern, ranges, out = _text_pattern(el), None, []
+    try:
+        if not pattern:
+            return ""
+        ranges, count = interface(pattern,6), I()
+        call(ranges,3,(P,),c.byref(count))
+        for n in range(min(count.value,200)):
+            part = interface(ranges,4,(I,),n)
+            try:
+                raw = P(interface(part,12,(I,),limit))
+                if raw:
+                    try:
+                        out.append(c.wstring_at(raw.value, aut.SysStringLen(raw)))
+                    finally:
+                        aut.SysFreeString(raw)
+            finally:
+                release(part)
+        return "\n".join(out).replace("\r\n","\n").replace("\r","\n")
+    finally:
+        for ptr in (ranges,pattern):
+            release(ptr)
+
+
+def console(win):
+    """(its place, the text that stands there now) of a terminal. With several side by side the one with the keyboard, else the largest. None when this is no terminal."""
+    panes = []
+    with session(win.hwnd) as (root, _, engine):
+        if not _mine(root,win):
+            raise OSError("Accessibility identity changed")
+        for kind in (50020,50030):
+            query, matches, count = interface(engine,23,(I,VARIANT),30003,VARIANT(vt=3,val=kind)), None, I()
+            try:
+                matches = interface(root,6,(I,P),4,query)
+                call(matches,3,(P,),c.byref(count))
+                for n in range(min(count.value,300)):
+                    el = interface(matches,4,(I,),n)
+                    try:
+                        if _pane(el) and (rect := prop(el,30001)) and min(rect[2:])>0 and prop(el,30022) is not True:
+                            panes.append((prop(el,30008) is True,rect[2]*rect[3],rect,_seen(el)))
+                    finally:
+                        release(el)
+            finally:
+                release(matches)
+                release(query)
+            if panes:
+                return max(panes,key=lambda one: one[:2])[2:]
+    return None
+
+
+def _mine(el, win):
+    """This belongs to the program of the window. The old console is drawn by another program than the one that runs in it."""
+    pid = prop(el,30002)
+    return pid==win.pid or wu._class(win.hwnd)=="ConsoleWindowClass" and wu.exe_of(pid) in ("conhost.exe","openconsole.exe")
+
+
 def within(el, win):
     """The control belongs to this window's app. Many apps show a web page of a second process inside their window."""
     pid = prop(el,30002)
-    return pid==win.pid or (wu.exe_of(pid)=="msedgewebview2.exe" and wu.user32.GetForegroundWindow()==win.hwnd)
+    return _mine(el,win) or (wu.exe_of(pid)=="msedgewebview2.exe" and wu.user32.GetForegroundWindow()==win.hwnd)
 
 
 def focused_text(win, limit=20000):
@@ -394,7 +456,7 @@ def focused_text(win, limit=20000):
 
 
 def focus_name(win):
-    """What the keyboard goes to: ("field", "cell", "button" or "secret", its name). ("", "") when it is nothing in particular."""
+    """What the keyboard goes to: ("field", "cell", "line" of a terminal, "button" or "secret", its name). ("", "") when it is nothing in particular."""
     with session(win.hwnd) as (_, _, engine):
         el = P(interface(engine,8))
         try:
@@ -402,6 +464,8 @@ def focus_name(win):
                 return "", ""
             if prop(el,30019) is not False:
                 return "secret", ""
+            if _pane(el):
+                return "line", "the command line"
             kind, name = prop(el,30003), " ".join((prop(el,30005) or "").split())
             if kind in (50032,50033) or (kind==50030 and (wu._class(win.hwnd)=="Chrome_WidgetWin_1" or prop(el,30002)!=win.pid)):
                 return "", ""           # a window or a whole web page
@@ -519,10 +583,14 @@ def reveal(win, words, limit=4000):
 
 
 def text(win, limit=20000):
-    """The page or document in a window as plain text, from the app itself. "" when it offers none.
-    Some apps put one document into another of the same size, and only the inner one has the text."""
+    """The page or document in a window as plain text, from the app itself. Of a terminal what can be seen of it. "" when it offers none."""
+    return _page(win,limit) or (console(win) or ("",""))[1]
+
+
+def _page(win, limit):
+    """Some apps put one document into another of the same size, and only the inner one has the text."""
     with session(win.hwnd) as (root, _, engine):
-        if prop(root,30002) != win.pid:
+        if not _mine(root,win):
             raise OSError("Accessibility identity changed")
         query = interface(engine,23,(I,VARIANT),30003,VARIANT(vt=3,val=50030))     # documents
         found, shown = None, []
@@ -551,7 +619,7 @@ def masks(win):
     """Have UIA filter for password controls without retrieving document text."""
     result = []
     with session(win.hwnd) as (root, _, engine):
-        if prop(root,30002) != win.pid:
+        if not _mine(root,win):
             raise OSError("Accessibility identity changed")
         query = interface(engine,23,(I,VARIANT),30019,VARIANT(vt=11,val=-1))
         matches = None
@@ -583,7 +651,7 @@ def sealed(win):
     not say so). What that is, is never handed on: only its being there is looked at."""
     found = []
     with session(win.hwnd) as (root, _, engine):
-        if prop(root,30002) != win.pid:
+        if not _mine(root,win):
             raise OSError("Accessibility identity changed")
         query = interface(engine,23,(I,VARIANT),30019,VARIANT(vt=11,val=-1))
         matches = None
@@ -605,6 +673,75 @@ def sealed(win):
             release(matches)
             release(query)
     return found
+
+
+def close_tabs(win, gone, guard=lambda: None):
+    """Close tabs of a browser by the button that each of them has: no menu, no pointer, and none of them comes to the front first. `gone(title)`: whether this one is to go. How many were told to."""
+    with session(win.hwnd) as (root, walker, engine):
+        if not _mine(root,win):
+            raise OSError("Accessibility identity changed")
+        query, found, count, buttons = interface(engine,23,(I,VARIANT),30003,VARIANT(vt=3,val=50019)), None, I(), []
+        try:
+            found = interface(root,6,(I,P),4,query)
+            call(found,3,(P,),c.byref(count))
+            for n in range(min(count.value,300)):
+                el = interface(found,4,(I,),n)
+                best, place = None, None
+                try:
+                    if gone(prop(el,30005) or ""):
+                        kid = interface(walker,4,(P,),el)
+                        while kid:
+                            rect = prop(kid,30001) if prop(kid,30003)==50000 and prop(kid,30031) is True else None
+                            following = interface(walker,6,(P,),kid)
+                            if rect and (best is None or rect[0]>place):        # the one at its right end. A tab with sound has another one to mute it
+                                release(best)
+                                best, place = kid, rect[0]
+                            else:
+                                release(kid)
+                            kid = following
+                finally:
+                    release(el)
+                if best:
+                    buttons.append(best)
+            pressed = 0
+            for one in buttons:
+                guard()
+                pattern = P(interface(one,16,(I,),10000))
+                if pattern:
+                    try:
+                        call(pattern,3)
+                        pressed += 1
+                    except OSError:
+                        pass                    # it is gone already
+                    finally:
+                        release(pattern)
+            return pressed
+        finally:
+            for ptr in (*buttons,found,query):
+                release(ptr)
+
+
+def into_sealed(win):
+    """Put the cursor into the password field of this window, when it shows exactly one. Whether that is so."""
+    with session(win.hwnd) as (root, _, engine):
+        query, matches, count, there = interface(engine,23,(I,VARIANT),30019,VARIANT(vt=11,val=-1)), None, I(), []
+        try:
+            matches = interface(root,6,(I,P),4,query)
+            call(matches,3,(P,),c.byref(count))
+            for n in range(min(count.value,32)):
+                el = interface(matches,4,(I,),n)
+                rect = prop(el,30001)
+                if rect and min(rect[2:])>0 and not prop(el,30022) and prop(el,30010) is not False:
+                    there.append(el)
+                else:
+                    release(el)
+            if len(there) != 1:
+                return False
+            call(there[0],3)
+            return True
+        finally:
+            for ptr in (*there,matches,query):
+                release(ptr)
 
 
 def focus_info(win):

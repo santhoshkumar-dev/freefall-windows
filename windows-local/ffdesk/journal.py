@@ -8,6 +8,7 @@ and delete all of it there.
 import re
 import threading
 import time
+from difflib import SequenceMatcher
 
 from ffdrive import spoken, tongues
 from ffdrive.cloud import withheld
@@ -71,6 +72,7 @@ class Journal:
         self.d, self.folder, self.live = desk, folder, live
         self.lock = threading.Lock()
         self.story = []                 # what was noted of the running task already
+        self.last = "", 0.0             # the phrase that was noted last, and when
         self.quiet = self.hush = 0.0    # the second: until when nothing that is typed is noted
         self.day = ""
 
@@ -82,10 +84,13 @@ class Journal:
 
     def begin(self):
         """Freefall has started."""
-        s = self.d.s
+        from ffdrive import memory
+        s, gone = self.d.s, memory.tidy()
         self.live = True
         provider = s.get("cloud_provider") or "local"
         self.write("START", "", f"Freefall · {provider} · {(s.get('cloud_models') or {}).get(provider, '')} · ear: {tongues.LANGUAGES[tongues.code(s.get('speech'))][0]} · agent: {s.get('agent', 'codex')}")
+        if gone:
+            self.write("NOTED", "", "a note about the language of messages is out of the memory: that is a setting now")
 
     def write(self, kind, text="", about=""):
         """`about`: what Freefall itself puts before the text, such as times and numbers."""
@@ -111,10 +116,14 @@ class Journal:
     # ---- what happens
     def heard(self, text, spoken=True, by=""):
         """`by`: the part of Freefall that took it. Of what is dictated only the number of words is noted."""
-        kind = "HEARD" if spoken else "TYPED"
+        kind, now = "HEARD" if spoken else "TYPED", time.monotonic()
         if by == "Dictation":
             return self.write(kind, "", f"({len(text.split())} words, for the text that is being written)")
-        self.write(kind, text, f"({by}) " if by else "")
+        if text == self.last[0] and now - self.last[1] < 1:
+            return                      # one part of Freefall has passed it on to the next
+        self.last = text, now
+        music = spoken and getattr(getattr(getattr(self.d, "listener", None), "mic", None), "cleaning", False) is True      # what is heard then may come from the loudspeaker
+        self.write(kind, text, (f"({by}) " if by else "") + ("(with sound) " if music else ""))
 
     def noise(self, what):
         if time.monotonic() - self.quiet > QUIET:
@@ -128,10 +137,10 @@ class Journal:
             self.story = []
         elif ev == "progress":
             story = [str(line) for line in e.get("story") or ()]
-            # The story may have lost older lines at its beginning: what is new stands behind the last line that is known
-            known = next((n for n in range(len(story), 0, -1) if self.story and story[n - 1] == self.story[-1] and story[max(0, n - 3):n] == self.story[-min(3, n):]), 0)
-            for line in story[known:]:
-                self.write("DID", line[:500])
+            # The story may have lost older lines, and its last one may say it in another way by now. Only what is new is noted
+            for what, _, _, a, b in SequenceMatcher(None, self.story, story, False).get_opcodes():
+                for line in story[a:b] if what in ("insert", "replace") else ():
+                    self.write("DID", line[:500])
             self.story = story or self.story
         elif ev == "result":
             if e.get("status") == "asked" and spoken.wants(str(e.get("summary") or "")):

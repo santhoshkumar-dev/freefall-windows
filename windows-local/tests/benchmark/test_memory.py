@@ -4,6 +4,7 @@ The window class is real, the file lies in a temporary folder. Microphone, task 
 
   python -B tests/benchmark/test_memory.py
 """
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -16,6 +17,26 @@ from ffdrive import memory, mind
 
 d, p, v, pump = H.d, H.p, H.v, H.pump
 OPEN = continuous.Continuous.open       # the tests of the listener replace it
+
+
+class Ways(unittest.TestCase):
+    """In which language Freefall writes is a setting, and no fact about somebody."""
+
+    def test_one_sentence_changes_nothing_for_good(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(memory, "FILE", Path(folder) / "memory.json"):
+            for text in ("They want replies written in English, not Tanglish.", "They want replies written in Tanglish (Tamil in Latin letters).", "The user prefers messages in Hinglish", "They want answers in Tamil"):
+                self.assertEqual(memory.add("fact", text), memory.SETTING, text)
+                self.assertEqual(memory.add("learned", text), memory.SETTING, text)
+            for text in ("Their name is Omar", "They speak Tamil", "Asha wants messages in English", "They like English films", "They teach English in a school"):
+                self.assertEqual(memory.add("fact", text), "", text)
+            self.assertEqual(len(memory.load()["facts"]), 5)
+
+    def test_what_was_kept_before_goes_away(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(memory, "FILE", Path(folder) / "memory.json"):
+            memory._write(memory.FILE, json.dumps(dict(facts=["Their name is Omar", "They want replies written in English, not Tanglish"], commands={}, learned=[])))
+            self.assertEqual(memory.tidy(), ["They want replies written in English, not Tanglish"])
+            self.assertEqual(memory.load()["facts"], ["Their name is Omar"])
+            self.assertEqual(memory.tidy(), [])
 
 
 class Store(unittest.TestCase):

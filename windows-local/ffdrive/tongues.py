@@ -10,7 +10,7 @@ import unicodedata
 
 from . import tamil
 
-# code: (its name, how its speakers write it). English has the ear that knows it best (qwen_ear.py), all others share one (indic_ear.py).
+# code: (its name, how its speakers write it). They all share one ear (indic_ear.py).
 LANGUAGES = {
     "en": ("English", "English"), "ta": ("Tamil", "தமிழ்"), "hi": ("Hindi", "हिन्दी"), "te": ("Telugu", "తెలుగు"), "kn": ("Kannada", "ಕನ್ನಡ"), "ml": ("Malayalam", "മലയാളം"), "bn": ("Bengali", "বাংলা"),
     "mr": ("Marathi", "मराठी"), "gu": ("Gujarati", "ગુજરાતી"), "pa": ("Punjabi", "ਪੰਜਾਬੀ"), "ur": ("Urdu", "اردو"), "or": ("Odia", "ଓଡ଼ିଆ"), "as": ("Assamese", "অসমীয়া"), "ne": ("Nepali", "नेपाली"),

@@ -8,7 +8,7 @@ import time
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 
-from ffdrive import indic_ear, styles, tongues
+from ffdrive import called, indic_ear, styles, tongues
 from ffdrive.mind import STOP, agreed, bare, refused
 from . import colours, signin
 from .common import Voiced
@@ -158,7 +158,19 @@ class Setup:
                 return True
             update(d, "speech", speech)
             self.tell("I listen to English now." if speech == "en" else f"I understand {name} and English now. {tongues.LANGUAGES[speech][1]}")
-        elif chosen := styles.wish(text):
+        elif (name := called.wish(text)) is not None:
+            from .settings import update
+            if why := called.problem(name):
+                self.tell(why)
+            else:
+                update(d, "called", name)
+                self.tell(f"Good, call me {name} from now on: “Hey {name}, open my mail”. Freefall still works too." if name else "Okay, just call me Freefall again.")
+        elif (chosen := styles.wish(text)) and chosen[0] == "tone":
+            from .settings import update
+            update(d, *chosen)
+            self.tell({"friendly": "Sure! From now on I talk to you like a friend.", "professional": "Certainly. From now on I answer in a professional tone.", "short": "Okay. Short from now on.",
+                       "playful": "Deal. From now on with a wink."}.get(chosen[1], "Okay, I talk the normal way again."))
+        elif chosen:
             from .settings import update
             update(d, *chosen)
             what = "I answer" if chosen[0] == "answers_in" else "I type your messages"

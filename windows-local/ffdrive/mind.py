@@ -369,7 +369,7 @@ HOLD = {"wait", "wait wait", "pause", "hold on", "hang on", "one second", "one m
 GO = {"continue", "go on", "go ahead", "carry on", "keep going", "resume", "proceed", "continue please", "you can continue", "okay continue", "ok continue"}
 SKIP = {"skip", "skip it", "skip that", "skip this", "skip this step", "skip that step", "next step"}
 AGAIN = {"try again", "try it again", "retry", "do it again", "once again", "again", "do that again", "repeat that"}
-QUIET = {"quiet", "be quiet", "stop talking", "shut up", "silence", "stop speaking", "enough"}
+QUIET = {"quiet", "be quiet", "stop talking", "shut up", "silence", "stop speaking"}
 YES = {"yes", "yeah", "yep", "yes please", "yes send it", "yes do it", "send it", "do it", "go ahead", "approve", "approve this action",
        "confirm", "allow", "allow it", "yes go ahead", "sure", "yes confirm", "okay send it", "ok send it", "okay", "ok"}
 NO = {"no", "nope", "no no", "dont", "do not", "dont send it", "do not send it", "deny", "no dont", "no thanks", "dont do it"}
@@ -412,18 +412,24 @@ def nod(key):
     return 0 < len(words) <= 4 and all(word in NODS or re.fullmatch(r"(?:h?m+)+", word) for word in words) and key not in {"it", "i", "all"}
 
 
+# “Okay fine stop”, “no no stop it”, “enough”: whatever stands around it, everything is to stop. Not “stop there”, which is about scrolling
+_ENDS_IT = re.compile(r"(?:(?:ok|okay|fine|no|nah|hey|oh|please|just|now|alright|all right|enough|yes|yeah|wait|stop|thats|that is|it|this|leave)\s+)*(?:stop|enough|ஸ்டாப்|stap|shtop)(?:\s+(?:it|that|this|now|please|okay|ok|enough|stop|all|everything|thanks|thank you|man|bro|da|pa|yaar))*")
+
+
 def bare(text):
     """A phrase as compared: no punctuation, no name, no politeness. A command in another language is the English one."""
     text = " ".join(re.sub(rf"[^\w {tongues.LETTERS}]", "", tongues.plain(text).casefold().replace("’", "'").replace("'", "")).split())
     text = re.sub(r"^(?:(?:hey|ok|okay|please|freefall|free fall)\s+)+(?=\w)", "", text)
     text = re.sub(r"(?<=\w)(?:\s+(?:please|freefall|free fall|right now|now))+$", "", text)
     again = re.fullmatch(r"(.+?)(?: \1)+", text)       # "Stop! Stop! Stop!"
-    return again[1] if again and any(again[1] in words for words in (STOP, HOLD, QUIET, GO, SKIP, YES, NO)) else text
+    if again and any(again[1] in words for words in (STOP, HOLD, QUIET, GO, SKIP, YES, NO)):
+        return again[1]
+    return "stop" if _ENDS_IT.fullmatch(text) and text not in STOP else text
 
 
 # ---- commands that need no model
 
-_POLITE = re.compile(r"^(?:(?:please|can you|could you|would you|will you|just|now|so|well|okay|ok|hey|hi|freefall|free fall|and|then|also|i want you to|i need you to|go ahead and)[\s,.!]+)+", re.I)
+_POLITE = re.compile(r"^(?:(?:please|i said|i say|i mean|i meant|no|can you|could you|would you|will you|just|now|so|well|okay|ok|hey|hi|freefall|free fall|and|then|also|i want you to|i need you to|go ahead and)[\s,.!]+)+", re.I)
 _TAIL = re.compile(r"[\s,]+(?:please|for me|now|right now|thanks|thank you)[.!? ]*$", re.I)
 _QUICK = [(re.compile(pattern, re.I), kind, arg) for pattern, kind, arg in (
     (r"undo(?: that| it| this)?", "press", "ctrl+z"), (r"redo(?: that| it)?", "press", "ctrl+y"),
@@ -438,7 +444,8 @@ _QUICK = [(re.compile(pattern, re.I), kind, arg) for pattern, kind, arg in (
     (r"(?:turn |put )?(?:the )?(?:volume|sound) down(?: a (?:bit|little))?|(?:turn it down|quieter|(?:decrease|lower|reduce) (?:the )?(?:volume|sound))", "volume", "down"),
     (r"mute(?: (?:it|the (?:sound|volume|computer|pc)|sound))?", "volume", "mute"),
     (r"unmute(?: (?:it|the (?:sound|volume|computer|pc)|sound))?", "volume", "unmute"),
-    (r"(?:pause|stop|turn off)(?: (?:the|this))? (?:music|song|video|playback|audio)", "media", "pause"),
+    (r"(?:pause|stop|turn off|pass|paas|pose|paws|post)(?: (?:the|this|that|my))? (?:music|song|video|playback|audio|track)(?: (?:on|in|of) (?:the )?youtube(?: music)?)?|(?:pause|pass|paas|pose|paws|post) (?:the )?youtube(?: music)?",
+     "media", "pause"),       # “pause” is often heard as “pass”
     (r"(?:resume|unpause|play|(?:continue|go on|carry on)(?: (?:with|playing))?|start)(?: (?:the|this))? (?:music|song|video|playback|audio)(?: again)?|play|(?:keep|continue|resume) playing", "media", "play"),
     (r"(?:play |go to |skip to )?(?:the )?next (?:song|track|video)|skip (?:this |the )?(?:song|track)", "media", "next"),
     (r"(?:play |go to |go back to )?(?:the )?(?:previous|last) (?:song|track)", "media", "previous"),
@@ -459,9 +466,10 @@ def quick(text):
     for pattern, kind, arg in _QUICK:
         if pattern.fullmatch(t):
             return [Step(kind, arg, said=text)]
-    m = re.fullmatch(r"(?:set |turn |put )?(?:the )?volume (?:to |at )?(\d{1,3}) ?(?:%|percent)?", t, re.I)
+    m = re.fullmatch(r"(?:set |turn |put )?(?:the )?volume (to |at )?(\d{1,4}) ?(?:%|percent)?", t, re.I)
     if m:
-        return [Step("volume", str(min(100, int(m[1]))), said=text)]
+        level = int(m[2][1:]) if not m[1] and int(m[2]) > 100 and re.fullmatch(r"2(?:[1-9]\d?|100)", m[2]) else int(m[2])         # “volume to 70” is heard as “volume 270”
+        return [Step("volume", str(min(100, level)), said=text)]
     m = re.fullmatch(r"(?:press|hit|tap)(?: the)? (.{1,40})", t, re.I)
     if m and keys(m[1], own=True):
         return [Step("press", keys(m[1], own=True), said=text)]
@@ -477,14 +485,24 @@ def quick(text):
 
 ITSELF = re.compile(r"(?:(?:the|this|that|current|my|active) )*(?:it|this|that|the|my|current|active|window|app|page|screen|browser|one|tab|stuff|thing)?", re.I)
 RESUMES = re.compile(r"\b(?:resume|unpause|continue|go on|carry on|keep)\b", re.I)
-AT_ONCE = {"scroll", "minimize_all", "new_tab", "next_tab", "prev_tab", "reopen_tab", "back", "forward", "close_tab", "minimize", "maximize", "restore", "close"}
+AT_ONCE = {"scroll", "minimize_all", "new_tab", "close_others", "next_tab", "prev_tab", "reopen_tab", "back", "forward", "close_tab", "minimize", "maximize", "restore", "close"}
+
+
+# How “scroll” is heard, before a word that says where to
+_ROLLS = re.compile(r"\b(?:roll|role|rule|crawl|stroll|scrol|troll|squall|scroll)(?:ing)?(?=\s+(?:(?:the|this|a|it|page|screen|little|bit|more|all|way|right|to)\s+)*(?:up|down|top|bottom)\b)", re.I)
+
+
+# How “open new tab” is heard: Open UTAB, Open your tap, Open your tablet, Open Newton, OpenAI Utah
+_NEW_TAB = re.compile(r"(?:(?:please|can you|could you|now|and|okay|ok|yeah|yes|just)\W+)*open(?:ing|s|ai| ai)?\s+(?:an?\s+|the\s+)?(?:(?:new|your|you|u|knew|another)[\s-]*)?(?:tabs?|taps?|utabs?|utaps?|utah|newton|newtab|tablet)\W*", re.I)
 
 
 def obvious(text):
     """Steps for the few commands that mean the same on every screen: a key, the sound, the player, scrolling, the window or the tab in front,
     and an app of Windows by its name. Everything else has to be understood by somebody who sees the screen."""
     from . import launcher as L, window_actions as WA
-    text = tongues.plain(text)
+    text = _ROLLS.sub("scroll", re.sub(r"^(?:\W*(?:wait|no|okay|ok|yes|yeah)\b\W*)+(?=(?:s?c?r?roll|role|scroll)\b)", "", tongues.plain(text), flags=re.I))
+    if _NEW_TAB.fullmatch(text) and not ((said := re.search(r"newton|tablet", text, re.I)) and L.resolve_app(said[0])):
+        text = "open new tab"
     steps = [s for s in quick(text) or () if s.kind == "volume" or s.kind == "press" and s.arg != "ctrl+s" or s.kind == "media" and (s.arg != "play" or RESUMES.search(text))]
     if steps:
         return steps

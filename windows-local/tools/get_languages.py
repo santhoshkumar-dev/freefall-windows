@@ -1,4 +1,4 @@
-"""Fetch what Freefall needs to understand 26 languages of India, each with English in the same sentence: the speech model (1.4 GB) and the program that runs it (18 MB).
+"""Fetch the ear of Freefall. It understands English and 26 languages of India, each with English in the same sentence: the speech model (1.4 GB) and the program that runs it (18 MB).
 
 Built with Indic-Transcribe-Flex from Bodhan AI / AI4Bharat. The model is under the Indic Open Model License 1.0, transcribe.cpp under the MIT license.
 

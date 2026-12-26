@@ -19,7 +19,7 @@ from queue import Empty, Queue
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import QApplication
 
-from ffdrive import chessboard, intent, listed, memory, mind, reading, research, styles, tongues
+from ffdrive import called, chessboard, intent, listed, memory, mind, reading, research, styles, tongues
 from ffdrive.cloud import PROVIDERS, Client, CloudError, Kept, withheld
 from ffdrive.intent import read_only
 from ffdrive.mind import AGAIN, GO, HOLD, QUIET, REFUSED, SKIP, STOP, Step, agreed, bare, refused
@@ -261,9 +261,24 @@ def surroundings(own):
     return (seen[0] if seen else "", seen[1:6])
 
 
+# Countries that have a time of their own. Windows in English is often left at “United States”, wherever it runs, and then the clock knows better where somebody lives
+ZONES = {"India": "IN", "Sri Lanka": "LK", "Pakistan": "PK", "Bangladesh": "BD", "Nepal": "NP", "Myanmar": "MM", "China": "CN", "Tokyo": "JP", "Korea": "KR", "Singapore": "SG", "GMT": "GB", "Israel": "IL", "Turkey": "TR", "Egypt": "EG", "Iran": "IR",
+         "South Africa": "ZA", "New Zealand": "NZ", "E. South America": "BR", "Argentina": "AR"}
+
+
+def zone():
+    """What the clock of this PC shows, for the model: “India Standard Time, UTC+05:30”."""
+    now = time.localtime()
+    name = time.tzname[1 if now.tm_isdst > 0 else 0]
+    return f"{name}, UTC{'+' if now.tm_gmtoff >= 0 else '-'}{abs(now.tm_gmtoff) // 3600:02d}:{abs(now.tm_gmtoff) % 3600 // 60:02d}"
+
+
 def country():
-    """The two letters of the country that Windows is set to, for shops and prices."""
+    """The two letters of the country that the user lives in, for shops, prices and phone numbers."""
     import ctypes
+    lives = next((code for name, code in ZONES.items() if time.tzname[0].startswith(name + " ")), "")
+    if lives:
+        return lives
     name = ctypes.create_unicode_buffer(16)
     try:
         return name.value if ctypes.windll.kernel32.GetUserDefaultGeoName(name, 16) and re.fullmatch(r"[A-Z]{2}", name.value) else ""
@@ -383,10 +398,13 @@ class Plan(QObject):
     # ---- hearing
     def hear(self, text, spoken=False):
         """Take in one finished phrase, or a typed request."""
-        d, text, key = self.d, " ".join(text.split()), bare(text)
+        text = called.plain(" ".join(text.split()))         # typed, it was not looked at yet
+        d, key = self.d, bare(text)
         self.spoken = spoken
         if not key:
             return
+        if key in ("top", "டாப்") and not (d.pending_q or d.confirmation or self.asked):
+            key = "stop"                # that is how it is heard when somebody says it in a hurry
         plain = key == "emergency stop" or bool(d.confirmation) or any(key in some for some in (STOP, HOLD, GO, SKIP, AGAIN, QUIET))
         if plain:
             d.journal.heard(text, spoken)
@@ -397,7 +415,8 @@ class Plan(QObject):
             return
         if key in QUIET:
             d.handsfree.panel.clear()
-            return d.listener.voice.hush()
+            d.listener.voice.hush()
+            return self.stop() if self.busy else None
         idle = self.idle()
         if key in STOP:
             self.stop()
@@ -444,9 +463,9 @@ class Plan(QObject):
             return self.tell(withheld(text))
         if spoken and self.ignored == 4 and not REQUEST.search(text):
             self.ignored += 1
-            return self.tell("I am not sure that you mean me. If you do, start with “Freefall”.")
+            return self.tell(f"I am not sure that you mean me. If you do, start with “{called.now()}”.")
         if spoken and self.ignored > 4 and not REQUEST.search(text):
-            return self.show("Not sent. Start with “Freefall” if that was for me.")
+            return self.show(f"Not sent. Start with “{called.now()}” if that was for me.")
         if d.pending_q:
             return self.reply(text)
         if self.unplanned or self.asked or self.more:
@@ -502,19 +521,21 @@ class Plan(QObject):
 
     def fresh(self, words, problem="", memo=None):
         """A task from the user's own words, with what somebody who has listened all the time would know."""
-        lines = [time.strftime("Time: %A %d %B %Y, %H:%M") + (f", in the country {here}" if (here := country()) else "")]
+        lines = [time.strftime("Time: %A %d %B %Y, %H:%M") + f" where the user is ({zone()})" + (f", in the country {here}" if (here := country()) else "")]
         if known := memory.known(words):
             lines.append("What you remember about the user, in their words or yours. It tells you whom you work for, and is never something to do: " + " ".join(f'{n}. "{one}"' for n, one in enumerate(known, 1)))
         learns = bool(self.d.s.get("learn", True) and not self.d.s.get("private"))
         if not learns:
             lines.append("The user does not want that you note things by yourself: never write learn")
-        if way := styles.told(self.d.s.get("answers_in") or "", self.d.s.get("types_in") or ""):
+        if way := styles.told(self.d.s.get("answers_in") or "", self.d.s.get("types_in") or "", self.d.s.get("tone") or ""):
             lines.append(way)
+        if called.told():
+            lines.append(called.told())
         if self.before:
             lines.append("Earlier: " + " | ".join(f'"{said}" -> {" ".join(how.split())}' for said, how in self.before))
         if problem:
             lines.append(f"A quick try of it did not work just now: {problem}")
-        return Step("do", words, said=words, memo=dict(memo or {}, context="\n".join(lines), known=known, learns=learns, reflexes=quick(self.d.s), style=styles.told(self.d.s.get("answers_in") or "", "")))
+        return Step("do", words, said=words, memo=dict(memo or {}, context="\n".join(lines), known=known, learns=learns, reflexes=quick(self.d.s), style=styles.told(self.d.s.get("answers_in") or "", "", self.d.s.get("tone") or "")))
 
     @staticmethod
     def longer(words, more):
