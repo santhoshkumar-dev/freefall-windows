@@ -131,6 +131,62 @@ def secret(text):
             or found.what == "password" and bool(re.search(r"\bpass ?(?:word|phrase|code)s?\b\W+(?:it'?s|it is|that'?s)\b", text.replace("’", "'"), re.I)))
 
 
+# What an answer begins with that is no password but another wish, or words about it.
+_ELSE = re.compile(r"(?:(?:ok|okay|so|and|now|please|hey|hi|freefall|actually|but|oh|well|just|then)\W+)*(?:(?:sign|log)(?: ?in| on| out| up| me)?|open|close|click|press|tap|go|search|find|look|scroll|stop|cancel|wait|hold|skip|never ?mind|forget|forgot|play|pause|"
+                   r"switch|show|read|tell|send|call|delete|remove|clear|erase|retry|retray|try|repeat|undo|use (?:(?:my|the|a|an|another) )?(?:google|saved|different|other|passkey|fingerprint|authenticator|old|same|apple|facebook)|google|facebook|apple|passkey|"
+                   r"why|what|which|where|who|when|how|can|could|do|does|did|is|are|will|would|shall|should|i (?:do|don|did|can|could|for|forgot|forget|lost|want|need|will|have|am|m|haven|think|already)|it (?:is |s )?(?:wrong|not|correct|right|already|saved)|"
+                   r"no|not|nope|don|yes|yeah|yep|sure|later|there|that|you|let|we|minimi[sz]e|maximi[sz]e|create|generate|change|reset|first|second|third|next|back|the (?:first|second|last|other|saved|same))\b", re.I)
+_MIXED = re.compile(r"(?!\d+(?:st|nd|rd|th)\b)(?=[^\s]*[^\W\d_])(?=[^\s]*\d)[^\s,.;]{3,}|[^\W_][@#$%^&*!_][^\W_]", re.I)       # tiger77, T@iger
+_MAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+|[\w.+-]+(?:\s+dot\s+\w+)*\s+at\s+(?!the rate\b)[\w-]+(?:\s+dot\s+\w+)+", re.I)
+
+
+# No, I do not want that, I do not know it, I have forgotten it: in the languages that the ear writes in their own letters
+_NOT = re.compile("வேண்டா|வேணா|இல்ல|தெரியா|தெரியல|மறந்து|விடு|அப்புறம்|ஏன்|என்ன|எதுக்கு|नहीं|नही|मत|भूल|पता नह|छोड़|रहने दो|बाद में|क्यों|क्या|వద్దు|లేదు|తెలియ|మర్చి|ఎందుకు|ಬೇಡ|ಇಲ್ಲ|ಗೊತ್ತಿಲ್ಲ|ಮರೆತ|വേണ്ട|ഇല്ല|അറിയില്ല|മറന്നു|না|জানি না|ভুলে|नको|नाही|ના|નથી|ਨਹੀਂ|نہیں")
+
+
+def _spelled(text):
+    """Whether characters are read out here, whatever word stands between them."""
+    heard = _numbers(text)
+    for name in sorted((name for name in spelling.SYMBOLS if len(name) > 3), key=len, reverse=True):
+        heard = re.sub(rf"\b{re.escape(name)}\b", " @ ", heard, flags=re.I)
+    words = re.findall(r"[^\s,.;:]+", heard)
+    single = sum(len(word) == 1 or word.isdigit() for word in words)
+    return single >= 3 and single >= .5 * len(words)
+
+
+def answer(text, asked, question=""):
+    """What somebody says to a question for something secret: [Told]. It belongs to nobody but this PC, so all counts as the answer that is not clearly something else: then None.
+    A Told without text: it was meant as an answer, and cannot be typed."""
+    from . import tongues
+    text = " ".join(text.replace("’", "'").split())
+    if (m := re.match(r"(?:(?:no|nope|make(?: it)?|change it to|try)\b[\s,.]*)+(?=\S)", text, re.I)) and (rest := text[m.end():]) and (re.search(r"\d", _numbers(rest)) or _spelled(rest) or re.match(r"it'?s\b|it is\b", rest, re.I)):
+        return answer(rest, asked, question)            # “No, it's Tiger 78”
+    figures = len(re.findall(r"\d", _numbers(text)))
+    tight = _spelled(text) or bool(_MIXED.search(text)) or figures >= 3 and len(text.split()) <= 8
+    if not tight and (_ELSE.match(text) or len(text.split()) > 25 or tongues.WANTS.search(text) or _NOT.search(text)):
+        return None
+    nothing = Told(asked, "", "", False)
+    before = []
+    if asked == "password" and (mail := _MAIL.search(text)) and re.search(r"user|e-?mail|login", question, re.I):
+        before = [Told("user", "", characters(mail[0], "user"), True)]
+        text = " ".join((text[:mail.start()] + " " + text[mail.end():]).split()).strip(" .,;")
+        text = re.sub(r"^(?:and|then|with)\b\W*", "", re.sub(r"(?i)\bmy (?:e-?mail|user ?name)(?: address)? is\b", "", text).strip(" ,."), flags=re.I)
+        if not text:
+            return before
+    if tongues.OTHER.search(text):
+        return [*before, nothing]
+    found = told(text)
+    if not (found.what == asked and found.plain):
+        rest, then = _END.sub("", _START.sub("", text)), found.then
+        if after := _THEN.search(rest):
+            rest, then = rest[:after.start()], after["then"]
+        rest = _START.sub("", _IS.sub("", _DO.sub("", rest)))
+        found = Told(asked, "", characters(rest, asked), True, then)
+    if asked in DIGITS and not found.text.isdigit():
+        return [*before, nothing]
+    return [*before, found if found.text else nothing]
+
+
 def wants(question):
     """What a question of Freefall asks for, when that is nobody else's business: "password", "code", "pin", "card" or "cvv". Else "".
     “Shall I enter the code?” and “Which card shall I use?” ask for something else."""
@@ -140,6 +196,8 @@ def wants(question):
         for asks in re.finditer(r"\b(?:say|tell|spell|enter|type|give|need|read out|what(?:'?s| is| are))\b", sentence, re.I):
             rest = sentence[asks.end():][:70]
             hit = min(((m.start(), n, m.end(), kind) for n, (kind, pattern) in enumerate(WHAT) if (m := pattern.search(rest))), default=None)
+            if hit and hit[3] == "user" and re.search(r"\bpass ?(?:word|phrase|code)\b", rest[hit[2]:], re.I):
+                return "password"           # “your email address and password”
             if hit and hit[3] in ("password", "code", "pin", "card", "cvv") and not re.match(r"\W*(?:manager|field|page|box|reset|hint|settings?|screen|again\?)\b", rest[hit[2]:], re.I):
                 return hit[3]
     return ""

@@ -14,7 +14,7 @@ DIGITS = {"zero": "0", "null": "0", "one": "1", "two": "2", "three": "3", "four"
 NAMES = {"bee": "b", "sea": "c", "dee": "d", "gee": "g", "jay": "j", "kay": "k", "pee": "p", "queue": "q", "cue": "q", "tee": "t", "tea": "t",
          "vee": "v", "zee": "z", "zed": "z", "ex": "x"}
 SYMBOLS = {
-    "at sign": "@", "at symbol": "@", "hash sign": "#", "hash symbol": "#", "hash": "#", "hashtag": "#", "pound sign": "#", "number sign": "#",
+    "at sign": "@", "at symbol": "@", "at the rate": "@", "at the rate of": "@", "at the rate sign": "@", "at rate": "@", "hash sign": "#", "hash symbol": "#", "hash": "#", "hashtag": "#", "pound sign": "#", "number sign": "#",
     "dollar sign": "$", "dollar": "$", "euro sign": "€", "percent sign": "%", "percent": "%", "ampersand": "&", "and sign": "&", "asterisk": "*", "star": "*",
     "exclamation mark": "!", "exclamation point": "!", "exclamation": "!", "question mark": "?", "full stop": ".", "period": ".", "dot": ".", "point": ".",
     "comma": ",", "semicolon": ";", "colon": ":", "underscore": "_", "hyphen": "-", "minus": "-", "dash": "-", "minus sign": "-", "plus": "+", "plus sign": "+",

@@ -9,7 +9,7 @@ import re
 import threading
 import time
 
-from ffdrive import tongues
+from ffdrive import spoken, tongues
 from ffdrive.cloud import withheld
 from ffdrive.cloud_drive import masked
 
@@ -29,8 +29,16 @@ FIELD = re.compile(r"(\W*(?:type|add|pick|keep)\b(?=[^:]*(?:pass|pin\b|otp|code|
 FIGURES = re.compile(r"(?<![#\w])[^\s\"“”'/:,;()#]*\d[^\s\"“”'/:,;()]*")
 
 
+# What the AI types: all of it is hidden after a question for a secret, and what looks like a password always
+TYPES = re.compile(r"(?m)^(\W*(?:type|add|pick|here)\b[^:\n]*:).*$", re.I)
+TYPED = re.compile(r'(\btype ")[^"]*("? where)')
+LOOKS = re.compile(r"(?<![\w@.#/])(?=[^\s\"“”]*[^\W_][@#$%^&*!][^\W_])(?![\w.+-]+@[\w-]+(?:\.[\w-]+)+(?![\w@]))(?!https?:)[^\s\"“”,;:/()]{5,}")
+HUSH = 180.0                            # seconds after such a question
+
+
 def cover(line):
     """One line without what is secret in it."""
+    line = LOOKS.sub(HIDDEN, line) if re.match(r"\W*(?:type|add|pick|here)\b", line, re.I) else line
     line = FIELD.sub(lambda m: m[1] + HIDDEN, line)
     if withheld(tongues.secret(line)):
         return HIDDEN
@@ -63,7 +71,7 @@ class Journal:
         self.d, self.folder, self.live = desk, folder, live
         self.lock = threading.Lock()
         self.story = []                 # what was noted of the running task already
-        self.quiet = 0.0
+        self.quiet = self.hush = 0.0    # the second: until when nothing that is typed is noted
         self.day = ""
 
     @property
@@ -83,6 +91,8 @@ class Journal:
         """`about`: what Freefall itself puts before the text, such as times and numbers."""
         if not self.on:
             return
+        if time.monotonic() < self.hush and kind in ("MODEL", "DID"):
+            text = TYPED.sub(rf"\1{HIDDEN}\2", TYPES.sub(rf"\1 {HIDDEN}", str(text or "")))
         now = time.time()
         day, clock = time.strftime("%Y-%m-%d", time.localtime(now)), time.strftime("%H:%M:%S", time.localtime(now)) + f".{int(now * 10) % 10}"
         try:
@@ -124,6 +134,8 @@ class Journal:
                 self.write("DID", line[:500])
             self.story = story or self.story
         elif ev == "result":
+            if e.get("status") == "asked" and spoken.wants(str(e.get("summary") or "")):
+                self.hush = time.monotonic() + HUSH
             self.write("END", e.get("summary"), f"{e.get('status', '?')} after {(e.get('total_ms') or 0) / 1000:.1f} s, {e.get('calls') or 0} question{'s' * ((e.get('calls') or 0) != 1)}: ")
         elif ev == "failure":
             self.write("ERROR", f"{e.get('failure')} in {e.get('path')}")

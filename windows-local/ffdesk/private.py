@@ -265,13 +265,17 @@ class Private:
                 text, last = whole, ""      # whatever they say now is the password, also when it sounds like a request
         goes_on = bool(self.piece) and now - self.fresh < GOES_ON
         looks = len(text) < 4000 and (bool(withheld(text, last)) or spoken.secret(text) or spoken.read_out(text) and (goes_on or len(re.findall(r"\w+", text)) > 1 and not re.fullmatch(r"\W*[aeio]+\W+[aeio]+\W*", text, re.I)))
-        if not looks and not (asked and len(text.split()) <= 8 and not refused(bare(text)) and bare(text) not in GO | HOLD | STOP and not planning.REQUEST.search(text)):
+        given = spoken.answer(text, asked, question) if asked and not refused(bare(text)) and bare(text) not in GO | HOLD | STOP else None
+        if not looks and given is None:
             return False
         found, *self.queue = spoken.parts(text)
-        if not looks:                       # “Please say your password.” - “Tiger 77”
-            found = spoken.Told(asked, "", spoken.characters(text, asked), True)
-            if asked in spoken.DIGITS and not found.text.isdigit():
-                return False                # “Please say the code.” - “I did not get one”
+        if given and (not looks or not found.plain or not found.text or found.what not in (asked, "user")):       # “Please say your password.” - “Tiger 77”
+            found, *self.queue = given
+            if not found.text:              # it was the answer, and nobody can type it. It is not given to the AI either
+                name = {"password": "the password", "pin": "the PIN", "card": "the card number", "cvv": "the card code"}.get(asked, "the code")
+                plan.heard = 0.0, ""
+                plan.tell(f"I did not get {name}. Please say it once more, " + ("in digits" if asked in spoken.DIGITS else "letter by letter, in English") + ". It stays on this PC.")
+                return True
         elif asked and found.plain and not found.what:
             found = found._replace(what=asked)
         if question and not asked and found.plain and not found.what:
