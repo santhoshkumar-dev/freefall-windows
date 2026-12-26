@@ -15,7 +15,7 @@ from collections import deque
 from PySide6.QtCore import QObject,QProcess,QTimer
 from PySide6.QtWidgets import QApplication
 from .runtime import ROOT,BRAIN_PY
-from .live_voice import Microphone
+from .microphone import Microphone
 from .speech import stop_phrase
 from .spoken import Spoken,interrupts,without_echo
 from . import own,signin
@@ -337,6 +337,7 @@ class Continuous(QObject):
             if not self.first and (not self.d.gemini_voice_ready() or self.provider!=self.d.s.get("cloud_provider")):
                 self.end("The model settings changed, so listening starts again.")
                 return
+            self.mic.clean=self.d.s.get("clean_sound",True)       # without what the loudspeaker plays
             pcm=self.mic.read()
             if input_desktop().lower()!="default":
                 if self.d.private and not self.away:

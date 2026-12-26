@@ -40,6 +40,7 @@ DEFAULTS = {
     "open_line": True,          # questions go over a line that stays open, and the answer comes word by word. False: one HTTPS request for each
     "speech": "en",             # the language that the ear on this PC writes down, by its code in ffdrive/tongues.py. All of them also understand English in between
     "reflexes": True,           # for what is quick the model writes a small program, and this PC runs it at the speed of the screen
+    "clean_sound": True,        # while this PC plays something, its sound is taken out of what the microphone hears
     "head_start": True,         # “open YouTube and …”: it is opened while the rest of the sentence is still being said
     "reader": "",               # another model on Microsoft Foundry that reads long pages there, such as a cheaper one. "": the same one does it
     "picture_always": False,    # the picture of the window goes along when the list of its controls says too little, or the model asks for it. True: each time
@@ -436,7 +437,7 @@ class Runtime(QWidget):
         if not (self.spare and self.spare.poll() is None and not self.task):
             return False
         self.spare.orders.put(dict(start=name, said=said, own=os.getpid()))
-        self.journal.write("EARLY", f"open {name}, while the user is still speaking")
+        self.journal.write("EARLY", "to the window that was meant, at once" if name.startswith("window:") else f"open {name}, while the user is still speaking")
         return True
 
     def take_host(self, args, env):

@@ -253,6 +253,7 @@ class Settings(Sheet):
                   Row("I speak", "English works in every language, also in the same sentence." if both else "Other languages need their speech model first, 1.4 GB. Run tools\\get_languages.py once.",
                       Button(t, name if name == own else f"{name} · {own}", self.languages, detail="Change the language that I speak")),
                   Row("How long I may pause", "Freefall waits this long before it answers.", Pick(t, "How long I may pause", ["Short", "Normal", "Long"], nearest(PAUSES, s.get("pause")), lambda n: update(d, "pause", PAUSES[n]))),
+                  switch(d, "clean_sound", "Leave out the sound of this PC", "Music, films and voices from your speakers are taken out of what the microphone hears.", True),
                   switch(d, "head_start", "Begin while I am still speaking", "“Open YouTube and …”: it opens before you have finished.", True),
                   switch(d, "voice_replies", "Read the answers aloud", "Otherwise they are only shown.")))
         if self.choosing:

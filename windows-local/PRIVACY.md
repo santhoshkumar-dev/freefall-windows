@@ -7,6 +7,8 @@ You choose who thinks for Freefall: a provider with your own key, or a model on 
 | Your voice | It stays on this PC. A speech model on your graphics card writes down what you say, and the sound is not saved. |
 | What you ask for | Your words and the names of what is on the window in front go to the AI you chose, again after each action until the task is done. A picture of that window goes along when the names say too little, when your words are about how something looks, or when the AI asks for it. So whatever you can see in that window can be sent, also a private chat or document. Fixed commands such as "stop", "scroll down", "show numbers" and dictation are not sent. |
 | With a model on this PC | The same goes only to that model, on this PC or in your home network. |
+| Your microphone | Listened to on this PC only. While something plays, Windows takes the sound of the speakers out of it, also on this PC. Nothing of it is recorded. |
+| Other open windows | The names of the apps that are open. The titles of their windows only for an app that has several of them, so that the AI can choose the right one. When you name a window by its title, that is looked up on this PC. |
 | Passwords, codes and letters that you read out | They are typed on this PC. They are not sent and not logged. The AI learns only that something was written. A password shows as dots, a code as it is. |
 | A password in the middle of a request | The AI would need it. Freefall asks before it sends that. |
 | Pages for signing in | The AI sees them like any other page, so that it can sign you in and out. Password fields are painted black in the picture, and what is in them is never read. Of the other fields on such a page it learns only whether something is in them. |
