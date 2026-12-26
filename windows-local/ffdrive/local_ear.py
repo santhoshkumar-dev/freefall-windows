@@ -1,4 +1,5 @@
-"""The ear on this PC: finds each phrase and writes it down with Indic-Transcribe-Flex (indic_ear.py), English and 26 languages of India alike. No sound leaves the computer.
+"""The ear on this PC: finds each phrase and writes it down with Indic-Transcribe-Flex (indic_ear.py), English and 26 languages of India alike. No sound leaves the computer,
+unless the speech model is to run on a server: far_ear.py says what goes there then, and what never does.
 
 The parent owns the microphone and every desktop action. A phrase is read at the first short pause, so its
 words are usually ready when it is over, and "stop" is passed on at once. Nothing heard is kept or logged.
@@ -153,8 +154,9 @@ class Phrase:
 class Ear:
     """`feed` takes the sound in one thread, `work` writes the words down in another."""
 
-    def __init__(self, detector, notify, names=lambda: (), pause=PAUSE):
+    def __init__(self, detector, notify, names=lambda: (), pause=PAUSE, far=None):
         self.detector, self.notify, self.names, self.pause = detector, notify, names, pause
+        self.far, self.rank = far, 0        # far_ear.py: it gets the sound at once, and learns whether a phrase is over (0), pauses (1) or goes on (2)
         self.lead, self.todo = deque(maxlen=LEAD), deque()
         self.now, self.busy, self.over, self.took = None, False, False, 0.0
         self.writes = 0.0                   # until when every word is written down, as far as can be told from here
@@ -175,9 +177,13 @@ class Ear:
                 self.lead.clear()
                 self.todo.append(now)
                 self.notify("hearing")
+                if self.far:
+                    self.far.begin(now.frames)
                 threading.Thread(target=self.learn, args=(now,), daemon=True).start()
             else:
                 now.frames.append(frame)
+                if self.far:
+                    self.far.more(frame)
                 now.voiced += bool(voice)
                 now.quiet = 0 if voice else now.quiet + 1
                 known = now.seen == now.voiced
@@ -188,7 +194,7 @@ class Ear:
                     self.notify("quiet")
                     if now.voiced < SHORTEST:
                         self.drop(now)
-                    elif known:
+                    elif known and (not getattr(self.far, "settles", False) or quick(now.text) or bare(now.text) in AT_ONCE):
                         self.finish(now)
             if voice:
                 now.levels.append(loudness(frame))
@@ -221,6 +227,10 @@ class Ear:
                 return phrase
         return None
 
+    def pressing(self):
+        """Something waits that counts more than a glance at half a sentence."""
+        return any(phrase.ended or phrase.voiced > phrase.seen and phrase.quiet >= LOOK for phrase in list(self.todo))
+
     def work(self, write):
         """`write(pcm, names)` -> (words, how sure). Runs until `close`."""
         while True:
@@ -237,7 +247,7 @@ class Ear:
                     continue
                 pcm, seen, paused = b"".join(phrase.frames), phrase.voiced, phrase.quiet >= LOOK or bool(phrase.ended)
                 names = phrase.names if paused else ()          # half a sentence is only shown
-                phrase.looked = len(phrase.frames)
+                phrase.looked, self.rank = len(phrase.frames), 0 if phrase.ended else 1 if paused else 2
             since = time.monotonic()
             text, sure = write(pcm, names)
             self.took = time.monotonic() - since
@@ -267,6 +277,10 @@ class Ear:
             elif time.monotonic() < self.writes or FOLLOW.match(tongues.plain(after_opening(phrase.text) or phrase.text)) or re.search(r"\b(?:start|begin) (?:the )?dictat", tongues.plain(phrase.text), re.I):
                 self.writes = time.monotonic() + WRITES
             self.notify("final", text=phrase.text, **(dict(letters=phrase.latin) if phrase.latin else {}))
+        elif why := self.far and self.far.excuse:
+            self.notify("nothing", told=True)
+            if why.strip():
+                self.notify("notice", text=why)
         else:
             self.notify("nothing")
 
@@ -302,6 +316,40 @@ def flag(name):
     return (lambda: kernel.WaitForSingleObject(handle, 0) == 0) if handle else lambda: False
 
 
+def distant(options, spoken, emit):
+    """The ear on a server, when the window names one and this PC has a key for it. Else None: this PC listens by itself."""
+    if not (server := options.get("--server", "")):
+        return None
+    from ffdrive import far_ear
+    from ffdrive import sarvam_ear
+    from ffdrive.cloud import CloudError, credential
+    from ffdrive.memory import FOLDER
+    paid = server == sarvam_ear.NAME
+    try:
+        key = credential(sarvam_ear.NAME, sarvam_ear.BASE) if paid else credential("ear", server)
+    except CloudError:
+        key = None
+    if not key or key == "none":
+        if indic_ear.there():
+            return None
+        raise OSError("This PC has no key for Sarvam." if paid else "This PC has no key for the speech server.")
+    kept = FOLDER / "ear.json"          # the shorter way to it, found the last time
+    try:
+        known = json.loads(kept.read_text("utf-8")).get(server, "")
+    except (OSError, ValueError, AttributeError):
+        known = ""
+
+    def keep(address):
+        try:
+            FOLDER.mkdir(parents=True, exist_ok=True)
+            kept.write_text(json.dumps({server: address}), "utf-8")
+        except OSError:
+            pass
+    line = sarvam_ear.Line(key, spoken, lambda: [called.FREEFALL, *([called.name] if called.name else []), *reversed(own_words(options.get("--words", "")))]) if paid else \
+        far_ear.Line(server, key, known, keep)
+    return far_ear.Far(line, far_ear.Near(spoken), spoken, flag(options.get("--here", "")), lambda text: emit("notice", text=text))
+
+
 def main():
     own = int(sys.argv[1]) if len(sys.argv) > 1 else 0
     options = dict(zip(sys.argv[2:], sys.argv[3:]))
@@ -320,15 +368,18 @@ def main():
     beating.start()
     try:
         spoken, slow = tongues.code(options.get("--language", "en")), "--processor" in sys.argv       # each language works together with English
-        model = indic_ear.Indic(slow, spoken) if indic_ear.there() else Qwen(slow)          # one ear for all of them. The other one is for a PC that has only that
-        if spoken != "en" and not indic_ear.there():
+        called.use(options.get("--called", ""))         # first: the recogniser of Windows is told what to listen for when it starts
+        far = distant(options, spoken, emit)
+        model = far or (indic_ear.Indic(slow, spoken) if indic_ear.there() else Qwen(slow))         # one ear for all of them. The other one is for a PC that has only that
+        if spoken != "en" and not far and not indic_ear.there():
             emit("notice", text=f"The speech model for {tongues.LANGUAGES[spoken][0]} is missing, so I understand only English.")
         model.words = options.get("--words", "")
         model.asked = flag(options.get("--asked", ""))
         from ffdesk.silero import Silero
-        called.use(options.get("--called", ""))
         mine = [called.name] if called.name else []         # it is spelled like that, however it was heard
-        ear = Ear(Silero(), emit, (lambda: [*mine, *on_screen(own)]) if own else lambda: (), frames_of(options.get("--pause", "")))
+        ear = Ear(Silero(), emit, (lambda: [*mine, *on_screen(own)]) if own else lambda: (), frames_of(options.get("--pause", "")), far)
+        if far:
+            far.rank, far.hurry = lambda: ear.rank, ear.pressing
         ear.latin = lambda: getattr(model, "latin", "")
     except (OSError, AttributeError) as problem:
         emit("error", why="local", text=str(problem)[:200])

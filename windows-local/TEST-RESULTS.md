@@ -172,6 +172,10 @@ Other models with 28 of these situations (the local ones with fewer), on a Radeo
 | Speech recognition with Indic-Transcribe-Flex, the ear for every language since 26 December 2026: the same everyday sentences | 171 of 195 right, 0.2 s for each. It is weaker than Qwen3-ASR with unusual names (Noor, Viva la Vida) and writes hardly any commas |
 | The same: single short words, and noises in which nobody speaks | 20 of 20, and 24 of 24 stay silent |
 | Sentences that were heard right, with 80 names on the screen: how many of them a name spoils | 0 of 291 (10 before) |
+| The same ear on a rented server with 4 shared cores and no graphics card (server/README.md): the words after the last sound | 1.6 s, with a good graphics card in the PC 0.5 s. Four people at once: 2 to 3 s |
+| Sarvam (saaras:v4) as the ear, over its live connection: the words after the last sound | 0.6 to 0.7 s. Of 24 English sentences that the ear above got wrong it had 8 right, and 16 when it was told the names |
+| Its faster version for a processor, with sound in half the size | 166 of 195 instead of 165 (raw words), in Tamil 31.6 % of the words wrong instead of 32.0 % |
+| The recogniser of Windows, for a PC without a speech model: wake-up calls, other sentences taken for one, spelled passwords | all calls of three names by two voices, 4 of 100, and 23 of 24. Of the wrong one it was not sure, so it was not taken |
 | Long messages in Tamil and English, only the message and in the user's own words (DeepSeek V4.1 Flash) | 12 of 12 |
 | The same: hard sentences with unusual names and noise | 246 of 304 right. Moonshine: 142 to 144, Whisper: 140 to 160 |
 | The same: titles of songs | 48 of 55 right |

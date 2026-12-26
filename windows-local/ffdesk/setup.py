@@ -48,6 +48,8 @@ SETTINGS = {"freefall settings", "open freefall settings", "open the freefall se
 SIGN_IN = re.compile(r"check (?:my |the )?(?:sign ?in|login|log in)|can i (?:sign|log) in (?:by voice|without (?:my )?hands)")
 # Changing the language of the ear by voice. English is understood in each of them, so this always works
 SPEAK = re.compile(r"(?:please )?(?:switch to|change to|change (?:the |my )?language to|use|speak|listen (?:to|in)|understand|i (?:want to )?speak|(?:the |my )?language is) (?:only )?([^\d]{2,24}?)(?: and english| only| mode| language)?|([^\d]{2,24}?) (?:mode|language)", re.I)
+# Who understands the voice: the speech model of this PC, or the one on the server
+EAR = re.compile(r"(?:please )?(?:listen(?: to me)?|hear me|understand me|use the ear|use the speech model|(?:switch|change|go)(?: back)?) (?:on|to|with|through|from) (?:the |your |my |this )?(?:speech )?(server|cloud|internet|sar[vw]am|pc|computer)(?: again| instead)?")
 ALL = {"show all commands", "all commands", "show the whole list", "show the list", "list all commands", "show everything i can say"}
 
 EXAMPLES = {"browser": ("Search the web for train times", "Read this page", "Scroll down", "Go back", "Open a new tab"),
@@ -153,11 +155,20 @@ class Setup:
         elif (said := SPEAK.fullmatch(key)) and (speech := tongues.called(said[1] or said[2])):
             from .settings import update
             name = tongues.LANGUAGES[speech][0]
-            if speech != "en" and not indic_ear.there():
+            if speech != "en" and not indic_ear.there() and not d.listener.far():
                 self.tell(f"The speech model for {name} is not on this PC yet. Somebody has to run tools\\get_languages.py once.")
                 return True
             update(d, "speech", speech)
             self.tell("I listen to English now." if speech == "en" else f"I understand {name} and English now. {tongues.LANGUAGES[speech][1]}")
+        elif (where := EAR.fullmatch(key)) and d.s.get("ear_server"):
+            from .settings import update
+            server = where[1] not in ("pc", "computer")
+            if not server and not indic_ear.there():
+                self.tell("This PC has no speech model, so the server has to understand you.")
+            else:
+                update(d, "ear_far", server)
+                self.tell(("Sarvam understands you now. Your voice goes there while you talk." if d.s["ear_server"] == "sarvam" else "The server understands you now. Your voice goes there while you talk, and nothing is kept.")
+                          + " Passwords are still understood on this PC." if server else "This PC understands you by itself again.")
         elif (name := called.wish(text)) is not None:
             from .settings import update
             if why := called.problem(name):

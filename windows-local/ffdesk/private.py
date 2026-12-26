@@ -163,6 +163,7 @@ class Private:
         """Everything that belongs to one conversation."""
         self.turn += 1
         self.on = self.talk = False         # secret words may come; a conversation is going on
+        self.hidden = True                  # they are a secret. A user name is none
         self.stage = None                   # who gets the next phrase. None: it is working
         self.since, self.reminded, self.prompt, self.lead = time.monotonic(), False, "", ""
         self.logins, self.login, self.seen, self.place, self.win = [], None, {}, "", None
@@ -383,7 +384,7 @@ class Private:
         """The next phrase is for `stage`, and for nobody else."""
         if secret and self.d.live_engine() != "local":
             return self.end(AWAY)
-        self.on, self.stage, self.prompt, self.since = True, stage, prompt, time.monotonic()
+        self.on, self.hidden, self.stage, self.prompt, self.since = True, secret, stage, prompt, time.monotonic()
         self.aloud(aloud, prompt) if aloud else self.say(prompt)
 
     def ask(self, question, then, otherwise=None, act=""):

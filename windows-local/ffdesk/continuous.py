@@ -19,7 +19,7 @@ from .microphone import Microphone
 from .speech import stop_phrase
 from .spoken import Spoken,interrupts,without_echo
 from . import own,signin
-from ffdrive import called,memory,tongues
+from ffdrive import called,indic_ear,memory,tongues
 from ffdrive.cloud import permits_text,withheld
 from ffdrive.mind import STOP,agreed,bare,refused
 from ffdrive.spoken import wants
@@ -82,6 +82,9 @@ class Continuous(QObject):
         self.sign=f"Local\\Freefall-letters-{os.getpid()}"       # the ear on this PC looks at it: it is up while one is asked for
         ctypes.windll.kernel32.CreateEventW.restype=ctypes.c_void_p
         self.flag=ctypes.c_void_p(ctypes.windll.kernel32.CreateEventW(None,True,False,self.sign))
+        self.stay=f"Local\\Freefall-here-{os.getpid()}"         # up while nothing that is said may leave this PC, when the speech model runs on a server: a secret, or Freefall sleeps
+        self.shut_in=ctypes.c_void_p(ctypes.windll.kernel32.CreateEventW(None,True,False,self.stay))
+        self.shown=None                 # what both tell right now
 
     @property
     def talking(self):
@@ -182,15 +185,26 @@ class Continuous(QObject):
             self.paced=self.pace()
 
     def spell(self):
-        """The ear learns whether the next words are a password or a code. Then letters count, and not the language around them."""
+        """The ear learns whether the next words are a password or a code. Then letters count, and not the language around them. It is told before somebody begins to talk:
+        a server, when it listens, gets the sound at once."""
         d=self.d
         question=str(d.pending_q[1]) if d.pending_q else getattr(d.plan,"asked","") or ""
-        asked=bool(d.private and (d.private.on or d.private.about_to()) or question and wants(question))
-        (ctypes.windll.kernel32.SetEvent if asked else ctypes.windll.kernel32.ResetEvent)(self.flag)
+        on=bool(d.private and d.private.on)
+        secret=bool(d.private and not on and d.private.about_to() or question and wants(question))
+        asked,here=on or secret,bool(self.asleep or secret or on and getattr(d.private,"hidden",True))
+        if (asked,here)!=self.shown:
+            self.shown=asked,here
+            for up,flag in ((asked,self.flag),(here,self.shut_in)):
+                (ctypes.windll.kernel32.SetEvent if up else ctypes.windll.kernel32.ResetEvent)(flag)
+
+    def far(self):
+        """The address of the speech server, when that listens. Else "": the speech model of this PC does."""
+        server=str(self.d.s.get("ear_server") or "")
+        return server if server and (self.d.s.get("ear_far") or not indic_ear.there()) else ""
 
     def how(self):
         """What the worker is told when it starts."""
-        return [str(os.getpid()),"--asked",self.sign,"--called",called.name,"--words",str(memory.WORDS),"--pause",str(self.pace())]+["--language",tongues.code(self.d.s.get("speech"))]+["--processor"]*self.slow if self.engine=="local" else []
+        return [str(os.getpid()),"--asked",self.sign,"--called",called.name,"--words",str(memory.WORDS),"--pause",str(self.pace())]+["--language",tongues.code(self.d.s.get("speech"))]+["--processor"]*self.slow+(["--server",self.far(),"--here",self.stay] if self.far() else []) if self.engine=="local" else []
 
     def pace(self):
         """Seconds of silence that end a phrase, by the settings. 0: as Freefall thinks best."""
@@ -269,7 +283,7 @@ class Continuous(QObject):
     def use_processor(self):
         """The speech model needs the graphics card to be fast. When that fails, the same model goes on with the processor alone.
         A voice that is to stay on this PC is never sent anywhere instead."""
-        if self.engine!="local" or self.slow:
+        if self.engine!="local" or self.slow or self.far():
             return False
         self.slow=True
         self.release()
@@ -376,6 +390,7 @@ class Continuous(QObject):
             if not self.asleep and self.muted!=(getattr(self.mic,"silent",0)>10):
                 self.muted=not self.muted
                 self.tell("Your microphone seems to be muted. There is no sound at all from it." if self.muted else "I hear you again.")
+            self.spell()
             if pcm:
                 self.last_pcm=time.monotonic()
                 self.d.pill.loud(loudness(pcm))
@@ -453,7 +468,7 @@ class Continuous(QObject):
             self.quiet_since=0.0
             began,gap=self.starts.popleft() if self.starts else (0.0,0.0)
             now=time.monotonic()
-            if self.asleep or gap<.8 or d.private and d.private.on:
+            if self.asleep or gap<.8 or d.private and d.private.on or event.get("told"):
                 return
             self.unheard=[at for at in self.unheard if now-at<15]+[now]
             if len(self.unheard)>1 and not self.unheard_told:

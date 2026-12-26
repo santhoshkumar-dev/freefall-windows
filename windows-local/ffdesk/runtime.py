@@ -39,6 +39,8 @@ DEFAULTS = {
     "computer_tool": True,      # the model may also answer with its own computer tool. What it does with that goes through the same checks
     "open_line": True,          # questions go over a line that stays open, and the answer comes word by word. False: one HTTPS request for each
     "speech": "en",             # the language that the ear on this PC writes down, by its code in ffdrive/tongues.py. All of them also understand English in between
+    "ear_server": "",           # the address of a speech server (server/ear.py), or "sarvam" for the paid service (ffdrive/sarvam_ear.py), for a PC without a speech model. Its key is kept in Windows
+    "ear_far": False,           # True: it listens there although this PC has the model
     "answers_in": "",           # how Freefall writes its answers, see ffdrive/styles.py: "" as they speak, "en" English, "ta" Tamil, "ta-latn" Tanglish
     "types_in": "",             # the same for what it types for them to others: messages, replies, comments
     "tone": "",                 # how it talks to the user: "" as usual, "friendly", "professional", "short", "playful", or "own:" and their own words

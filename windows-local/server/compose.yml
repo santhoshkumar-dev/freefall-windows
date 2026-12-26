@@ -1,0 +1,41 @@
+# The ear of Freefall behind Traefik, on a server that Coolify has set up. Beside this file: .env (see README.md), models/ and keys/
+name: freefall-ear
+services:
+  ear:
+    build: .
+    image: freefall-ear
+    container_name: freefall-ear
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 128
+    mem_limit: 3g
+    cpu_shares: 512         # everything else on the server goes first
+    tmpfs: ["/tmp:size=16m"]
+    environment:
+      EAR_MODEL: /models/ear.gguf
+      EAR_ADDRESS: ${EAR_ADDRESS}
+      EAR_THREADS: ${EAR_THREADS:-3}
+      EAR_WORKERS: ${EAR_WORKERS:-1}
+    volumes:
+      - ./models:/models:ro
+      - ./keys:/keys:ro
+    networks: [coolify]
+    logging: {driver: json-file, options: {max-size: 1m, max-file: "2"}}
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: coolify
+      traefik.http.routers.freefall-ear.entrypoints: https
+      traefik.http.routers.freefall-ear.rule: Host(`${EAR_NAME}`)
+      traefik.http.routers.freefall-ear.service: freefall-ear
+      traefik.http.routers.freefall-ear.tls: "true"
+      traefik.http.routers.freefall-ear.tls.certresolver: letsencrypt
+      traefik.http.services.freefall-ear.loadbalancer.server.port: "8090"
+      traefik.http.routers.freefall-ear-http.entrypoints: http
+      traefik.http.routers.freefall-ear-http.rule: Host(`${EAR_NAME}`)
+      traefik.http.routers.freefall-ear-http.middlewares: freefall-ear-https
+      traefik.http.middlewares.freefall-ear-https.redirectscheme.scheme: https
+networks:
+  coolify:
+    external: true

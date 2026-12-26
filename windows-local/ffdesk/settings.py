@@ -73,7 +73,7 @@ def update(d, key, value):
         d.theme.choose(value)
     if key in ("voice_replies", "caption_size") and d.setup:
         d.setup.wear()
-    if key in ("pause", "speech", "called"):
+    if key in ("pause", "speech", "called", "ear_far", "ear_server"):
         d.listener.again()
     if key in ("private", "allow_drive", "gemini_auto_drive", "redact_typing") or key.endswith("_direct_tasks"):
         d.pending_q = None
@@ -250,13 +250,16 @@ class Settings(Sheet):
 
     def page_voice(self, put):
         d, s, t = self.d, self.d.s, self.theme
-        both, now = indic_ear.there(), tongues.code(s.get("speech"))
+        both, now, far = indic_ear.there(), tongues.code(s.get("speech")), d.listener.far()
         name, own = tongues.LANGUAGES[now]
+        paid = s.get("ear_server") == "sarvam"
         put(Group(t, Row("Microphone on and off", "", Recorder(d)),
                   Row("What I call Freefall", f"Say “Hey {called.now() if called.name else 'Ada'}” to wake it up, or to make clear that you mean it. “Freefall” always works too.", self.calls()),
                   *([self.own_name()] if self.naming else []),
-                  Row("I speak", "English works in every language, also in the same sentence." if both else "The speech model is not on this PC yet, 1.4 GB. Run tools\\get_languages.py once.",
+                  Row("I speak", "English works in every language, also in the same sentence." if both or far else "The speech model is not on this PC yet, 1.4 GB. Run tools\\get_languages.py once.",
                       Button(t, name if name == own else f"{name} · {own}", self.languages, detail="Change the language that I speak")),
+                  *([Row("Who understands my voice", ("Sarvam works on every PC and costs about 30 rupees for each hour of speech." if paid else "This PC is faster when it has a strong graphics card. The server works on every PC.")
+                         + " Passwords are always understood on this PC.", Pick(t, "Who understands my voice", ["This PC", "Sarvam" if paid else "Server"], int(bool(s.get("ear_far"))), lambda n: update(d, "ear_far", bool(n))))] if both and s.get("ear_server") else []),
                   Row("How long I may pause", "Freefall waits this long before it answers.", Pick(t, "How long I may pause", ["Short", "Normal", "Long"], nearest(PAUSES, s.get("pause")), lambda n: update(d, "pause", PAUSES[n]))),
                   switch(d, "clean_sound", "Leave out the sound of this PC", "Music, films and voices from your speakers are taken out of what the microphone hears.", True),
                   switch(d, "head_start", "Begin while I am still speaking", "“Open YouTube and …”: it opens before you have finished.", True),
@@ -266,8 +269,11 @@ class Settings(Sheet):
         put(Group(t, Row("Messages I send", "How Freefall types your replies in WhatsApp and other chats. Tanglish is Tamil in English letters. You can always ask for another way: “tell him in English …”.", self.writes("types_in", "Messages are typed in", now)),
                   Row("Answers to me", "How Freefall writes to you. Its few fixed phrases, such as “Volume 40 percent”, stay English.", self.writes("answers_in", "Answers are written in", now))))
         put(Group(t, Row("Tone of the answers", "How Freefall talks to you. What it does and what it writes to others stays the same.", self.tones()), *([self.own_tone()] if self.wording else [])))
-        put(words("Your voice stays on this PC. A speech model on your graphics card writes down what you say, and only the words go on.", "small"))
-        if both:                # its license wants this where the user sees it
+        here = " When Freefall asks for a password or a code, and while it sleeps, this PC listens by itself."
+        put(words("Your voice stays on this PC. A speech model on your graphics card writes down what you say, and only the words go on." if not far else
+                  "Your voice goes to Sarvam AI in India while you talk, encrypted. What they keep is written in their terms." + here if paid else
+                  "Your voice goes to the speech server while you talk, encrypted, and only the words come back. Nothing is kept there." + here, "small"))
+        if both or far and not paid:         # its license wants this where the user sees it
             put(words("Speech: Built with Indic-Transcribe-Flex from Bodhan AI / AI4Bharat.", "small"))
 
     def again_here(self):

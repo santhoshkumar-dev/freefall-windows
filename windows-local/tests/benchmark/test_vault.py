@@ -127,7 +127,7 @@ class Storage(Quick):
             with self.assertRaises(OSError):
                 vault.load(self.path, wrong)
         good = self.path.read_bytes()
-        for bad in (good[:-9] + b"x" + good[-8:], b"something else entirely", b""):
+        for bad in (good[:-9] + (b"y" if good[-9:-8] == b"x" else b"x") + good[-8:], b"something else entirely", b""):
             self.path.write_bytes(bad)
             with self.assertRaises((OSError, ValueError)) as caught:
                 vault.load(self.path, key)

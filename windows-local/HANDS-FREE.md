@@ -48,6 +48,12 @@ Freefall sees the window in front of you, so you can speak about what is there: 
 You can also give it a job: "play this game by yourself", "go through all of them". It goes on until the job is done or you say stop.
 You can speak English and 26 languages of India: Tamil, Hindi, Telugu, Kannada, Malayalam, Bengali, Marathi, Gujarati, Punjabi, Urdu, Odia, Assamese, Nepali, Bhojpuri, Maithili, Chhattisgarhi, Haryanvi, Konkani, Sindhi, Kashmiri, Dogri, Sanskrit, Manipuri, Santali, Bodo and Bhili. English works in each of them, also in the same sentence. Choose yours in Settings → Voice → "I speak", or say "switch to Hindi". One speech model knows all of them. It is fetched once with `python tools/get_languages.py`.
 
+A PC without the speech model, or without a strong graphics card, can use one on a server (see `server/README.md`). Your voice goes there while you talk, encrypted, and nothing is kept.
+When Freefall asks for a password or a code, and while it sleeps, your PC listens by itself with the speech recognition that Windows has built in: for a password use words like Alpha for A,
+and say “capital” before a big letter. If the PC has the speech model as well, say “listen on the server” or “listen on this PC”, or choose it in Settings → Voice.
+Instead of an own server it can be Sarvam AI, a paid service: set `ear_server` to `sarvam` and keep its key as `SARVAM_API_KEY` in `.env.local`. The same things stay on your PC then. What they keep of
+your voice is up to their terms.
+
 Speak as you like. A few things go at once, without the AI, in the larger ones of these languages. In all others say these in English. In Tamil, for example:
 
 | Say | |

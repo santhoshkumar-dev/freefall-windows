@@ -164,12 +164,13 @@ class Indic:
             cut = min(range(20 * RATE, LONGEST * RATE, step), key=lambda at: sum(map(abs, ints[at:at + step])))
             parts.append(ints[:cut])
             ints = ints[cut:]
-        said, sounds, self.latin = [], [], ""
+        said, sounds, self.latin, at = [], [], "", 0
         for part in [*parts, ints]:
+            self.span, at = (at, at + len(part)), at + len(part)        # which samples these are: far_ear.py has them on a server
             sound = array.array("f", (v / 32768 for v in part))
             if len(sound) < RATE:
                 sound.extend([0.0] * (RATE - len(sound)))
-            sounds.append(sound)
+            sounds.append((self.span, sound))
             text = " ".join(unicodedata.normalize("NFC", self.ask(sound)).split())
             if self.language == "en" and 0 < len(text.split()) < 3 and NOBODY.fullmatch(" ".join(unicodedata.normalize("NFC", self.ask(sound, "ta")).split())):
                 continue                                # a noise. An “Okay” out of nothing would be a yes to the next question
@@ -179,7 +180,10 @@ class Indic:
             return "", 0.0
         if tongues.OTHER.search(" ".join(said)) and self.asked():
             # Somebody reads out a password, and its letters came out as Tamil ones: “எஸ்” for S. Asked for English, the same ear writes English letters.
-            latin = " ".join(" ".join(unicodedata.normalize("NFC", self.ask(sound, "en")).split()) for sound in sounds)
+            latin = []
+            for self.span, sound in sounds:
+                latin.append(" ".join(unicodedata.normalize("NFC", self.ask(sound, "en")).split()))
+            latin = " ".join(latin)
             self.latin = "" if tongues.OTHER.search(latin) or NOBODY.fullmatch(latin) else addresses(numerals(latin))
         text = _FREE.sub("Freefall", " ".join(said))
         for pattern, english in SECRETS:

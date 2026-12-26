@@ -5,6 +5,7 @@ The window class is real. Microphone, speech worker, task process and model are 
 
   python -B tests/benchmark/test_listening.py
 """
+import ctypes
 import time
 import unittest
 from unittest.mock import patch
@@ -390,6 +391,66 @@ class Confirm(Case):
         v.voice.said.append((time.monotonic(), "Shall I? Yes or no."))
         v.handle(dict(event="final", text="Yes or no."))
         self.assertIsNotNone(d.confirmation)
+
+
+class OnAServer(Case):
+    """The speech model may run on a server. What the ear is told then, and when nothing may leave this PC."""
+
+    def flags(self):
+        """(letters count now, nothing may leave now), as the ear sees them"""
+        v.spell()
+        return tuple(ctypes.windll.kernel32.WaitForSingleObject(flag, 0) == 0 for flag in (v.flag, v.shut_in))
+
+    def test_who_listens(self):
+        with patch.dict(d.s, ear_server="", ear_far=True):
+            self.assertEqual(v.far(), "")
+        with patch.dict(d.s, ear_server="https://ear.example.com", ear_far=False):
+            with patch.object(continuous.indic_ear, "there", lambda: True):
+                self.assertEqual(v.far(), "", "a PC with the speech model listens by itself")
+                self.assertNotIn("--server", v.how())
+                d.s["ear_far"] = True
+                self.assertEqual(v.far(), "https://ear.example.com")
+            d.s["ear_far"] = False
+            with patch.object(continuous.indic_ear, "there", lambda: False):
+                told = v.how()
+                self.assertEqual(told[told.index("--server") + 1], "https://ear.example.com", "one without it asks the server")
+                self.assertEqual(told[told.index("--here") + 1], v.stay)
+                self.assertFalse(v.use_processor())
+
+    def test_when_nothing_may_leave(self):
+        self.assertEqual(self.flags(), (False, False))
+        with patch.object(v, "asleep", True):
+            self.assertEqual(self.flags(), (False, True), "asleep")
+        with patch.object(d.private, "on", True), patch.object(d.private, "hidden", True):
+            self.assertEqual(self.flags(), (True, True), "a password")
+            d.private.hidden = False
+            self.assertEqual(self.flags(), (True, False), "a user name is no secret")
+        with patch.object(d.plan, "asked", "What is the password for the shop?", create=True):
+            self.assertEqual(self.flags(), (True, True), "the AI asks for one")
+        with patch.object(d.private, "about_to", lambda: True):
+            self.assertEqual(self.flags(), (True, True), "“My password is …”")
+        self.assertEqual(self.flags(), (False, False))
+
+    def test_the_ear_knows_it_before_somebody_talks(self):
+        with patch.object(v, "asleep", True):
+            v.pump()
+            self.assertTrue(ctypes.windll.kernel32.WaitForSingleObject(v.shut_in, 0) == 0)
+        v.pump()
+        self.assertFalse(ctypes.windll.kernel32.WaitForSingleObject(v.shut_in, 0) == 0)
+
+    def test_it_is_not_told_twice_that_something_was_not_understood(self):
+        for _ in range(4):
+            v.handle(dict(event="hearing"))
+            v.handle(dict(event="quiet"))
+            v.handle(dict(event="nothing", told=True))
+        self.assertEqual(self.spoken, [])
+
+    def test_it_is_changed_by_voice(self):
+        with patch.dict(d.s, ear_server="https://ear.example.com", ear_far=False), patch.object(continuous.indic_ear, "there", lambda: True), patch.object(v, "again") as again:
+            for text, far in (("listen on the server", True), ("listen on this PC again", False), ("switch to the server", True), ("use the speech model on this computer", False)):
+                self.hear(text)
+                self.assertEqual(d.s["ear_far"], far, text)
+            self.assertEqual(again.call_count, 4)
 
 
 if __name__ == "__main__":
