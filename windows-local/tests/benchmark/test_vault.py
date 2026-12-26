@@ -315,6 +315,13 @@ class Fill(Quick):
             with self.subTest(name):
                 self.assertEqual(self.fill(document(good, *row), what="code", text="482913")[0], [])
 
+    def test_number_fields_are_fields_too(self):
+        """An OTP, 26 December 2026: six boxes that take only digits. Windows calls them spinners, and “I see no field for that here” was the answer."""
+        some = [Node(vault.SPIN, "", rect=(100 + 56 * n, 300, 44, 48)) for n in range(6)]
+        self.assertEqual(self.fill(document(self.good, *some), what="code", text="482913")[0], list("482913"))
+        one = Node(vault.SPIN, "Enter OTP")
+        self.assertEqual(self.fill(document(self.good, one), what="code", text="4829")[0], ["4829"])
+
     def test_boxes_that_take_another_number_of_digits_stay_empty(self):
         done, result = self.fill(document(self.good, *boxes(4)), what="code", text="482913")
         self.assertEqual((done, result["status"], result["seen"]), ([], "blocked", "size"))

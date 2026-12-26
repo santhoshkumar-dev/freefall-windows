@@ -208,7 +208,7 @@ def replaceable(path):
 
 # ---- the page in front
 
-BUTTON, COMBO, EDIT, DOCUMENT = 50000, 50003, 50004, 50030
+BUTTON, COMBO, EDIT, SPIN, DOCUMENT = 50000, 50003, 50004, 50016, 50030      # SPIN: a field that takes only numbers, as many pages have for a code
 RECT, PID, KIND, NAME, KEYBOARD, ENABLED, PASSWORD, OFFSCREEN, VALUE, READONLY = 30001, 30002, 30003, 30005, 30008, 30010, 30019, 30022, 30045, 30046
 BROWSERS = {"msedge.exe", "chrome.exe", "firefox.exe", "brave.exe"}
 ANYTHING = {"applicationframehost.exe", "explorer.exe", "java.exe", "javaw.exe", "python.exe", "pythonw.exe", "rundll32.exe", "mshta.exe"}     # one file, many apps
@@ -298,7 +298,7 @@ class Page:
         return {"" if around or self.prop(el, PID) != self.win.pid else program(self.win.pid)}
 
     def fields(self):
-        return [el for el in self.search(EDIT, COMBO) if self.usable(el) and self.prop(el, READONLY) is not True and (not self.browser or self.documents(el))]
+        return [el for el in self.search(EDIT, COMBO, SPIN) if self.usable(el) and self.prop(el, READONLY) is not True and (not self.browser or self.documents(el))]
 
     def boxes(self, rows):
         """A row of small fields of one size, side by side: a box for each digit of a code. From four to eight, for a date has three."""

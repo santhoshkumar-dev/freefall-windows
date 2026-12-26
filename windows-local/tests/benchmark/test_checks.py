@@ -14,7 +14,7 @@ from PIL import Image, ImageDraw
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from ffdrive import eyes, listed, uia
-from ffdrive.listed import BUTTON, DOC, IMAGE, LINK, ROW, SLIDER, TAB, TEXT
+from ffdrive.listed import BUTTON, DOC, EDIT, IMAGE, LINK, ROW, SLIDER, TAB, TEXT
 
 
 def row(kind, title, x=0, y=0, **more):
@@ -355,6 +355,35 @@ class Hidden(unittest.TestCase):
         for answer in (dict(return_value=None), dict(side_effect=OSError("it does not answer"))):
             with patch.object(uia, "at", **answer):
                 self.assertFalse(one.hidden(NS(cls="Chrome_WidgetWin_1"), button, (160, 115)), "nobody knows, so it is as before")
+
+
+class Phone(unittest.TestCase):
+    """A number with nine digits was typed, and “Send OTP” pressed, 26 December 2026."""
+
+    def test_how_many_digits_it_has(self):
+        for number, country, there in (("987650012", "IN", 9), ("98765 0012", "IN", 9), ("9876500123", "IN", 0), ("+91 98765 00123", "IN", 0), ("919876500123", "IN", 0), ("09876500123", "IN", 0), ("+91987650012", "IN", 9), ("98765001234", "IN", 11),
+                                       ("+4915112345678", "IN", 0), ("987650012", "DE", 0), ("987650012", "", 0), ("5550123", "US", 7), ("482913", "IN", 6), ("12", "IN", 0), ("hello", "IN", 0)):
+            self.assertEqual(eyes.wrong_length(number, country), there, (number, country))
+
+    def go(self, text, field="Enter number here", more="Send OTP", country="IN"):
+        fields = [row(EDIT, field, 0, 100), row(BUTTON, more, 200, 100), row(BUTTON, "Help", 400, 100), row(LINK, "Terms", 600, 100)]
+        world = World(fields)
+        typed = []
+        with patch.object(Pretend, "fill", lambda self, win, r, text, replace: typed.append(text) or True, create=True), patch.object(Pretend, "country", lambda self: country, create=True):
+            result, _ = run(world, "my number is that", f"type {field} #1: {text}\nclick {more} #2\ndone: The code is on its way.", "done: The code is on its way.")
+        return result, typed, world.done
+
+    def test_too_few_digits_are_asked_for(self):
+        result, typed, clicked = self.go("987650012")
+        self.assertEqual((result["status"], typed, clicked), ("asked", [], []))
+        self.assertIn("9 digits", result["summary"])
+        self.assertIn("10", result["summary"])
+        self.assertNotIn("98765", result["summary"], "the number itself is not repeated in a log")
+
+    def test_all_else_is_typed(self):
+        self.assertEqual(self.go("9876500123")[1], ["9876500123"])
+        self.assertEqual(self.go("987650012", field="Order number", more="Search")[1], ["987650012"], "that is no phone number")
+        self.assertEqual(self.go("987650012", country="DE")[1], ["987650012"], "there they have all lengths")
 
 
 class Links(unittest.TestCase):

@@ -93,6 +93,28 @@ ACT = ((r"delete|remove|erase|discard|empty|trash|bin|clear|uninstall|löschen|s
        (r"post|publish|tweet|go live|share|upload|veröffentlichen|publier|publicar", "post"), (r"send|submit|reply|comment|forward|invite|senden|absenden|abschicken|envoyer|enviar|apply|confirm", "send"))
 
 
+# How many digits a phone number has without its country, where that is always the same, and the code of the country.
+DIGITS = {"IN": (10, "91"), "US": (10, "1"), "CA": (10, "1")}
+PHONE = re.compile(r"phone|mobile|whats ?app|\bcell\b|handy|teléfono|téléphone|फ़ोन|मोबाइल|தொலைபேசி|மொபைல்", re.I)
+
+
+def wrong_length(text, country):
+    """How many digits this phone number has, when it cannot be a whole one there. 0: it can be right, it is from elsewhere, or it is no number."""
+    if country not in DIGITS or not re.fullmatch(r"\+?[\d\s().-]+", text.strip()):
+        return 0
+    size, code = DIGITS[country]
+    digits = re.sub(r"\D", "", text)
+    if text.strip().startswith("+"):
+        if not digits.startswith(code):
+            return 0
+        digits = digits[len(code):]
+    elif len(digits) == size + len(code) and digits.startswith(code):
+        digits = digits[len(code):]
+    elif len(digits) == size + 1 and digits.startswith("0"):
+        digits = digits[1:]
+    return len(digits) if len(digits) != size and 5 < len(digits) < 15 else 0
+
+
 class Heard(Exception):
     """The user said something, or began to. What was planned before that is not done any more."""
 
@@ -1891,8 +1913,16 @@ class Eyes(Agent):
         self.story.append("The user did not go on speaking")
         return AGAIN
 
+    def country(self):
+        """The two letters of the country that Windows is set to, as the desk has told it."""
+        return m[1] if (m := re.search(r"in the country ([A-Z]{2})\b", self.context)) else ""
+
     def on_type(self, order):
         order.text = self.with_links(order.text)
+        row = meant(order, self.t.listing) if order.verb == "type" and not order.at else None
+        if row and (PHONE.search(row["title"]) or re.search(r"\bnumber\b", row["title"], re.I) and any(re.search(r"\botp\b", r["title"], re.I) for r in self.t.rows)) and (n := wrong_length(order.text, self.country())):
+            size = DIGITS[self.country()][0]        # heard wrongly. A code would go to somebody else, or to nobody
+            return dict(status="asked", summary=f"I heard {n} digits for the phone number, and it needs {size}. Please say all {size} once more, in small groups.")
         said = super().on_type(order)
         if not said:
             self.t.did.append(f'new: text "{order.text[:200]}"')
