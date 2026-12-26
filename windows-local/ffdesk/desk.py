@@ -1,6 +1,7 @@
 """Freefall as the user meets it. There is no window: what it does shows in the blossom and its pill, what it says in the captions,
 and what is typed goes into the black field. Only the settings and the welcome are windows, and only while they are open.
 """
+
 import time
 from collections import deque
 
@@ -14,13 +15,24 @@ from .runtime import Runtime, user32
 
 class Desk(Runtime):
     # What the task process reports, and who takes care of it
-    WAYS = dict(target=("overlay", "fly"), draw=("overlay", "draw"), clear=("overlay", "draw"), ink=("overlay", "ink"), ring=("overlay", "ring"), confirm=("", "ask_confirm"),
-                ask=("plan", "advise"), progress=("plan", "progress"), free=("plan", "aside"), secret=("private", "written"))
-    asking = ""             # the question that waits for a yes
-    say_after = 500         # ms in which a better sentence about the same thing may be said
+    WAYS = dict(
+        target=("overlay", "fly"),
+        draw=("overlay", "draw"),
+        clear=("overlay", "draw"),
+        ink=("overlay", "ink"),
+        ring=("overlay", "ring"),
+        confirm=("", "ask_confirm"),
+        ask=("plan", "advise"),
+        progress=("plan", "progress"),
+        free=("plan", "aside"),
+        secret=("private", "written"),
+    )
+    asking = ""  # the question that waits for a yes
+    say_after = 500  # ms in which a better sentence about the same thing may be said
 
     def _build(self):
         from .overlay import Overlay
+
         self.overlay = Overlay(self)
         self.entry = self.pill.field.entry
         self.confirmation = None
@@ -45,12 +57,20 @@ class Desk(Runtime):
     # ---- the tray
     def fill_menu(self):
         from .kit import face
+
         menu, on = self.menu, self.listener.wanted or self.listener.active
         menu.setFont(face())
         menu.clear()
-        for line in (("Type something\tCtrl+Alt+F", self.type_something), ("Stop listening" if on else "Listen", self.toggle_microphone), None,
-                     ("Show Freefall" if self.pill.away else "Hide Freefall", lambda: self.pill.put_away(not self.pill.away)), ("Settings", self.open_settings), None,
-                     *([("Stop the task", self.stop_task)] if self.task or self.plan.busy else []), ("Quit Freefall", self.quit)):
+        for line in (
+            ("Type something\tCtrl+Alt+F", self.type_something),
+            ("Stop listening" if on else "Listen", self.toggle_microphone),
+            None,
+            ("Show Freefall" if self.pill.away else "Hide Freefall", lambda: self.pill.put_away(not self.pill.away)),
+            ("Settings", self.open_settings),
+            None,
+            *([("Stop the task", self.stop_task)] if self.task or self.plan.busy else []),
+            ("Quit Freefall", self.quit),
+        ):
             menu.addAction(line[0], lambda then=line[1]: then()) if line else menu.addSeparator()
 
     def type_something(self):
@@ -87,8 +107,11 @@ class Desk(Runtime):
 
     def open_settings(self, page=0):
         from .settings import Settings
+
         if self.busy_window():
             return
+        if page in Settings.names:
+            page = Settings.names.index(page)
         if self.sheet:
             self.sheet.nav.button(page if isinstance(page, int) else 0).setChecked(True)
         else:
@@ -140,14 +163,16 @@ class Desk(Runtime):
         if mode != self.last_mode:
             if self.last_mode is not None:
                 self.plan.halt()
-            self.drive_ok, self.history, self.pending_q, self.last_mode = False, [], None, mode
+            self.drive_ok, self.pending_q, self.last_mode = False, None, mode
             self.plan.agent.warm()
         self.controls()
 
     def controls(self):
         """Something has begun or ended: what stands below the blossom may have to change."""
         self.pill.arrange()
-        self.overlay.state("waiting" if self.pending_q or self.confirmation else "working" if self.task or self.plan.busy else "idle")
+        self.overlay.state(
+            "waiting" if self.pending_q or self.confirmation else "working" if self.task or self.plan.busy else "idle"
+        )
 
     def render(self):
         """An answer that no plan has told yet is shown once."""
@@ -172,8 +197,14 @@ class Desk(Runtime):
                 self.handsfree.panel.present(text, True)
             elif aloud and not self.listener.asleep:
                 told = len(self.listener.voice.said), self.listener.voice.last
-                QTimer.singleShot(self.say_after, lambda: self.listener.tell(text)
-                                  if told == (len(self.listener.voice.said), self.listener.voice.last) else None)
+                QTimer.singleShot(
+                    self.say_after,
+                    lambda: (
+                        self.listener.tell(text)
+                        if told == (len(self.listener.voice.said), self.listener.voice.last)
+                        else None
+                    ),
+                )
             self.render()
 
     def plan_over(self):
@@ -210,21 +241,25 @@ class Desk(Runtime):
                 self.asked_again = True
                 self.ask_aloud()
         elif self.pill.field.shape == "ask" and not self.asks():
-            self.pill.arrange()             # it was answered by voice, or is too old
+            self.pill.arrange()  # it was answered by voice, or is too old
 
     def ask_confirm(self, e):
         """The task asks for a yes. Silence is never one."""
         self.decide(False)
         self.confirmation, self.asked_again = e, False
-        self.armed, self.deadline = time.monotonic() + .8, time.monotonic() + 300
+        self.armed, self.deadline = time.monotonic() + 0.8, time.monotonic() + 300
         from ffdrive.intent import act
+
         self.act = act(str(e.get("summary") or ""))
         self.ask_aloud()
         self.controls()
 
     def ask_aloud(self):
         """What is to be confirmed, in full. The answer is no part of the question: it would be taken for an echo."""
-        what, voice = str(self.confirmation.get("summary") or "I need your permission").strip().rstrip(".?!"), self.listener.voice
+        what, voice = (
+            str(self.confirmation.get("summary") or "I need your permission").strip().rstrip(".?!"),
+            self.listener.voice,
+        )
         told = voice.last
         self.say(f"{what}. Shall I?", 400)
         if self.listener.asleep and voice.last != told:
@@ -274,8 +309,8 @@ class Desk(Runtime):
             self.handsfree.panel.present(str(e.get("text") or ""), True)
             if self.listener.active:
                 self.listener.voice.say(str(e.get("text") or ""), 420)
-        elif ev == "noted":                 # it keeps something about the user from now on, and does not do that secretly
-            self.pill.flash("Noted" if len(str(e.get("text"))) > 60 else f'Noted: {e.get("text")}', 3.5)
+        elif ev == "noted":  # it keeps something about the user from now on, and does not do that secretly
+            self.pill.flash("Noted" if len(str(e.get("text"))) > 60 else f"Noted: {e.get('text')}", 3.5)
         elif ev == "heeded":
             self.plan.heeded(e.get("ok") is True)
         elif ev in ("stderr", "log"):
@@ -288,16 +323,20 @@ class Desk(Runtime):
         elif ev == "result":
             self.outcome = e
             if e.get("none") or e.get("more") or e.get("drawn"):
-                return                  # nothing was done, or it is to be seen on the screen itself
+                return  # nothing was done, or it is to be seen on the screen itself
             status, answer = e.get("status", "failed"), str(e.get("summary") or self.answer)
             self.answer = ""
-            self.remember(status + " " + answer)
             if status == "asked":
                 # A request to repeat unclear speech has no task to continue.
                 self.pending_q = (self.last_task, answer, time.monotonic()) if e.get("routed") != "clarify" else None
                 self.result = ("Freefall asks", answer)
             else:
-                self.result = (dict(done="Done", unverified="Not verified", stopped="Stopped", blocked="Blocked").get(status, "What happened"), answer + ("\n\n" + e["draft"] if status == "done" and e.get("draft") else ""))
+                self.result = (
+                    dict(done="Done", unverified="Not verified", stopped="Stopped", blocked="Blocked").get(
+                        status, "What happened"
+                    ),
+                    answer + ("\n\n" + e["draft"] if status == "done" and e.get("draft") else ""),
+                )
             self.render()
 
     def on_task_done(self, code):
@@ -308,10 +347,13 @@ class Desk(Runtime):
             self.plan.finished(outcome)
             self.controls()
             return self.wait_for_words()
-        self.result = self.result or ("What happened" if code else "Finished", "That stopped before it was finished." if code else "Done.")
+        self.result = self.result or (
+            "What happened" if code else "Finished",
+            "That stopped before it was finished." if code else "Done.",
+        )
         self.controls()
         if self.listener.active:
-            self.shown = self.result            # the listener tells it
+            self.shown = self.result  # the listener tells it
             self.listener.finished()
         self.render()
         self.wait_for_words()

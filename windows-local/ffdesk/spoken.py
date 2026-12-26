@@ -1,4 +1,5 @@
 """Short spoken replies with the voice built into Windows. Offline: nothing leaves this PC."""
+
 import ctypes
 import re
 import time
@@ -10,7 +11,7 @@ from PySide6.QtCore import QTimer
 
 ASYNC, PURGE, PLAIN = 1, 2, 16
 VOICE, IVOICE = "96749377-3391-11d2-9ee3-00c04f797396", "6c44df74-72b9-4992-a1ec-ef996e0422d4"
-SPEAK, SET_RATE, SET_VOLUME, WAIT = 20, 28, 30, 32      # places in ISpVoice
+SPEAK, SET_RATE, SET_VOLUME, WAIT = 20, 28, 30, 32  # places in ISpVoice
 
 
 def short(text, limit=160):
@@ -20,13 +21,17 @@ def short(text, limit=160):
         return text
     cut = text[:limit]
     end = max(cut.rfind(mark) for mark in (". ", "? ", "! "))
-    return cut[:end + 1] if end > 20 else cut.rsplit(" ", 1)[0]
+    return cut[: end + 1] if end > 20 else cut.rsplit(" ", 1)[0]
 
 
-_KEY = (r"(?<!zip )(?<!post )(?<!postal )(?<!area )(?<!country )(?<!error )(?<!promo )\b(?:codes?|pin|otp|tan|passcode|password|passwort|kennwort|cvv|cvc|"
-        r"mot de passe|contraseña)\b")
+_KEY = (
+    r"(?<!zip )(?<!post )(?<!postal )(?<!area )(?<!country )(?<!error )(?<!promo )\b(?:codes?|pin|otp|tan|passcode|password|passwort|kennwort|cvv|cvc|"
+    r"mot de passe|contraseña)\b"
+)
 _NUMBER = r"\d(?:[ -]?\d){3,}"
-_SECRET = re.compile(rf"(?P<a>{_KEY}\D{{0,24}}){_NUMBER}|{_NUMBER}(?P<b>\D{{0,24}}{_KEY})|(?<!\d)\d(?:[ -]?\d){{12,18}}(?!\d)", re.I)
+_SECRET = re.compile(
+    rf"(?P<a>{_KEY}\D{{0,24}}){_NUMBER}|{_NUMBER}(?P<b>\D{{0,24}}{_KEY})|(?<!\d)\d(?:[ -]?\d){{12,18}}(?!\d)", re.I
+)
 
 
 def aloud(text):
@@ -55,10 +60,12 @@ def without_echo(heard, said):
         return heard
     # A misheard word in the middle of the echo is echo too.
     inside = range(min(echo), max(echo) + 1)
-    if len(echo) >= .6 * len(inside):
+    if len(echo) >= 0.6 * len(inside):
         echo.update(inside)
     left = [n for n in range(len(mine)) if n not in echo]
-    if len(left) <= max(1, .15 * len(mine)) and not (len(left) == 1 and mine[left[0]] in ("stop", "wait", "cancel", "no", "yes")):
+    if len(left) <= max(1, 0.15 * len(mine)) and not (
+        len(left) == 1 and mine[left[0]] in ("stop", "wait", "cancel", "no", "yes")
+    ):
         return ""
     # The longest run of the user's own words, with its punctuation.
     runs, start = [], left[0]
@@ -68,7 +75,7 @@ def without_echo(heard, said):
             start = b
     first, last = max(runs, key=lambda r: r[1] - r[0])
     end = marks[last + 1].start() if last + 1 < len(marks) else len(heard)
-    return heard[marks[first].start():end].strip()
+    return heard[marks[first].start() : end].strip()
 
 
 def interrupts(heard, said):
@@ -81,13 +88,13 @@ def interrupts(heard, said):
 class Spoken:
     """Talks without blocking. `said` keeps the last replies, so their echo is never taken for a command."""
 
-    rate, volume = 1, 100       # -10 to 10, and 0 to 100
-    on = False                  # off: nothing is ever heard. What would be said is only kept for “say that again”
+    rate, volume = 1, 100  # -10 to 10, and 0 to 100
+    on = False  # off: nothing is ever heard. What would be said is only kept for “say that again”
 
     def __init__(self, parent=None):
         self.voice = None
         self.said = deque(maxlen=6)
-        self.last = self.rest = ""      # the last text in full, and what was left out of it
+        self.last = self.rest = ""  # the last text in full, and what was left out of it
         self.until = self.ended = 0.0
         self.clock = QTimer(parent, interval=100, timeout=self.look)
 
@@ -105,7 +112,12 @@ class Spoken:
             return
         ctypes.windll.ole32.CoInitializeEx(None, 2)
         made = ctypes.c_void_p()
-        if ctypes.windll.ole32.CoCreateInstance(uuid.UUID(VOICE).bytes_le, None, 23, uuid.UUID(IVOICE).bytes_le, ctypes.byref(made)) == 0:
+        if (
+            ctypes.windll.ole32.CoCreateInstance(
+                uuid.UUID(VOICE).bytes_le, None, 23, uuid.UUID(IVOICE).bytes_le, ctypes.byref(made)
+            )
+            == 0
+        ):
             self.voice = made
             self.tune()
 
@@ -126,12 +138,12 @@ class Spoken:
     def say(self, text, limit=160):
         """Say it now. Something newer always replaces what is being said."""
         if not self.on:
-            self.last, self.rest = text, ""     # whoever says it shows all of it
+            self.last, self.rest = text, ""  # whoever says it shows all of it
             return
         self.last = aloud(text)
         text = short(self.last, limit)
         whole = short(self.last, len(self.last) + 1)
-        self.rest = whole[len(text):].strip() if len(text) < len(whole) else ""
+        self.rest = whole[len(text) :].strip() if len(text) < len(whole) else ""
         if not text:
             return
         if len(self.rest) > 40:
@@ -139,10 +151,15 @@ class Spoken:
         self.start()
         if self.voice:
             try:
-                began = self._call(SPEAK, (ctypes.c_wchar_p, ctypes.c_ulong, ctypes.c_void_p), text, ASYNC | PURGE | PLAIN, None) >= 0
+                began = (
+                    self._call(
+                        SPEAK, (ctypes.c_wchar_p, ctypes.c_ulong, ctypes.c_void_p), text, ASYNC | PURGE | PLAIN, None
+                    )
+                    >= 0
+                )
             except OSError:
                 began = False
-            if not began:               # no loudspeaker: the text is shown, and nothing heard is an echo of it
+            if not began:  # no loudspeaker: the text is shown, and nothing heard is an echo of it
                 self.voice, self.until = None, 0.0
                 return
             self.said.append((time.monotonic(), text))

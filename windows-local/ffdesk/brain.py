@@ -2,6 +2,7 @@
 
 Keys go into the Windows Credential Manager and nowhere else. Nothing gets a task before the user has agreed to what leaves the PC.
 """
+
 import json
 import re
 import threading
@@ -9,15 +10,36 @@ import threading
 from PySide6.QtCore import QProcess, QTimer, Qt, Signal
 from PySide6.QtWidgets import QApplication, QButtonGroup, QFileDialog, QLineEdit, QWidget
 
-from ffdrive.cloud import PROVIDERS, RECOMMENDED, CloudError, credential, endpoint, key_in_file, read_catalog, valid_model, write_catalog
+from ffdrive.cloud import (
+    PROVIDERS,
+    RECOMMENDED,
+    CloudError,
+    credential,
+    endpoint,
+    key_in_file,
+    read_catalog,
+    valid_model,
+    write_catalog,
+)
 from ffdrive.mind import bare
 from . import plans
+from .account import spell
 from .kit import Button, Choice, Drop, Group, Line, Row, beside, column, empty, words
 
-NEW = "+"           # the line of the list that adds a provider
-CARDS = dict(paid=("Freefall plan", "Nothing to set up. No key, and no bill from anybody else.", "Paid"),
-             key=("My own API key", "OpenAI, Anthropic, Google and many more, or a provider of your own. You pay them for what you use.", ""),
-             local=("A model on this PC", "Free, and nothing leaves your PC. It needs a strong graphics card.", ""))
+NEW = "+"  # the line of the list that adds a provider
+CARDS = dict(
+    paid=(
+        "Freefall plan",
+        "Nothing to set up: an account with credits. No key, and no bill from anybody else.",
+        "Paid",
+    ),
+    key=(
+        "My own API key",
+        "OpenAI, Anthropic, Google and many more, or a provider of your own. You pay them for what you use.",
+        "",
+    ),
+    local=("A model on this PC", "Free, and nothing leaves your PC. It needs a strong graphics card.", ""),
+)
 
 
 def only_key(text):
@@ -33,6 +55,7 @@ class Job(QProcess):
     def __init__(self, parent, job, then):
         super().__init__(parent)
         from .runtime import BRAIN_PY, ROOT
+
         self.then = then
         self.started.connect(lambda: (self.write((json.dumps(job) + "\n").encode()), self.closeWriteChannel()))
         self.finished.connect(self.over)
@@ -58,6 +81,7 @@ class Job(QProcess):
 
 class Brain(QWidget):
     """`button`: with its own “Use this”. The welcome goes on with its own button instead."""
+
     changed = Signal()
     found = Signal(object)
 
@@ -65,9 +89,13 @@ class Brain(QWidget):
         super().__init__()
         self.d, self.s, self.theme, self.button = desk, desk.s, desk.theme, button
         self.plan = plans.chosen(self.s)
-        self.code = self.s.get("cloud_provider") if self.s.get("cloud_provider") not in (None, "local", "custom") and self.plan == "key" else plans.FIRST[0]
+        self.code = (
+            self.s.get("cloud_provider")
+            if self.s.get("cloud_provider") not in (None, "local", "custom") and self.plan == "key"
+            else plans.FIRST[0]
+        )
         self.job, self.homes, self.adding, self.elsewhere = None, None, False, False
-        self.key = self.models = self.told = self.use = None
+        self.key = self.models = self.told = self.use = self.shows = None
         self.group = QButtonGroup(self)
         box = column(self, 10)
         for n, plan in enumerate(plans.offered()):
@@ -81,6 +109,7 @@ class Brain(QWidget):
         self.rows = column(self.inside, 10, (0, 4, 0, 0))
         box.addWidget(self.inside)
         self.found.connect(self.met)
+        self.d.account.changed.connect(self.account_changed)
         self.fill()
 
     # ---- what is shown
@@ -97,7 +126,12 @@ class Brain(QWidget):
 
     def active(self):
         s = self.s
-        return s.get("cloud_mode") == "Cloud" and s.get("cloud_provider") == self.target and self.d.allowed() and plans.chosen(s) == self.plan
+        return (
+            s.get("cloud_mode") == "Cloud"
+            and s.get("cloud_provider") == self.target
+            and self.d.allowed()
+            and plans.chosen(s) == self.plan
+        )
 
     def fill(self):
         """Everything below the cards, anew."""
@@ -129,8 +163,33 @@ class Brain(QWidget):
             self.told.setVisible(bool(text))
 
     def fill_paid(self):
-        ready = not self.missing()
-        self.rows.addWidget(Group(self.theme, Row("Connected on this PC, for testing" if ready else "Not open yet", "Later you sign in here with your account." if ready else self.missing())))
+        account, missing = self.d.account, self.missing()
+        self.shows = account.state()
+        if not missing:
+            row = Row(
+                "Connected",
+                account.words() if account.paid else f"{account.known.get('name') or 'Your account'}: {account.have()}",
+            )
+        elif account.code:
+            row = Row(
+                "Waiting for your browser",
+                f"Sign in there, and check that it shows the code {spell(account.code)}.",
+                Button(self.theme, "Open the page again", account.open),
+            )
+        elif plans.there():
+            row = Row(
+                "Your account",
+                "Your browser opens a page on which you sign in. New accounts begin with free credits.",
+                Button(self.theme, "Connect my account", account.connect_pc),
+            )
+        else:
+            row = Row("Not open yet", missing)
+        self.rows.addWidget(Group(self.theme, row))
+
+    def account_changed(self):
+        """It was connected in the browser, or there are more credits."""
+        if self.plan == "paid" and self.shows != self.d.account.state():
+            QTimer.singleShot(0, self, self.fill)  # not from inside of the button that goes away with it
 
     def fill_key(self):
         s, own = self.s, self.code in (self.s.get("custom_providers") or {})
@@ -143,31 +202,72 @@ class Brain(QWidget):
         self.who.activated.connect(self.choose)
         rows = [Row("Provider", "", (self.who, 1), below=True)]
         if self.adding:
-            self.name, self.where = Line("Name", name="Name of the provider"), Line("https://…/v1", name="Address of the provider")
+            self.name, self.where = (
+                Line("Name", name="Name of the provider"),
+                Line("https://…/v1", name="Address of the provider"),
+            )
             self.where.returnPressed.connect(self.add)
-            rows.append(Row("Your provider", "It has to understand the API of OpenAI: most of them do. A server on this PC may begin with http://localhost.", (self.name, 2), (self.where, 3), Button(self.theme, "Add", self.add), below=True))
+            rows.append(
+                Row(
+                    "Your provider",
+                    "It has to understand the API of OpenAI: most of them do. A server on this PC may begin with http://localhost.",
+                    (self.name, 2),
+                    (self.where, 3),
+                    Button(self.theme, "Add", self.add),
+                    below=True,
+                )
+            )
             self.rows.addWidget(Group(self.theme, *rows))
             self.told = words("", "small")
             self.told.hide()
             self.rows.addWidget(self.told)
             return
         if own:
-            rows[0].layout().addWidget(beside(words((s.get("cloud_endpoints") or {}).get(self.code, ""), "small", False), None, Button(self.theme, "Remove this provider", self.remove, "quiet")))
-        elif self.code == plans.BEHIND:
-            rows.append(Row("Settings file", "The .env file of your Foundry project. Requests are billed to that Azure account.", Button(self.theme, "Choose the file…", self.choose_file)))
+            rows[0].layout().addWidget(
+                beside(
+                    words((s.get("cloud_endpoints") or {}).get(self.code, ""), "small", False),
+                    None,
+                    Button(self.theme, "Remove this provider", self.remove, "quiet"),
+                )
+            )
+        elif self.code == plans.FOUNDRY:
+            rows.append(
+                Row(
+                    "Settings file",
+                    "The .env file of your Foundry project. Requests are billed to that Azure account.",
+                    Button(self.theme, "Choose the file…", self.choose_file),
+                )
+            )
         elif not PROVIDERS[self.code].base:
             self.where = Line("https://…", (s.get("cloud_endpoints") or {}).get(self.code, ""), "Address")
             self.where.editingFinished.connect(self.move)
             rows.append(Row("Address", "The address of your own resource there.", (self.where, 1), below=True))
-        if self.code != plans.BEHIND:
+        if self.code != plans.FOUNDRY:
             saved = self.has_key()
-            self.key = Line("Saved in Windows. Paste another one to replace it" if saved else "Found in .env.local. Paste another one to use that instead" if key_in_file(self.code) else "Paste your key", name="API key")
+            self.key = Line(
+                "Saved in Windows. Paste another one to replace it"
+                if saved
+                else "Found in .env.local. Paste another one to use that instead"
+                if key_in_file(self.code)
+                else "Paste your key",
+                name="API key",
+            )
             self.key.setEchoMode(QLineEdit.Password)
             self.key.setMaxLength(2048)
             self.key.setContextMenuPolicy(Qt.NoContextMenu)
             self.key.returnPressed.connect(self.save_key)
-            things = [(self.key, 1), Button(self.theme, "Save", self.save_key)] + ([Button(self.theme, "Remove key", self.remove_key, "quiet")] if saved else [])
-            rows.append(Row("Key", "It is kept in the Credential Manager of Windows." + (" Leave it empty when your provider wants none." if own else ""), *things, below=True))
+            things = [(self.key, 1), Button(self.theme, "Save", self.save_key)] + (
+                [Button(self.theme, "Remove key", self.remove_key, "quiet")] if saved else []
+            )
+            rows.append(
+                Row(
+                    "Key",
+                    "It is kept in the Credential Manager of Windows."
+                    + (" Leave it empty when your provider wants none." if own else ""),
+                    *things,
+                    below=True,
+                )
+            )
         rows.append(self.model_row(self.code))
         self.rows.addWidget(Group(self.theme, *rows))
 
@@ -180,17 +280,36 @@ class Brain(QWidget):
         now = (s.get("cloud_endpoints") or {}).get("local", "")
         self.who = Drop(self.theme, "Model server")
         for name, base, _ in self.homes:
-            self.who.addItem(f"{name}   ·   {base.partition('//')[2].partition('/')[0].replace('127.0.0.1', 'localhost')}", base)
+            self.who.addItem(
+                f"{name}   ·   {base.partition('//')[2].partition('/')[0].replace('127.0.0.1', 'localhost')}", base
+            )
         self.who.addItem("Another address…", NEW)
         at = self.who.findData(now)
-        self.who.setCurrentIndex(at if at >= 0 and not self.elsewhere else self.who.count() - 1 if now or self.elsewhere or not self.homes else 0)
+        self.who.setCurrentIndex(
+            at
+            if at >= 0 and not self.elsewhere
+            else self.who.count() - 1
+            if now or self.elsewhere or not self.homes
+            else 0
+        )
         self.who.activated.connect(self.settle_in)
-        rows = [Row("Model server", "" if self.homes else "None is running on this PC. Install Ollama or LM Studio, load a model that sees pictures, such as qwen3-vl, give it 32,000 tokens of context, and look again.",
-                    (self.who, 1), Button(self.theme, "Look again", self.look_again), below=True)]
+        rows = [
+            Row(
+                "Model server",
+                ""
+                if self.homes
+                else "None is running on this PC. Install Ollama or LM Studio, load a model that sees pictures, such as qwen3-vl, give it 32,000 tokens of context, and look again.",
+                (self.who, 1),
+                Button(self.theme, "Look again", self.look_again),
+                below=True,
+            )
+        ]
         if self.who.currentData() == NEW:
             self.where = Line("http://localhost:11434/v1", now, "Address of the model server")
             self.where.editingFinished.connect(lambda: self.settle(self.where.text()))
-            rows.append(Row("Address", "On this PC, or on another one in your home network.", (self.where, 1), below=True))
+            rows.append(
+                Row("Address", "On this PC, or on another one in your home network.", (self.where, 1), below=True)
+            )
         elif not now:
             self.settle(self.who.currentData(), quiet=True)
         rows.append(self.model_row("local"))
@@ -203,8 +322,22 @@ class Brain(QWidget):
         self.models.activated.connect(lambda _: self.keep_model())
         self.models.lineEdit().editingFinished.connect(self.keep_model)
         way = plans.sight(self.s, code)
-        self.told = words({"pixels": "Tested: it sees pictures.", "norm1000": "Tested: it sees pictures.", "none": "Tested: it cannot see pictures."}.get(way, ""), "small")
-        row = Row("Model", "It should be able to see pictures.", (self.models, 1), Button(self.theme, "Refresh", self.refresh, detail="Get the list of models"), Button(self.theme, "Test it", lambda: self.check(None, True)), below=True)
+        self.told = words(
+            {
+                "pixels": "Tested: it sees pictures.",
+                "norm1000": "Tested: it sees pictures.",
+                "none": "Tested: it cannot see pictures.",
+            }.get(way, ""),
+            "small",
+        )
+        row = Row(
+            "Model",
+            "It should be able to see pictures.",
+            (self.models, 1),
+            Button(self.theme, "Refresh", self.refresh, detail="Get the list of models"),
+            Button(self.theme, "Test it", lambda: self.check(None, True)),
+            below=True,
+        )
         row.layout().addWidget(self.told)
         self.told.setVisible(bool(way))
         return row
@@ -212,7 +345,14 @@ class Brain(QWidget):
     def known(self, code):
         """The models that are known already, without asking anybody."""
         if code == "local":
-            return next((models for _, base, models in self.homes or () if base == (self.s.get("cloud_endpoints") or {}).get("local")), [])
+            return next(
+                (
+                    models
+                    for _, base, models in self.homes or ()
+                    if base == (self.s.get("cloud_endpoints") or {}).get("local")
+                ),
+                [],
+            )
         try:
             return [one["id"] for one in read_catalog(code, plans.address(self.s, code))]
         except CloudError:
@@ -267,18 +407,24 @@ class Brain(QWidget):
 
     def choose_file(self):
         from ffdrive import foundry
-        name, _ = QFileDialog.getOpenFileName(self.window(), "The settings file of your Foundry project", "", "Settings (.env* *.env);;All files (*)")
+
+        name, _ = QFileDialog.getOpenFileName(
+            self.window(), "The settings file of your Foundry project", "", "Settings (.env* *.env);;All files (*)"
+        )
         if not name:
             return
         try:
             values = foundry.config(name)
-            base = endpoint(plans.BEHIND, values["base"])
+            base = endpoint(plans.FOUNDRY, values["base"])
         except CloudError as problem:
             return self.tell(problem.detail, True)
         s = self.s
         s["foundry_env"] = name
-        s["cloud_endpoints"] = {**s.get("cloud_endpoints", {}), plans.BEHIND: base}
-        s["cloud_models"] = {**s.get("cloud_models", {}), plans.BEHIND: s.get("cloud_models", {}).get(plans.BEHIND) or values["model"]}
+        s["cloud_endpoints"] = {**s.get("cloud_endpoints", {}), plans.FOUNDRY: base}
+        s["cloud_models"] = {
+            **s.get("cloud_models", {}),
+            plans.FOUNDRY: s.get("cloud_models", {}).get(plans.FOUNDRY) or values["model"],
+        }
         self.d.save()
         self.fill()
 
@@ -294,7 +440,9 @@ class Brain(QWidget):
         try:
             credential(self.code, plans.address(self.s, self.code), how, key)
         except (CloudError, OSError) as problem:
-            return self.tell(str(problem) if isinstance(problem, CloudError) else "Windows did not let me save that.", True)
+            return self.tell(
+                str(problem) if isinstance(problem, CloudError) else "Windows did not let me save that.", True
+            )
         self.fill()
         if how == "save":
             self.refresh()
@@ -322,7 +470,7 @@ class Brain(QWidget):
         try:
             self.found.emit(found)
         except RuntimeError:
-            pass                            # the window was closed meanwhile
+            pass  # the window was closed meanwhile
 
     def met(self, homes):
         self.homes = homes
@@ -349,7 +497,9 @@ class Brain(QWidget):
         except CloudError as problem:
             return self.tell(str(problem), True)
         self.s["cloud_endpoints"] = {**self.s.get("cloud_endpoints", {}), "local": base}
-        self.s["cloud_models"] = {code: name for code, name in self.s.get("cloud_models", {}).items() if code != "local"}
+        self.s["cloud_models"] = {
+            code: name for code, name in self.s.get("cloud_models", {}).items() if code != "local"
+        }
         self.d.save()
         if not quiet:
             QTimer.singleShot(0, self, self.fill)
@@ -371,6 +521,7 @@ class Brain(QWidget):
             self.job = None
             then(result)
             self.show_state()
+
         self.job = Job(self, dict(kind=kind, provider=self.target, endpoint=base, **more), over)
         self.show_state()
 
@@ -392,6 +543,7 @@ class Brain(QWidget):
                 pass
             self.offer([one["id"] for one in rows])
             self.tell(f"{len(rows)} models. Choose one that sees pictures.")
+
         self.ask("models", then)
 
     def check(self, then=None, anew=False):
@@ -400,9 +552,12 @@ class Brain(QWidget):
         if self.missing():
             self.tell(self.missing(), True)
             return then and then(False)
-        if not anew and (code in (plans.BEHIND, "openai") or plans.sight(self.s, code)):
+        if not anew and (code in (plans.BEHIND, plans.FOUNDRY, "openai") or plans.sight(self.s, code)):
             return then and then(True)
-        self.tell("Testing it with a small picture…" + (" The first time a model at home has to be loaded, that can take a minute." if code == "local" else ""))
+        self.tell(
+            "Testing it with a small picture…"
+            + (" The first time a model at home has to be loaded, that can take a minute." if code == "local" else "")
+        )
 
         def over(result):
             if "error" in result:
@@ -412,14 +567,19 @@ class Brain(QWidget):
                 self.d.record_cloud_usage(result.get("usage", {}))
                 self.d.save()
                 took = f"{result['ms'] / 1000:.1f} s"
-                self.tell(f"It works. An answer took {took}, and it sees pictures." if result["sight"] != "none" else
-                          f"It answers in {took}, but it cannot see pictures. Freefall then goes by the names of buttons and texts only: games, maps and photos will not work.")
+                self.tell(
+                    f"It works. An answer took {took}, and it sees pictures."
+                    if result["sight"] != "none"
+                    else f"It answers in {took}, but it cannot see pictures. Freefall then goes by the names of buttons and texts only: games, maps and photos will not work."
+                )
             if then:
                 then("error" not in result)
+
         self.ask("sight", over, model=plans.model(self.s, code))
 
     def take(self):
         """“Use this”: the words above the button say what that means."""
+
         def go(works):
             if works:
                 plans.use(self.d, self.plan, self.code)
@@ -430,25 +590,47 @@ class Brain(QWidget):
                     card.update()
                 self.show_state()
                 self.tell("From now on Freefall uses this.")
+
         self.check(go)
 
     # ---- by voice
     def said(self, key):
         """“OpenAI”, “use Groq”, “paste”, “the model qwen”. True when it was for this page."""
-        if self.plan == "key" and re.fullmatch(r"paste(?: (?:it|this|that|(?:the|my) key))?(?: here)?", key) and self.key:
+        if (
+            self.plan == "key"
+            and re.fullmatch(r"paste(?: (?:it|this|that|(?:the|my) key))?(?: here)?", key)
+            and self.key
+        ):
             self.key.setText(QApplication.clipboard().text().strip())
             self.save_key()
             return True
-        order = re.sub(r"^(?:(?:please|use|take|choose|select|pick|i (?:want|have|use)|switch to|change to|the|provider|my|key|from) )+", "", key)
+        order = re.sub(
+            r"^(?:(?:please|use|take|choose|select|pick|i (?:want|have|use)|switch to|change to|the|provider|my|key|from) )+",
+            "",
+            key,
+        )
         if self.plan == "key" and not self.adding and 0 < len(order.split()) < 5:
-            hits = [code for code, name in plans.providers(self.s) if order in (bare(name), bare(name).split()[0]) or order.split()[0] == bare(name).split()[0] and len(order) > 3]
+            hits = [
+                code
+                for code, name in plans.providers(self.s)
+                if order in (bare(name), bare(name).split()[0])
+                or order.split()[0] == bare(name).split()[0]
+                and len(order) > 3
+            ]
             if len(hits) == 1:
                 self.code = hits[0]
                 self.fill()
                 return True
         if self.models and (m := re.fullmatch(r"(?:use )?(?:the )?model (.{2,40})", key)):
             flat = re.sub(r"\W", "", m[1])
-            hit = next((self.models.itemText(n) for n in range(self.models.count()) if flat in re.sub(r"\W", "", self.models.itemText(n).lower())), "")
+            hit = next(
+                (
+                    self.models.itemText(n)
+                    for n in range(self.models.count())
+                    if flat in re.sub(r"\W", "", self.models.itemText(n).lower())
+                ),
+                "",
+            )
             if hit:
                 self.models.setEditText(hit)
                 self.keep_model()

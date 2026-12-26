@@ -28,6 +28,10 @@ A model that cannot see works too, but only by the names of buttons and texts. S
 
 ## The Freefall plan
 
-It is not on sale yet. It shows only with the switch `FREEFALL_PAID_PLAN=1`, as an environment variable or in a file `freefall.env` beside the program, see [freefall.env.example](freefall.env.example). A release leaves it out.
+An account with credits instead of keys of your own. One credit is worth 10 paise of what speech recognition and AI cost: a minute of speech takes about 5 credits, a usual request to the AI about 1.
+
+It shows only with the switch `FREEFALL_PAID_PLAN=1`, and it is open when two addresses are known: `FREEFALL_OFFICE`, the server that keeps the accounts and takes the payments with Razorpay, and
+`FREEFALL_GATE`, the gateway to the AI and the speech service. They stand in `freefall.env` or `.env.local` beside the program, see [freefall.env.example](freefall.env.example).
+[server/gate/README.md](server/gate/README.md) says how to set up the gateway. No key of Razorpay, of the AI or of the speech service is ever on the PC of a customer.
 
 [HANDS-FREE.md](HANDS-FREE.md) has everything you can say. [PRIVACY.md](PRIVACY.md) says what leaves the PC. [CLOUD-PROVIDERS.md](CLOUD-PROVIDERS.md) has notes on the providers.

@@ -5,6 +5,7 @@ filling itself is done by the task process (ffdrive/vault.py). It gets the numbe
 
 One rule for everything said here: a new sentence cuts off the one before, so what belongs together is said together.
 """
+
 import os
 import re
 import time
@@ -21,35 +22,51 @@ from . import plan as planning
 from .own import HELP, REPEAT, SLEEP
 from .watch import record
 
-LABEL = "sign in"           # all that the plan, the panel and the model learn about a step
+LABEL = "sign in"  # all that the plan, the panel and the model learn about a step
 DOCUMENTS = Path(QStandardPaths.writableLocation(QStandardPaths.DocumentsLocation))
-AWAY = "Your voice goes to the internet with this setting, so please don't say secrets. Switch to the ear on this PC first."
-LOST = ("Other programs on this PC could read it. It is lost when somebody else resets your Windows password, so make a copy with “export my logins”.")
+LOST = "Other programs on this PC could read it. It is lost when somebody else resets your Windows password, so make a copy with “export my logins”."
 SPELL = "Spell it in groups of four, with words like Alpha for A. Say capital for big letters, and done at the end."
-SECRET = {"save", "totp", "passphrase"}                                 # these need words that nobody else may get
-WORKING = {"login", "code", "make", "change"}                           # these work in a window
+WORKING = {"login", "code", "make", "change"}  # these work in a window
 
 HERE = r"(?: here| (?:on|for|to) this (?:page|site|website))?"
-REQUESTS = [(kind, re.compile(pattern)) for kind, pattern in (
-    ("login", rf"(?:log|sign) me in(?: again)?{HERE}"),
-    ("message", r"(?:take|get|read|use) the (?:\w+ )?code (?:from|in|out of) (?:this|the|that) (?:message|mail|email|text|text message)"),
-    ("code", r"(?:read in|enter|fill in|take) (?:the|my|a) (?:\w+ )?code|i have (?:the|a) code"),
-    ("windows", r"(?:save|store|remember|keep) (?:my |the |a )?(?:(?:windows|pc|computer) (?:password|pin|login)|pin|(?:\w+ )?card(?: number)?)"),
-    ("save", rf"(?:save|add|store|remember) (?:a|my|this|the|another)(?: new)? (?:login|log in|password){HERE}"),
-    ("make", rf"(?:make|create|generate)(?: me)? (?:a|another)(?: new| strong| safe)* (?:account )?password{HERE}(?: with (?P<size>\w+(?: \w+)?) (?:characters|letters))?"),
-    ("change", rf"(?:change|update) (?:my|the) password{HERE}"),
-    ("also", r"also use (?:it|(?:my|this) login) here|use (?:it|(?:my|this) login) here too"),
-    ("unexport", r"delete (?:the|my) export(?:ed file)?"),
-    ("export", r"export (?:all )?(?:my |the )?(?:logins?|passwords?)"),
-    ("lock", r"lock (?:my|the) (?:logins?|passwords?)"),
-    ("passphrase", r"(?:set|make|add|create|change) (?:a |my |the )?(?:new )?passphrase"),
-    ("totp", r"(?:add|save) (?:an|my|the) authenticator(?: (?:key|secret|code))?"),
-    ("delete", r"(?:delete|remove|forget) (?:my|the) (?:login|password)(?: here| for .+)?"))]
+REQUESTS = [
+    (kind, re.compile(pattern))
+    for kind, pattern in (
+        ("login", rf"(?:log|sign) me in(?: again)?{HERE}"),
+        (
+            "message",
+            r"(?:take|get|read|use) the (?:\w+ )?code (?:from|in|out of) (?:this|the|that) (?:message|mail|email|text|text message)",
+        ),
+        ("code", r"(?:read in|enter|fill in|take) (?:the|my|a) (?:\w+ )?code|i have (?:the|a) code"),
+        (
+            "windows",
+            r"(?:save|store|remember|keep) (?:my |the |a )?(?:(?:windows|pc|computer) (?:password|pin|login)|pin|(?:\w+ )?card(?: number)?)",
+        ),
+        ("save", rf"(?:save|add|store|remember) (?:a|my|this|the|another)(?: new)? (?:login|log in|password){HERE}"),
+        (
+            "make",
+            rf"(?:make|create|generate)(?: me)? (?:a|another)(?: new| strong| safe)* (?:account )?password{HERE}(?: with (?P<size>\w+(?: \w+)?) (?:characters|letters))?",
+        ),
+        ("change", rf"(?:change|update) (?:my|the) password{HERE}"),
+        ("also", r"also use (?:it|(?:my|this) login) here|use (?:it|(?:my|this) login) here too"),
+        ("unexport", r"delete (?:the|my) export(?:ed file)?"),
+        ("export", r"export (?:all )?(?:my |the )?(?:logins?|passwords?)"),
+        ("lock", r"lock (?:my|the) (?:logins?|passwords?)"),
+        ("passphrase", r"(?:set|make|add|create|change) (?:a |my |the )?(?:new )?passphrase"),
+        ("totp", r"(?:add|save) (?:an|my|the) authenticator(?: (?:key|secret|code))?"),
+        ("delete", r"(?:delete|remove|forget) (?:my|the) (?:login|password)(?: here| for .+)?"),
+    )
+]
 
-NUMBERS = ("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty").split()
+NUMBERS = (
+    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty"
+).split()
 TENS = dict(zip("twenty thirty forty fifty sixty seventy eighty ninety".split(), range(2, 10)))
 NOBODY = re.compile(r"(?:there (?:is|s)|theres|i have|it has)? ?(?:none|nothing|no user ?name)|skip(?: it)?")
-COMMAND = re.compile(r"(.*?)\W*\b(done|i'?m done|that'?s it|finished|(?:delete|remove) the last group|start over|start again|how many|(?:the |say the )?last two)\W*", re.I | re.S)
+COMMAND = re.compile(
+    r"(.*?)\W*\b(done|i'?m done|that'?s it|finished|(?:delete|remove) the last group|start over|start again|how many|(?:the |say the )?last two)\W*",
+    re.I | re.S,
+)
 
 
 def request(text):
@@ -68,7 +85,12 @@ def request(text):
 
 def numbers(text):
     """ "forty-eight, thirteen" as "48, 13"."""
-    text = re.sub(rf"\b({'|'.join(TENS)})(?:[\s-]+({'|'.join(NUMBERS[1:10])}))?\b", lambda m: f"{TENS[m[1].lower()]}{NUMBERS.index(m[2].lower()) if m[2] else 0}", text, flags=re.I)
+    text = re.sub(
+        rf"\b({'|'.join(TENS)})(?:[\s-]+({'|'.join(NUMBERS[1:10])}))?\b",
+        lambda m: f"{TENS[m[1].lower()]}{NUMBERS.index(m[2].lower()) if m[2] else 0}",
+        text,
+        flags=re.I,
+    )
     return re.sub(rf"\b({'|'.join(NUMBERS[:20])})\b", lambda m: str(NUMBERS.index(m[1].lower())), text, flags=re.I)
 
 
@@ -81,7 +103,11 @@ def code(heard):
 
 def code_in(text):
     """(code, who sent it) in the text of a message, or None. Only digits right next to the word."""
-    found = re.search(r"\b(?:code|pin|password)\b[^.!?\d]{0,60}(\d{3}[ -]?\d{3})\b|\b(\d{3}[ -]?\d{3})\b[^.!?\d]{0,40}\bcode\b", text, re.I)
+    found = re.search(
+        r"\b(?:code|pin|password)\b[^.!?\d]{0,60}(\d{3}[ -]?\d{3})\b|\b(\d{3}[ -]?\d{3})\b[^.!?\d]{0,40}\bcode\b",
+        text,
+        re.I,
+    )
     sender = re.search(r"^\W*From\s*:\s*(.{1,60})", text, re.M | re.I)
     return (re.sub(r"\D", "", found[1] or found[2]), " ".join(sender[1].split()) if sender else "") if found else None
 
@@ -123,7 +149,11 @@ def spoken_user(user, letters):
 def spoken_character(char):
     if name := spelling.NATO.get(char.lower()):
         return "capital " * char.isupper() + name.split()[0]
-    return NUMBERS[int(char)] if char in "0123456789" else next((name for name, sign in spelling.SYMBOLS.items() if sign == char), char)
+    return (
+        NUMBERS[int(char)]
+        if char in "0123456789"
+        else next((name for name, sign in spelling.SYMBOLS.items() if sign == char), char)
+    )
 
 
 def card(text):
@@ -136,42 +166,52 @@ def card(text):
 def alike(one, other):
     """Two places that a person may take for the same."""
     a, b = (vault.domain(place) or place.split("//")[-1] for place in (one, other))
-    return b.split(".")[0] in a or SequenceMatcher(None, a, b).ratio() > .8
+    return b.split(".")[0] in a or SequenceMatcher(None, a, b).ratio() > 0.8
 
 
-GOES_ON = 45            # seconds in which more characters belong to the ones before
-SHOW = re.compile(r"(?:show|read) (?:it|that|me|me that)(?: (?:to me|back|again|what you (?:heard|wrote)))?|what did you (?:hear|write|type|understand)|show me what you (?:heard|wrote|typed)")
-SHORTER = re.compile(r"(?:delete|remove|take (?:away|back|off)|erase|undo) (?:the )?last(?: (one|two|three|four|\d))?(?: (?:letters?|digits?|numbers?|characters?|ones?))?|(?:one|a) (?:letter|digit|character) back")
-ANEW = re.compile(r"(?:start|begin) (?:over|again|anew)|(?:thats|that is|that was|it was) (?:wrong|not right)|(?:clear|delete|erase) (?:it|that|all of it|everything)|say it again from the (?:start|beginning)|wrong")
+GOES_ON = 45  # seconds in which more characters belong to the ones before
+SHOW = re.compile(
+    r"(?:show|read) (?:it|that|me|me that)(?: (?:to me|back|again|what you (?:heard|wrote)))?|what did you (?:hear|write|type|understand)|show me what you (?:heard|wrote|typed)"
+)
+SHORTER = re.compile(
+    r"(?:delete|remove|take (?:away|back|off)|erase|undo) (?:the )?last(?: (one|two|three|four|\d))?(?: (?:letters?|digits?|numbers?|characters?|ones?))?|(?:one|a) (?:letter|digit|character) back"
+)
+ANEW = re.compile(
+    r"(?:start|begin) (?:over|again|anew)|(?:thats|that is|that was|it was) (?:wrong|not right)|(?:clear|delete|erase) (?:it|that|all of it|everything)|say it again from the (?:start|beginning)|wrong"
+)
 
 
 class Private:
     def __init__(self, desk):
         self.d = desk
-        self.piece, self.fresh, self.wrote = None, 0.0, 0       # what was read out last (spoken.Told), when, and which attempt that is
-        self.for_task = False               # the task had asked for it, and goes on afterwards
-        self.begun = "", 0.0                # “My password is …”, and then a breath
-        self.queue = []                     # “my user name is … and my password is …”: what comes after the first
-        self.turn = 0                       # what comes back for an earlier conversation is dropped
-        self.key, self.salt = b"", b""      # of the passphrase, until the screen is locked
-        self.last = self.exported = None    # what was asked for, and the file that was written
-        self.mail = "", 0.0                 # a code from a message, and when
+        self.piece, self.fresh, self.wrote = (
+            None,
+            0.0,
+            0,
+        )  # what was read out last (spoken.Told), when, and which attempt that is
+        self.for_task = False  # the task had asked for it, and goes on afterwards
+        self.begun = "", 0.0  # “My password is …”, and then a breath
+        self.queue = []  # “my user name is … and my password is …”: what comes after the first
+        self.turn = 0  # what comes back for an earlier conversation is dropped
+        self.key, self.salt = b"", b""  # of the passphrase, until the screen is locked
+        self.last = self.exported = None  # what was asked for, and the file that was written
+        self.mail = "", 0.0  # a code from a message, and when
         self.clock = QTimer(desk, interval=1000, timeout=self.wait)
         self.forget()
 
     def forget(self):
         """Everything that belongs to one conversation."""
         self.turn += 1
-        self.on = self.talk = False         # secret words may come; a conversation is going on
-        self.hidden = True                  # they are a secret. A user name is none
-        self.stage = None                   # who gets the next phrase. None: it is working
+        self.on = self.talk = False  # secret words may come; a conversation is going on
+        self.hidden = True  # they are a secret. A user name is none
+        self.stage = None  # who gets the next phrase. None: it is working
         self.since, self.reminded, self.prompt, self.lead = time.monotonic(), False, "", ""
         self.logins, self.login, self.seen, self.place, self.win = [], None, {}, "", None
         self.user, self.silent, self.letters, self.local = "", False, False, True
         self.groups, self.first, self.tries = [], "", 0
         self.size, self.sets = 20, vault.SETS
         self.finish = self.named = None
-        self.after = self.sent              # what happens once a form was sent
+        self.after = self.sent  # what happens once a form was sent
 
     # ---- what the desk calls
     def hear(self, text):
@@ -202,10 +242,8 @@ class Private:
         self.last, self.talk = (kind, place), True
         plan = self.d.plan
         if (plan.active or plan.todo or plan.thinking) and not plan.hold:
-            plan.pause("The task waits. Say “continue” when I should go on.")       # it must not work on a half-filled page
+            plan.pause("The task waits. Say “continue” when I should go on.")  # it must not work on a half-filled page
         self.clock.start()
-        if self.d.live_engine() != "local" and (kind in SECRET or kind == "code" and not self.mail[0]):
-            return self.end(AWAY)
         if kind in WORKING and self.d.mode() != "drive":
             return self.end("I only answer questions now. Say “drive mode” first.")
         self.careful(getattr(self, "do_" + kind), place)
@@ -215,14 +253,14 @@ class Private:
         key = bare(text)
         self.d.listener.voice.hush()
         if key in STOP:
-            return self.d.plan.hear(text, True)     # “emergency stop” is more than a stop
+            return self.d.plan.hear(text, True)  # “emergency stop” is more than a stop
         if key in SLEEP:
             self.end()
             return self.d.listener.sleep()
         if not self.stage:
             return
         self.since, self.reminded = time.monotonic(), False
-        if key in REPEAT or key in HELP or key in HOLD:         # none of them is a user name. It has all the time they need
+        if key in REPEAT or key in HELP or key in HOLD:  # none of them is a user name. It has all the time they need
             return self.say(("Take your time. " if key in HOLD else "") + self.prompt)
         stage, self.stage = self.stage, None
         self.careful(stage, text)
@@ -236,7 +274,7 @@ class Private:
         if self.mail[0] and now - self.mail[1] > 600:
             self.mail = "", 0.0
         if self.piece and now - self.fresh > GOES_ON + 15:
-            self.piece = None               # it is forgotten as soon as nothing more can belong to it
+            self.piece = None  # it is forgotten as soon as nothing more can belong to it
         if self.on and self.stage:
             ear = self.d.listener
             if ear.voice.busy or ear.talking:
@@ -260,40 +298,76 @@ class Private:
             plan.tell("Go on.")
             return True
         begun, self.begun = self.begun, ("", 0.0)
-        if begun[0] and now - begun[1] < 25 and not refused(bare(text)) and bare(text) not in GO | HOLD | STOP and not re.search(r"\bfree ?fall\b", text, re.I):
+        if (
+            begun[0]
+            and now - begun[1] < 25
+            and not refused(bare(text))
+            and bare(text) not in GO | HOLD | STOP
+            and not re.search(r"\bfree ?fall\b", text, re.I)
+        ):
             whole = f"{begun[0]} {text}"
             if spoken.begins(begun[0]) not in spoken.DIGITS or re.search(r"\d", spoken.told(whole).text):
-                text, last = whole, ""      # whatever they say now is the password, also when it sounds like a request
+                text, last = whole, ""  # whatever they say now is the password, also when it sounds like a request
         goes_on = bool(self.piece) and now - self.fresh < GOES_ON
-        looks = len(text) < 4000 and (bool(withheld(text, last)) or spoken.secret(text) or spoken.read_out(text) and (goes_on or len(re.findall(r"\w+", text)) > 1 and not re.fullmatch(r"\W*[aeio]+\W+[aeio]+\W*", text, re.I)))
-        given = spoken.answer(text, asked, question, getattr(getattr(d, "listener", None), "letters", "")) if asked and not refused(bare(text)) and bare(text) not in GO | HOLD | STOP else None
+        looks = len(text) < 4000 and (
+            bool(withheld(text, last))
+            or spoken.secret(text)
+            or spoken.read_out(text)
+            and (
+                goes_on
+                or len(re.findall(r"\w+", text)) > 1
+                and not re.fullmatch(r"\W*[aeio]+\W+[aeio]+\W*", text, re.I)
+            )
+        )
+        given = (
+            spoken.answer(text, asked, question, getattr(getattr(d, "listener", None), "letters", ""))
+            if asked and not refused(bare(text)) and bare(text) not in GO | HOLD | STOP
+            else None
+        )
         if not looks and given is None:
             return False
         found, *self.queue = spoken.parts(text)
-        if given and (not looks or not found.plain or not found.text or found.what not in (asked, "user")):       # “Please say your password.” - “Tiger 77”
+        if given and (
+            not looks or not found.plain or not found.text or found.what not in (asked, "user")
+        ):  # “Please say your password.” - “Tiger 77”
             found, *self.queue = given
-            if not found.text:              # it was the answer, and nobody can type it. It is not given to the AI either
-                name = {"password": "the password", "pin": "the PIN", "card": "the card number", "cvv": "the card code"}.get(asked, "the code")
+            if not found.text:  # it was the answer, and nobody can type it. It is not given to the AI either
+                name = {
+                    "password": "the password",
+                    "pin": "the PIN",
+                    "card": "the card number",
+                    "cvv": "the card code",
+                }.get(asked, "the code")
                 plan.heard = 0.0, ""
-                plan.tell(f"I did not get {name}. Please say it once more, " + ("in digits" if asked in spoken.DIGITS else "letter by letter, in English") + ". It stays on this PC.")
+                plan.tell(
+                    f"I did not get {name}. Please say it once more, "
+                    + ("in digits" if asked in spoken.DIGITS else "letter by letter, in English")
+                    + ". It stays on this PC."
+                )
                 return True
         elif asked and found.plain and not found.what:
             found = found._replace(what=asked)
         if question and not asked and found.plain and not found.what:
-            return False                    # “Which name shall I look for?” - “K, X, B, T”: that is an answer for the one who asked
+            return False  # “Which name shall I look for?” - “K, X, B, T”: that is an answer for the one who asked
         if not found.plain or not found.text:
-            if not re.search(r"\b(?:pass ?(?:word|code|phrase)|pin|otp|cv[vc]|(?:security|verification) code|card number)\b", text, re.I):
-                return False                # “search for K, X, B, T”: somebody has to do something with these letters
-            d.question("There is a password or a code in that, and the AI needs it for what you want. It would go to the provider of the model. Shall I?",
-                       lambda yes: plan.understand(text) if yes else plan.tell("Okay, it stayed here."))
+            if not re.search(
+                r"\b(?:pass ?(?:word|code|phrase)|pin|otp|cv[vc]|(?:security|verification) code|card number)\b",
+                text,
+                re.I,
+            ):
+                return False  # “search for K, X, B, T”: somebody has to do something with these letters
+            d.question(
+                "There is a password or a code in that, and the AI needs it for what you want. It would go to the provider of the model. Shall I?",
+                lambda yes: plan.understand(text) if yes else plan.tell("Okay, it stayed here."),
+            )
             return True
         if d.mode() != "drive":
             plan.tell("I only answer questions now. Say “drive mode” first.")
             return True
         if goes_on and not found.what and not found.place:
-            found = self.piece._replace(text=self.piece.text + found.text)          # they went on after a breath
+            found = self.piece._replace(text=self.piece.text + found.text)  # they went on after a breath
         self.for_task = bool(asked) or self.for_task and goes_on
-        plan.heard = 0.0, ""                # not even here is it kept
+        plan.heard = 0.0, ""  # not even here is it kept
         self.write(found)
         return True
 
@@ -318,10 +392,15 @@ class Private:
         turn = self.wrote
         self.clock.start()
         order = dict(what=found.what, place=found.place, text=found.text, sure=sure, blind=blind)
-        if plan.seeing():                   # the AI is at work there. Its own hands do it between two steps, and then it goes on
+        if plan.seeing():  # the AI is at work there. Its own hands do it between two steps, and then it goes on
             self.d.send(dict(cmd="secret", **order))
         else:
-            plan.local("secret", "write what you read out", lambda outcome: turn == self.wrote and self.written(outcome), **order)
+            plan.local(
+                "secret",
+                "write what you read out",
+                lambda outcome: turn == self.wrote and self.written(outcome),
+                **order,
+            )
 
     def show_it(self, text):
         """On the panel only. Aloud it is no more than that it was done, and nothing of it is kept for “say that again”."""
@@ -347,10 +426,14 @@ class Private:
                 return self.write(self.queue.pop(0))
             if found.then and not self.for_task and not plan.seeing():
                 self.piece = found._replace(then="")
-                return plan.understand(f"{found.then[:1].upper() + found.then[1:]}. I have said {dict(password='my password', pin='my PIN', code='the code').get(found.what, 'what goes there')} already: it is written{into} on this PC, and you do not see what it is.")
+                return plan.understand(
+                    f"{found.then[:1].upper() + found.then[1:]}. I have said {dict(password='my password', pin='my PIN', code='the code').get(found.what, 'what goes there')} already: it is written{into} on this PC, and you do not see what it is."
+                )
             if self.for_task and not plan.seeing():
                 self.for_task = False
-                (plan.reply if d.pending_q else plan.understand)(f"I have said it. It is written{into} on this PC, and you do not see what it is. Go on.")
+                (plan.reply if d.pending_q else plan.understand)(
+                    f"I have said it. It is written{into} on this PC, and you do not see what it is. Go on."
+                )
             return
         if seen != "careful":
             self.queue = []
@@ -358,12 +441,23 @@ class Private:
             return plan.tell(f"{outcome.get('have')} of {outcome.get('want')}. Go on.")
         if seen == "many":
             self.piece = found._replace(text="")
-            return plan.tell(f"There are {outcome.get('want')} boxes here, and I heard {outcome.get('have')} characters. Please say it once more.")
+            return plan.tell(
+                f"There are {outcome.get('want')} boxes here, and I heard {outcome.get('have')} characters. Please say it once more."
+            )
         if seen == "careful":
-            return d.question(f"{outcome.get('summary')}. Shall I write it there all the same?", lambda yes: self.write(found, sure=True) if yes else plan.tell("Okay, I wrote nothing."))
+            return d.question(
+                f"{outcome.get('summary')}. Shall I write it there all the same?",
+                lambda yes: self.write(found, sure=True) if yes else plan.tell("Okay, I wrote nothing."),
+            )
         if seen in ("none", "length", "closed"):
-            return d.question("I see no field for that here. Shall I write it where the cursor is?",
-                              lambda yes: self.write(found, blind=True) if yes else plan.tell("Okay. Click into the field, and then say it again."))
+            return d.question(
+                "I see no field for that here. Shall I write it where the cursor is?",
+                lambda yes: (
+                    self.write(found, blind=True)
+                    if yes
+                    else plan.tell("Okay. Click into the field, and then say it again.")
+                ),
+            )
         plan.tell(str(outcome.get("summary") or "That did not work."))
 
     # ---- how a conversation goes on: `listen`, `ask`, `job`, `step` or `end`
@@ -378,12 +472,10 @@ class Private:
             return self.d.handsfree.panel.present(text, True)
         self.d.handsfree.panel.present(shown, True)
         ear.voice.say(text, 500)
-        ear.voice.last = shown          # “say that again”
+        ear.voice.last = shown  # “say that again”
 
     def listen(self, stage, prompt, secret=True, aloud=""):
         """The next phrase is for `stage`, and for nobody else."""
-        if secret and self.d.live_engine() != "local":
-            return self.end(AWAY)
         self.on, self.hidden, self.stage, self.prompt, self.since = True, secret, stage, prompt, time.monotonic()
         self.aloud(aloud, prompt) if aloud else self.say(prompt)
 
@@ -395,6 +487,7 @@ class Private:
         def answer(good):
             if turn == self.turn:
                 self.careful(then if good else otherwise or (lambda: self.end("Okay.")))
+
         self.d.question(question, answer, act)
 
     def job(self, work, then):
@@ -416,6 +509,7 @@ class Private:
                     step.order = None
             if turn == self.turn:
                 self.careful(then, outcome)
+
         which = dict(id=self.login.id) if self.login else dict(id="", place=self.place)
         plan.local("login", LABEL, over, what=what, key=self.key.hex(), **which, **more)
 
@@ -446,6 +540,7 @@ class Private:
                 return self.listen(lambda text: self.unlock(text, then), "Say your passphrase.")
             self.logins = logins
             then()
+
         self.job(work, over)
 
     def unlock(self, text, then):
@@ -463,10 +558,12 @@ class Private:
                 return self.listen(lambda text: self.unlock(text, then), "That wasn't it. Say it again, or say cancel.")
             (self.key, self.logins), self.on, self.lead = result, False, "Open. "
             then()
+
         self.job(work, over)
 
     @staticmethod
-    def plain(text): return " ".join(re.sub(r"[^\w]+", " ", text.casefold()).split())
+    def plain(text):
+        return " ".join(re.sub(r"[^\w]+", " ", text.casefold()).split())
 
     def store(self):
         try:
@@ -489,6 +586,7 @@ class Private:
                 return self.end(seen["why"])
             self.win, self.seen, self.place = win, seen, seen["place"]
             then()
+
         self.job(lambda: vault.look(win), over)
 
     def pick(self, found, then):
@@ -506,6 +604,7 @@ class Private:
                 return self.listen(chosen, question, secret=False)
             self.login, self.on = hits[0], False
             then()
+
         self.listen(chosen, question, secret=False)
 
     def unknown(self):
@@ -517,7 +616,9 @@ class Private:
                 return self.end(there + "If you're sure it's the same service, say “also use it here”.")
         for one in self.logins:
             if "://" in one.place and alike(self.place, one.place):
-                return self.end(f"This page is {here}. Your login is for {spoken_place(one.place)}. I won't fill it in here.")
+                return self.end(
+                    f"This page is {here}. Your login is for {spoken_place(one.place)}. I won't fill it in here."
+                )
         self.end(f"I have no login for {here}. Say “save a login”, or “make a new password”.")
 
     # ---- signing in
@@ -526,10 +627,11 @@ class Private:
             hits = vault.find(self.logins, self.place)
             if hits:
                 return self.pick(hits, self.sign)
-            if self.seen["filled"]:         # the browser knows it
+            if self.seen["filled"]:  # the browser knows it
                 self.say(f"Signing in to {spoken_place(self.place)}.")
                 return self.go("submit")
             self.unknown()
+
         self.open(lambda: self.look(found))
 
     def sign(self):
@@ -545,6 +647,7 @@ class Private:
 
     def go(self, what, *rest, **more):
         """One step after the other, as long as they work."""
+
         def over(outcome):
             if outcome.get("status") != "done":
                 if outcome.get("seen") == "button" and outcome.get("names"):
@@ -553,6 +656,7 @@ class Private:
             if what == "submit":
                 return self.came(outcome)
             self.go(*rest)
+
         self.step(what, over, **more)
 
     def came(self, outcome):
@@ -569,6 +673,7 @@ class Private:
             if not hits:
                 return self.listen(chosen, question, secret=False)
             self.go("submit", text=hits[-1])
+
         self.listen(chosen, question, secret=False)
 
     def sent(self, outcome):
@@ -589,7 +694,10 @@ class Private:
             self.place = outcome.get("at") or self.place
             self.unknown()
         elif login and login.old:
-            self.ask("It may not have accepted it. I still have the password from before, and can try that one. Shall I?", self.older)
+            self.ask(
+                "It may not have accepted it. I still have the password from before, and can try that one. Shall I?",
+                self.older,
+            )
         else:
             self.end("It may not have accepted it. Please have a look.")
 
@@ -611,8 +719,9 @@ class Private:
             if not self.seen["code"]:
                 return self.end("I don't see a field for a code here. You can click into it and dictate the code.")
             self.wants_code()
+
         key = self.key
-        self.job(lambda: vault.load(vault.PATH, key), ready)        # without a passphrase the code is simply read out
+        self.job(lambda: vault.load(vault.PATH, key), ready)  # without a passphrase the code is simply read out
 
     def wants_code(self):
         text, self.mail = self.mail[0], ("", 0.0)
@@ -626,19 +735,27 @@ class Private:
         if len(found) == (known or 6) or found and found == before and not known:
             return self.fill_code(found)
         size = count(known or 6)
-        self.listen(lambda text: self.read_code(text, found), f"I heard {many(len(found), 'digit').lower()}. It should be {size}. Again, in pairs please." if found else
-                    f"I didn't get that. Read me the {size} digits, in pairs please.")
+        self.listen(
+            lambda text: self.read_code(text, found),
+            f"I heard {many(len(found), 'digit').lower()}. It should be {size}. Again, in pairs please."
+            if found
+            else f"I didn't get that. Read me the {size} digits, in pairs please.",
+        )
 
     def fill_code(self, text):
-        size = len(text) or 6               # an authenticator shows six
+        size = len(text) or 6  # an authenticator shows six
 
         def over(outcome):
             if outcome.get("status") != "done":
-                return self.end((outcome.get("summary") or "That did not work.") + " You can click into the field and dictate the code." * (outcome.get("seen") != "size"))
+                return self.end(
+                    (outcome.get("summary") or "That did not work.")
+                    + " You can click into the field and dictate the code." * (outcome.get("seen") != "size")
+                )
             self.say(f"{many(size, 'digit')}. Filled in.")
-            if outcome.get("seen"):         # the page has sent it by itself
+            if outcome.get("seen"):  # the page has sent it by itself
                 return self.came(outcome)
             self.go("submit", had="code")
+
         self.step("code", over, **(dict(text=text) if text else {}))
 
     def do_message(self, _):
@@ -654,15 +771,21 @@ class Private:
             def keep():
                 self.mail = found[0], time.monotonic()
                 self.end("Okay. Go to the sign-in page and say “read in the code”.")
+
             sender = f'from "{found[1]}". Is that who you expect?' if found[1] else "but I can't see who sent it."
             self.ask(f"A six digit code, {sender} I can keep it for the sign-in page. Shall I?", keep)
+
         self.job(lambda: uia.text(win), over)
 
     # ---- saving a login that the person has
     def do_save(self, _):
         def ready():
             self.named = self.spell_password
-            self.listen(self.hear_user, f"For {spoken_place(self.place)}. Nothing you say now leaves this PC or is shown. What's the user name? You can say it or spell it.")
+            self.listen(
+                self.hear_user,
+                f"For {spoken_place(self.place)}. Nothing you say now leaves this PC or is shown. What's the user name? You can say it or spell it.",
+            )
+
         self.open(lambda: self.look(ready))
 
     def hear_user(self, text):
@@ -673,7 +796,12 @@ class Private:
         self.user = "" if NOBODY.fullmatch(key) else user_name(text)
         if self.silent or not self.user:
             return self.named()
-        self.listen(self.check_user, "Is the user name right?", self.local, f"{spoken_user(self.user, self.letters)}. I'll take it like that. Shall I?")
+        self.listen(
+            self.check_user,
+            "Is the user name right?",
+            self.local,
+            f"{spoken_user(self.user, self.letters)}. I'll take it like that. Shall I?",
+        )
 
     def check_user(self, text):
         if agreed(bare(text)):
@@ -723,7 +851,9 @@ class Private:
             return self.listen(self.spell, "Then I don't say them. Go on, or say done.")
         if not refused(key):
             return self.listen(self.last_two, "Is anyone listening in?")
-        self.listen(self.spell, "Go on, or say done.", aloud=", ".join(map(spoken_character, "".join(self.groups)[-2:])) + ".")
+        self.listen(
+            self.spell, "Go on, or say done.", aloud=", ".join(map(spoken_character, "".join(self.groups)[-2:])) + "."
+        )
 
     def save_password(self, text):
         if card(text):
@@ -735,12 +865,16 @@ class Private:
         if not self.store():
             return
         if fresh and len(vault.find(self.logins, self.place)) > 1:
-            return self.listen(self.name_it, "You have more than one login here. What shall I call this one?", secret=False)
+            return self.listen(
+                self.name_it, "You have more than one login here. What shall I call this one?", secret=False
+            )
         self.saved()
 
     def entry(self):
         """The login for this place and user, a new one if need be. True when it is new."""
-        self.login = next((one for one in vault.find(self.logins, self.place) if one.user.casefold() == self.user.casefold()), None)
+        self.login = next(
+            (one for one in vault.find(self.logins, self.place) if one.user.casefold() == self.user.casefold()), None
+        )
         if self.login:
             return False
         self.login = vault.Login(self.place, user=self.user)
@@ -779,7 +913,10 @@ class Private:
             for one in same:
                 one.also.append(self.place)
             if self.store():
-                self.end(f"Okay. Your login for {spoken_place(same[0].place)} is for {spoken_place(self.place)} too. Say “log me in”.")
+                self.end(
+                    f"Okay. Your login for {spoken_place(same[0].place)} is for {spoken_place(self.place)} too. Say “log me in”."
+                )
+
         self.open(lambda: self.look(ready))
 
     # ---- a new password that nobody says
@@ -787,7 +924,10 @@ class Private:
         def ready():
             if not self.seen["passwords"]:
                 return self.end("I don't see a field for a password here. Open the page for the new account first.")
-            self.ask(f"I'll make one for {spoken_place(self.place)}, save it, and fill it in twice. Shall I?", self.whose)
+            self.ask(
+                f"I'll make one for {spoken_place(self.place)}, save it, and fill it in twice. Shall I?", self.whose
+            )
+
         if size:
             if not size.isdigit() or not 8 <= int(size) <= 64:
                 return self.end("Please ask for eight to sixty-four characters.")
@@ -803,6 +943,7 @@ class Private:
                 return self.create()
             self.named, self.local = self.create, False
             self.listen(self.hear_user, "What's the user name? You can say it or spell it.", secret=False)
+
         self.job(lambda: vault.typed(win), over)
 
     def create(self):
@@ -823,9 +964,13 @@ class Private:
             return self.step("old", self.ready) if changing else self.ready(outcome)
         if outcome.get("seen") == "length" and self.sets is vault.SETS:
             self.sets = vault.SETS[:3]
-            return self.ask("The page doesn't take it. I can try letters and digits only. Shall I?", self.renew, self.give_up)
+            return self.ask(
+                "The page doesn't take it. I can try letters and digits only. Shall I?", self.renew, self.give_up
+            )
         if outcome.get("seen") == "length":
-            return self.give_up("The page doesn't take it. Say “make a password with twelve characters”, or another number.")
+            return self.give_up(
+                "The page doesn't take it. Say “make a password with twelve characters”, or another number."
+            )
         self.give_up("I could not fill it in. " + (outcome.get("summary") or ""))
 
     def give_up(self, why="Okay."):
@@ -841,7 +986,11 @@ class Private:
             return self.give_up("I could not fill in the old one. " + (outcome.get("summary") or ""))
         names = self.seen["buttons"]
         if len(names) == 1:
-            return self.ask(f"Saved and filled in. I can press “{names[0]}” now. Shall I?", lambda: self.go("submit", text=names[0]), self.by_hand)
+            return self.ask(
+                f"Saved and filled in. I can press “{names[0]}” now. Shall I?",
+                lambda: self.go("submit", text=names[0]),
+                self.by_hand,
+            )
         self.by_hand("Saved and filled in.")
 
     def by_hand(self, said="Okay."):
@@ -855,7 +1004,11 @@ class Private:
         if seen == "code":
             self.after = self.sent
             return self.wants_code()
-        self.end("The page still shows the form. Please have a look. The password is saved." if seen == "still" else "Done, as far as I can see. The password is saved.")
+        self.end(
+            "The page still shows the form. Please have a look. The password is saved."
+            if seen == "still"
+            else "Done, as far as I can see. The password is saved."
+        )
 
     def do_change(self, _):
         def ready():
@@ -864,11 +1017,18 @@ class Private:
                 return self.unknown()
             if not self.seen["passwords"]:
                 return self.end("I don't see a field for a password here. Open the page where you change it first.")
-            self.pick(hits, lambda: self.ask("I'll fill in the old one and a new one. I keep the old one until you tell me that the new one works. Shall I?", change))
+            self.pick(
+                hits,
+                lambda: self.ask(
+                    "I'll fill in the old one and a new one. I keep the old one until you tell me that the new one works. Shall I?",
+                    change,
+                ),
+            )
 
         def change():
             self.after, self.login.old = self.changed, self.login.password
             self.renew()
+
         self.open(lambda: self.look(ready))
 
     def changed(self, outcome):
@@ -890,8 +1050,17 @@ class Private:
         def ready(found=None):
             found = vault.find(self.logins, self.place) if found is None else found
             if not found:
-                return self.end(f"I have no login for {name.replace('.', ' dot ').replace('-', ' dash ') if name else spoken_place(self.place)}.")
-            self.pick(found, lambda: self.ask(f"This deletes the saved login for {spoken_place(self.login.place)}. It can't be undone. Say “delete it”. Shall I?", delete, act="delete"))
+                return self.end(
+                    f"I have no login for {name.replace('.', ' dot ').replace('-', ' dash ') if name else spoken_place(self.place)}."
+                )
+            self.pick(
+                found,
+                lambda: self.ask(
+                    f"This deletes the saved login for {spoken_place(self.login.place)}. It can't be undone. Say “delete it”. Shall I?",
+                    delete,
+                    act="delete",
+                ),
+            )
 
         def delete():
             self.logins.remove(self.login)
@@ -900,7 +1069,10 @@ class Private:
 
         def called(one):
             host = one.place.split("//")[-1] if "://" in one.place else Path(one.place).stem.lower()
-            return host == name or host.endswith("." + name) or name in (one.name, vault.domain(one.place).split(".")[0])
+            return (
+                host == name or host.endswith("." + name) or name in (one.name, vault.domain(one.place).split(".")[0])
+            )
+
         self.open(lambda: ready([one for one in self.logins if called(one)]) if name else self.look(ready), afresh=True)
 
     def do_export(self, _):
@@ -908,15 +1080,20 @@ class Private:
             size = len(self.logins)
             if not size:
                 return self.end("You have no saved logins.")
-            cloud = " This folder is copied to OneDrive, too." * any(part.lower().startswith("onedrive") for part in DOCUMENTS.parts)
-            self.ask(f"This writes {'your saved password' if size == 1 else f'all {count(size)} passwords'} into a file that anyone on this PC can read.{cloud} Say “export them”. Shall I?",
-                     write, act="export")
+            cloud = " This folder is copied to OneDrive, too." * any(
+                part.lower().startswith("onedrive") for part in DOCUMENTS.parts
+            )
+            self.ask(
+                f"This writes {'your saved password' if size == 1 else f'all {count(size)} passwords'} into a file that anyone on this PC can read.{cloud} Say “export them”. Shall I?",
+                write,
+                act="export",
+            )
 
         def write():
             for n in range(1, 100):
                 path = DOCUMENTS / (f"logins {n}.csv" if n > 1 else "logins.csv")
                 try:
-                    with open(path, "x", encoding="utf-8", newline="") as file:         # never over a file of the person
+                    with open(path, "x", encoding="utf-8", newline="") as file:  # never over a file of the person
                         file.write(vault.export(self.logins))
                     break
                 except FileExistsError:
@@ -926,6 +1103,7 @@ class Private:
             self.exported = path
             keys = " The keys of authenticators are not in it." * any(one.totp for one in self.logins)
             self.end(f"The file is in Documents, called {path.stem}.{keys} Import it, then say “delete the export”.")
+
         self.open(ready, afresh=True)
 
     def do_unexport(self, _):
@@ -940,10 +1118,18 @@ class Private:
 
     def do_lock(self, _):
         self.key = b""
-        self.end("Locked." if vault.locked(vault.PATH) else "Your logins have no passphrase yet. Say “set a passphrase” to add one.")
+        self.end(
+            "Locked."
+            if vault.locked(vault.PATH)
+            else "Your logins have no passphrase yet. Say “set a passphrase” to add one."
+        )
 
     def do_passphrase(self, _):
-        self.open(lambda: self.listen(self.first_time, "Say at least six words that nobody would guess. People near you can hear them."))
+        self.open(
+            lambda: self.listen(
+                self.first_time, "Say at least six words that nobody would guess. People near you can hear them."
+            )
+        )
 
     def first_time(self, text):
         self.first = self.plain(text)
@@ -954,7 +1140,9 @@ class Private:
     def second_time(self, text):
         first, self.first = self.first, ""
         if self.plain(text) != first:
-            return self.listen(self.first_time, "That was not the same. Say the whole passphrase again, from the beginning.")
+            return self.listen(
+                self.first_time, "That was not the same. Say the whole passphrase again, from the beginning."
+            )
         salt = os.urandom(16)
 
         def over(key, error):
@@ -962,7 +1150,10 @@ class Private:
             if error or not self.store():
                 self.key, self.salt = before
                 return self.end("I could not save it. Nothing has changed.")
-            self.end("Saved. I ask for it after a start, after the lock screen, and when you say “lock my logins”. Without it nobody can open your logins, and I can't either.")
+            self.end(
+                "Saved. I ask for it after a start, after the lock screen, and when you say “lock my logins”. Without it nobody can open your logins, and I can't either."
+            )
+
         self.job(lambda: vault.stretch(first, salt), over)
 
     def do_totp(self, _):
@@ -973,6 +1164,7 @@ class Private:
         def begin():
             self.finish = self.save_key
             self.listen(self.spell, f"With the password and this key in one place there is one safeguard less. {SPELL}")
+
         self.open(lambda: self.look(ready))
 
     def save_key(self, text):
@@ -981,7 +1173,9 @@ class Private:
         except ValueError:
             good = False
         if not good:
-            return self.end("That is not the key of an authenticator. The page shows it as a text next to the picture with the squares.")
+            return self.end(
+                "That is not the key of an authenticator. The page shows it as a text next to the picture with the squares."
+            )
         self.login.totp = text
         if self.store():
             self.end("Saved. When this page wants a code, I fill it in.")

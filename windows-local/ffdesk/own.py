@@ -1,4 +1,5 @@
 """Words for Freefall itself: sleep, wake up, help, say that again. They need no plan, no model and no internet."""
+
 import re
 import time
 
@@ -9,24 +10,111 @@ from ffdrive.cloud import withheld
 from ffdrive.intent import differs, only_names
 from ffdrive.mind import agreed, bare, refused
 
-SLEEP = {"sleep", "stop listening", "stop listening to me", "you can stop listening", "go to sleep", "sleep now", "stand by", "voice sleep", "turn off the microphone",
-         "turn off the mic", "turn off my microphone", "turn off my mic", "mute microphone", "mute the microphone", "mute the mic", "mute mic",
-         "mic off", "microphone off", "pause listening"}
-WAKE = {"wake up", "start listening", "listen to me", "listen", "voice wake up", "turn on the microphone", "turn on the mic", "unmute the microphone",
-        "unmute the mic", "microphone on", "mic on", "resume listening", "are you there", "freefall", "free fall"}
+SLEEP = {
+    "sleep",
+    "stop listening",
+    "stop listening to me",
+    "you can stop listening",
+    "go to sleep",
+    "sleep now",
+    "stand by",
+    "voice sleep",
+    "turn off the microphone",
+    "turn off the mic",
+    "turn off my microphone",
+    "turn off my mic",
+    "mute microphone",
+    "mute the microphone",
+    "mute the mic",
+    "mute mic",
+    "mic off",
+    "microphone off",
+    "pause listening",
+}
+WAKE = {
+    "wake up",
+    "start listening",
+    "listen to me",
+    "listen",
+    "voice wake up",
+    "turn on the microphone",
+    "turn on the mic",
+    "unmute the microphone",
+    "unmute the mic",
+    "microphone on",
+    "mic on",
+    "resume listening",
+    "are you there",
+    "freefall",
+    "free fall",
+}
 # “Okay bye bye, stop listening”: it stands at the end, and nobody else is told to
 ENDS = re.compile(r"(?:^|\W)(?:stop listening|go to sleep)\W*$", re.I)
-OTHERS = re.compile(r"\b(?:don['’]?t|do not|never|if|when|whether|to stop|to go|why|did|does|you|him|her|them|they|he|she|and)\b", re.I)
-REPEAT = {"say that again", "say it again", "what did you say", "pardon", "come again", "repeat what you said", "what was that", "say again",
-          "can you say that again", "could you say that again", "read it again", "read that again"}
+OTHERS = re.compile(
+    r"\b(?:don['’]?t|do not|never|if|when|whether|to stop|to go|why|did|does|you|him|her|them|they|he|she|and)\b", re.I
+)
+REPEAT = {
+    "say that again",
+    "say it again",
+    "what did you say",
+    "pardon",
+    "come again",
+    "repeat what you said",
+    "what was that",
+    "say again",
+    "can you say that again",
+    "could you say that again",
+    "read it again",
+    "read that again",
+}
 MORE = {"read on", "read more", "tell me more", "keep reading", "go on reading", "whats the rest", "the rest"}
-HELP = {"help", "help me", "what can i say", "what can you do", "show commands", "what are the commands", "i need help", "how does this work",
-        "how do you work", "options"}
-STATE = {"what are you doing", "how far are you", "whats happening", "what is happening", "are you done", "are you still working", "status",
-         "are you working", "whats going on", "what is going on", "are you listening"}
-SCREEN = {"whats happening", "what is happening", "whats going on", "what is going on"}         # about the screen, when Freefall does nothing
-DID = {"what did you do", "what have you done", "what did you just do", "what was the last thing you did", "what happened", "did it work"}
-MODES = {"drive mode": "drive", "switch to drive mode": "drive", "use drive mode": "drive", "view mode": "view", "switch to view mode": "view", "use view mode": "view"}
+HELP = {
+    "help",
+    "help me",
+    "what can i say",
+    "what can you do",
+    "show commands",
+    "what are the commands",
+    "i need help",
+    "how does this work",
+    "how do you work",
+    "options",
+}
+STATE = {
+    "what are you doing",
+    "how far are you",
+    "whats happening",
+    "what is happening",
+    "are you done",
+    "are you still working",
+    "status",
+    "are you working",
+    "whats going on",
+    "what is going on",
+    "are you listening",
+}
+SCREEN = {
+    "whats happening",
+    "what is happening",
+    "whats going on",
+    "what is going on",
+}  # about the screen, when Freefall does nothing
+DID = {
+    "what did you do",
+    "what have you done",
+    "what did you just do",
+    "what was the last thing you did",
+    "what happened",
+    "did it work",
+}
+MODES = {
+    "drive mode": "drive",
+    "switch to drive mode": "drive",
+    "use drive mode": "drive",
+    "view mode": "view",
+    "switch to view mode": "view",
+    "use view mode": "view",
+}
 HEARD = {"what did you hear", "what did i say", "what did you understand"}
 
 NAME = re.compile(r"^\W*(?:(?:hey|hi|ok|okay)\W+)?(?:freefall|free fall)\b\W*", re.I)
@@ -37,7 +125,7 @@ def called(text):
     if bare(text) in WAKE:
         return ""
     if (name := NAME.match(text)) and (name[0].lower().replace(" ", "").strip(",.!? ").endswith("freefall")):
-        return text[name.end():].strip()
+        return text[name.end() :].strip()
     return None
 
 
@@ -50,8 +138,8 @@ def exact(text):
 class Own:
     def __init__(self, desk):
         self.d = desk
-        self.before = ""            # what was heard before the question about it
-        self.question = None        # (question, what a yes does), asked by Freefall about itself
+        self.before = ""  # what was heard before the question about it
+        self.question = None  # (question, what a yes does), asked by Freefall about itself
         self.since, self.repeated = 0.0, False
         self.clock = QTimer(desk, interval=5000, timeout=self.wait)
 
@@ -92,7 +180,7 @@ class Own:
                 self.d.say(question, 400)
                 return True
             if 0 < self.d.listener.began < self.since:
-                self.d.listener.tell("Please say that again.")      # it was said before the question
+                self.d.listener.tell("Please say that again.")  # it was said before the question
                 return True
             self.question = None
             then()
@@ -105,7 +193,7 @@ class Own:
         elif len(key.split()) <= 3 or key in REPEAT:
             self.d.say(question, 400)
         else:
-            self.stop()             # something else is wanted now
+            self.stop()  # something else is wanted now
             return False
         return True
 
@@ -118,12 +206,25 @@ class Own:
         if name in {"restart freefall", "restart yourself", "start freefall again", "freefall restart"}:
             ear.tell("I am starting again. That takes a moment.")
             QTimer.singleShot(2500, d.restart)
-        elif name in {"close freefall", "quit freefall", "exit freefall", "end freefall", "turn off freefall", "shut down freefall"}:
-            self.ask("When I am closed I cannot hear you, and somebody has to start me again. I could go to sleep instead. Shall I really close?", d.quit)
+        elif name in {
+            "close freefall",
+            "quit freefall",
+            "exit freefall",
+            "end freefall",
+            "turn off freefall",
+            "shut down freefall",
+        }:
+            self.ask(
+                "When I am closed I cannot hear you, and somebody has to start me again. I could go to sleep instead. Shall I really close?",
+                d.quit,
+            )
         elif key in MODES:
             d.set_mode(MODES[key])
-            ear.tell("Drive mode. I can work on your computer." if d.mode() == "drive" else
-                     "View mode. I only answer questions. Say “drive mode” when I should work for you.")
+            ear.tell(
+                "Drive mode. I can work on your computer."
+                if d.mode() == "drive"
+                else "View mode. I only answer questions. Say “drive mode” when I should work for you."
+            )
         elif key in SLEEP or ENDS.search(text) and len(text.split()) <= 14 and not OTHERS.search(text):
             ear.sleep()
         elif key in REPEAT:
@@ -141,14 +242,21 @@ class Own:
         elif key in HEARD:
             ear.tell(f"I heard: {self.before}" if self.before else "Nothing yet.")
         else:
-            self.before = "something that sounded like a secret" if withheld(text) else text       # it is answered aloud
+            self.before = "something that sounded like a secret" if withheld(text) else text  # it is answered aloud
             return False
         return True
 
-
     def did(self):
         """The last steps, and how each of them ended."""
-        how = {"done": "done", "unsure": "not checked", "failed": "did not work", "skipped": "left out", "active": "still at work", "todo": "still to come", "waiting": "waiting for you"}
+        how = {
+            "done": "done",
+            "unsure": "not checked",
+            "failed": "did not work",
+            "skipped": "left out",
+            "active": "still at work",
+            "todo": "still to come",
+            "waiting": "waiting for you",
+        }
         steps = [s for s in self.d.plan.steps if s.kind not in ("say", "ask")][-5:]
         return " ".join(f"{s.label}: {how.get(s.state, s.state)}." for s in steps) or "I have not done anything yet."
 

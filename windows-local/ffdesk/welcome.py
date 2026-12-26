@@ -2,6 +2,7 @@
 
 Nothing is sent before the last page was agreed to. It ends with the blossom at the top of the screen, and nothing else.
 """
+
 import re
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
@@ -68,6 +69,7 @@ class Point(QWidget):
 
     def paintEvent(self, event):
         from .kit import glyphs
+
         p, t = QPainter(self), tone(self.theme)
         p.setPen(t.lit)
         p.setFont(glyphs(18))
@@ -94,7 +96,7 @@ class Welcome(Sheet):
         self.back = Button(self.theme, "Back", lambda: self.page(self.i - 1), "quiet")
         self.steps = Steps(self.theme, self.LAST + 1)
         self.next = Button(self.theme, "Get started", self.forward, "main")
-        self.told = words("", "small")          # what was heard, so that nobody talks to a wall
+        self.told = words("", "small")  # what was heard, so that nobody talks to a wall
         self.told.setAlignment(Qt.AlignHCenter)
         self.told.setFixedHeight(20)
         self.quiet = QTimer(self, singleShot=True, interval=3500, timeout=lambda: self.told.setText(""))
@@ -130,7 +132,10 @@ class Welcome(Sheet):
         self.content.addStretch(3)
         self.content.addWidget(Flower(self.theme))
         self.middle("Meet Freefall", "title")
-        self.middle("Say what you want, and it gets done: in your apps, on websites, anywhere.\nYou never need your hands.", "text")
+        self.middle(
+            "Say what you want, and it gets done: in your apps, on websites, anywhere.\nYou never need your hands.",
+            "text",
+        )
         self.content.addSpacing(10)
         self.ears = self.middle("", "small")
         self.look_at_ears()
@@ -140,9 +145,13 @@ class Welcome(Sheet):
         """Whether it can be talked to already. The speech model takes some seconds to load."""
         ear = self.d.listener
         if self.i == 0:
-            self.ears.setText("I listen already, on this PC only. Say “get started”, or click." if ear.state == "Listening" and not ear.muted else
-                              "I hear no microphone. Please click." if ear.state == "No microphone" or ear.muted and ear.active else
-                              "One moment, then you can also talk to me. Or just click.")
+            self.ears.setText(
+                "I listen already, on this PC only. Say “get started”, or click."
+                if ear.state == "Listening" and not ear.muted
+                else "I hear no microphone. Please click."
+                if ear.state == "No microphone" or ear.muted and ear.active
+                else "One moment, then you can also talk to me. Or just click."
+            )
 
     def heading(self, title, detail):
         head = words(title, "title")
@@ -167,12 +176,41 @@ class Welcome(Sheet):
         s = self.d.s
         code = {"paid": plans.BEHIND, "local": "local"}.get(self.plan, self.code)
         self.heading("May Freefall work on this PC?", "It starts only when you ask it to do something.")
-        self.content.addWidget(Group(self.theme, Point(self.theme, "\ue720", "It listens", "Your voice stays on this PC. Only the words go on."),
-                                     Point(self.theme, "\ue7b3", "It looks", plans.what_goes(s, code)),
-                                     Point(self.theme, "\ue962", "It uses your mouse and keyboard", "It sends, buys and deletes what you ask for, without asking again. You can change that under Safety."),
-                                     Point(self.theme, "\ue71a", "You stop it at any time", "Say “stop”, press Esc twice, or Ctrl + Alt + X.")))
-        self.content.addWidget(Group(self.theme, Switch(self.theme, "Listen as soon as Freefall opens", "", self.listen, lambda on: setattr(self, "listen", on)),
-                                     Switch(self.theme, "Open Freefall when I sign in to Windows", "", self.start, lambda on: setattr(self, "start", on))))
+        self.content.addWidget(
+            Group(
+                self.theme,
+                Point(self.theme, "\ue720", "It listens", "Your voice stays on this PC. Only the words go on."),
+                Point(self.theme, "\ue7b3", "It looks", plans.what_goes(s, code)),
+                Point(
+                    self.theme,
+                    "\ue962",
+                    "It uses your mouse and keyboard",
+                    "It sends, buys and deletes what you ask for, without asking again. You can change that under Safety.",
+                ),
+                Point(
+                    self.theme, "\ue71a", "You stop it at any time", "Say “stop”, press Esc twice, or Ctrl + Alt + X."
+                ),
+            )
+        )
+        self.content.addWidget(
+            Group(
+                self.theme,
+                Switch(
+                    self.theme,
+                    "Listen as soon as Freefall opens",
+                    "",
+                    self.listen,
+                    lambda on: setattr(self, "listen", on),
+                ),
+                Switch(
+                    self.theme,
+                    "Open Freefall when I sign in to Windows",
+                    "",
+                    self.start,
+                    lambda on: setattr(self, "start", on),
+                ),
+            )
+        )
         self.content.addStretch(1)
 
     # ---- going on
@@ -218,12 +256,15 @@ class Welcome(Sheet):
             super().introduce()
 
     def intro(self):
-        return " ".join(line.rstrip(".") + "." for line in self.texts())[:400].rsplit(". ", 1)[0] + ". Say “next”, “back” or “close”."
+        return (
+            " ".join(line.rstrip(".") + "." for line in self.texts())[:400].rsplit(". ", 1)[0]
+            + ". Say “next”, “back” or “close”."
+        )
 
     def turn(self, step):
         if step > 0:
             if self.i == self.LAST:
-                return False                # the last page wants a clear yes
+                return False  # the last page wants a clear yes
             self.forward()
         elif self.i:
             self.page(self.i - 1)

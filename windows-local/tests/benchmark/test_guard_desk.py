@@ -4,6 +4,7 @@ The window class, the plan and the listener are real. Microphone, task process a
 
   python -B tests/benchmark/test_guard_desk.py
 """
+
 import time
 import unittest
 from unittest.mock import patch
@@ -19,12 +20,12 @@ class Guard(base.Case):
         super().setUp()
         p.heard = 0.0, ""
 
-    def told(self, text, wait=.6):
+    def told(self, text, wait=0.6):
         """What is said after this phrase."""
         self.spoken.clear()
         self.hear(text)
         pump(wait, lambda: self.spoken and not p.thinking or self.runs)
-        pump(.03)
+        pump(0.03)
         return " ".join(self.spoken)
 
     def stays(self, text):
@@ -126,7 +127,10 @@ class Guard(base.Case):
             self.told("Answer the comment over there and after that go to Paint.")
             self.assertEqual(len(self.runs), 1)
             self.done("many", "I see “Reply” 3 times. Which one do you mean?", rows=rows)
-            self.assertEqual(self.spoken[-1], "I see “Reply” 3 times. Which one do you mean? Say its number. After that, say “continue”.")
+            self.assertEqual(
+                self.spoken[-1],
+                "I see “Reply” 3 times. Which one do you mean? Say its number. After that, say “continue”.",
+            )
             self.assertEqual([row["y"] for row in d.reach.found], [110, 210, 310])
             self.assertEqual(len(self.runs), 1, "nothing goes on before one was chosen")
             self.told("Continue.")

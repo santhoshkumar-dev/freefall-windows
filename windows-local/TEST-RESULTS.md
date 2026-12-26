@@ -13,6 +13,18 @@ What was measured so far, always with invented pages and computer voices:
 | Time for one answer of GPT-6.1 Terra with a picture, on an open connection | 1.2 s in the middle, 1.4 s or less in 90 %. Even a bare “ok” takes 0.9 s |
 | Looking at a window until the question is sent | 0.2 to 0.3 s. It was 0.5 s |
 
+### Speech without a language to choose, credits, and less code: 26 December, night
+
+| Check | Result |
+|---|---|
+| 20 short commands, language found out by the service instead of set to Tamil | 20 right, 18 before (“Stop” and “Scroll down” came in Tamil letters) |
+| 8 English sentences, and sentences in Tamil and English | all right; the finished words came 0.11 to 0.25 s after the end |
+| A television in the room (invented phrases, no sound) | listened to for 3 minutes or 4 sentences, then only the name is waited for, on this PC. Before, all of it was sent and paid |
+| The whole way with real code on every side: app, gateway, the routes of the office and a database in memory. Only the AI, the speech service and Razorpay were stand-ins | connecting, free credits, a question and 6 s of speech, promo code, monthly plan, cancelling, disconnecting: right, and every payment, code and report counted once |
+| 57 old files less: the local vision models (Holo, Qwen, UI-Mate), Whisper, Qwen3-ASR, the live voice of Azure and Gemini, the first two windows | all tests as before. Then all files formatted; the syntax trees of 176 files stayed the same |
+
+Not tested: a real payment, real plans at Razorpay, and the gateway on a server.
+
 ### Reflexes: games at the speed of the screen, 25 December, afternoon
 
 One answer of the model takes about a second, so whatever is quicker than that was lost. Now the model looks once, writes a small program, and this PC runs it: it sees every picture of the monitor, sixty in a second, reads text by itself in 10 to 80 ms, and clicks a few milliseconds later (`ffdrive/reflex.py`, `program.py`, `reading.py`). What worked is kept and begins at once the next time (`habits.py`).

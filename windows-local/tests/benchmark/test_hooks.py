@@ -5,9 +5,9 @@ The window class is real. Microphone, speech worker, task process and model are 
 
   python -B tests/benchmark/test_hooks.py
 """
+
+import ctypes
 import json
-import subprocess
-import sys
 import time
 import unittest
 from unittest.mock import patch
@@ -21,18 +21,23 @@ d, p, v, pump = L.d, L.p, L.v, L.pump
 
 
 class Ear:
-    def __init__(self, *takes): self.takes, self.got, self.stopped = takes, [], 0
+    def __init__(self, *takes):
+        self.takes, self.got, self.stopped = takes, [], 0
 
     def hear(self, text):
         self.got.append(text)
         return mind.bare(text) in self.takes
 
-    def stop(self): self.stopped += 1
+    def stop(self):
+        self.stopped += 1
 
 
 class Private:
-    def __init__(self): self.on, self.got, self.ended = True, [], 0
-    def take(self, text): self.got.append(text)
+    def __init__(self):
+        self.on, self.got, self.ended = True, [], 0
+
+    def take(self, text):
+        self.got.append(text)
 
     def end(self):
         self.on = False
@@ -88,10 +93,14 @@ class Phrases(Case):
     def test_a_dialog_answers_or_says_how_to_leave_it(self):
         class Sheet:
             told = []
-            def windowTitle(self): return "Settings"
+
+            def windowTitle(self):
+                return "Settings"
+
             def answer(self, text):
                 self.told.append(text)
                 return "close" in text.lower()
+
         with patch.object(runtime.QApplication, "activeModalWidget", return_value=Sheet()):
             self.hear("Close.")
             self.assertEqual((Sheet.told, self.spoken), (["Close."], []))
@@ -124,7 +133,7 @@ class Local(Case):
     def order(self, kind="point", **more):
         self.outcomes = []
         p.local(kind, "click 7", self.outcomes.append, text=self.SECRET, **more)
-        pump(.05)
+        pump(0.05)
 
     def test_a_model_can_not_write_one(self):
         for kind in mind.LOCAL:
@@ -142,14 +151,16 @@ class Local(Case):
     def test_its_end_is_told_to_whoever_asked(self):
         self.order()
         self.done(summary="Clicked.")
-        self.assertEqual((self.outcomes[0]["summary"], self.states(), self.spoken), ("Clicked.", [("point", "done")], []))
+        self.assertEqual(
+            (self.outcomes[0]["summary"], self.states(), self.spoken), ("Clicked.", [("point", "done")], [])
+        )
 
     def test_a_failure_asks_no_model(self):
         self.order()
         self.done("failed", "It moved.")
         self.assertEqual((self.outcomes[0]["status"], self.asked, p.busy), ("failed", [], False))
         p.local("point", "click 8")
-        pump(.05)
+        pump(0.05)
         self.spoken.clear()
         self.done("failed", "It moved.")
         self.assertEqual(self.spoken, ["It moved."], "nobody else says it")
@@ -157,7 +168,7 @@ class Local(Case):
     def test_after_stop_nobody_is_called(self):
         self.order()
         p.stop()
-        pump(.1)
+        pump(0.1)
         self.assertEqual(self.outcomes, [])
 
     def test_a_sign_in_page_may_be_pointed_at_but_an_administrators_window_not(self):
@@ -176,7 +187,7 @@ class Local(Case):
     def test_several_come_one_after_the_other(self):
         for n in range(3):
             p.local("dictate", "dictation", first=False, text=f"words {n}")
-        pump(.05)
+        pump(0.05)
         for n in range(3):
             self.assertEqual(self.steps["text"], f"words {n}")
             self.done()
@@ -184,10 +195,26 @@ class Local(Case):
 
 class Answers(Case):
     def test_how_much_a_yes_has_to_say(self):
-        for text, act in (('Send this to Asha Rao. Message: "I will pay you tomorrow"', "ask"), ("Click \"Send\"", "ask"), ('Click "Pay now"', "pay"), ('Click "Place your order"', "buy"),
-                          ("Click \"Remove Sugar\"", "ask"), ("Delete the selected file", "ask"), ("Empty the Recycle Bin", "delete"), ('Click "Allow this time"', "allow"),
-                          ('Click "Publish"', "publish"), ("Restart the computer", "deaf"), ("Click \"Don't save\"", "ask"), ("Scroll down", ""), ("Open the calendar", ""),
-                          ('Click "Delete". Files: 3', "ask"), ("Press delete in Explorer", "ask"), ('Click "Uninstall"', "delete"), ("Open PayPal", ""), ('Click "Show allowed apps"', "")):
+        for text, act in (
+            ('Send this to Asha Rao. Message: "I will pay you tomorrow"', "ask"),
+            ('Click "Send"', "ask"),
+            ('Click "Pay now"', "pay"),
+            ('Click "Place your order"', "buy"),
+            ('Click "Remove Sugar"', "ask"),
+            ("Delete the selected file", "ask"),
+            ("Empty the Recycle Bin", "delete"),
+            ('Click "Allow this time"', "allow"),
+            ('Click "Publish"', "publish"),
+            ("Restart the computer", "deaf"),
+            ('Click "Don\'t save"', "ask"),
+            ("Scroll down", ""),
+            ("Open the calendar", ""),
+            ('Click "Delete". Files: 3', "ask"),
+            ("Press delete in Explorer", "ask"),
+            ('Click "Uninstall"', "delete"),
+            ("Open PayPal", ""),
+            ('Click "Show allowed apps"', ""),
+        ):
             self.assertEqual(intent.act(text), act, text)
 
     def test_a_plain_yes_is_enough_for_sending(self):
@@ -220,7 +247,13 @@ class Answers(Case):
         self.assertEqual((answers(), self.spoken), ([], ["Please say that again."]))
 
     def test_questions_of_freefall_itself(self):
-        for answer, act, want in (("Yes.", "", [True]), ("No.", "", [False]), ("Yes.", "delete", [True]), ("Yes, delete them.", "delete", [True]), ("Stop.", "", [False])):
+        for answer, act, want in (
+            ("Yes.", "", [True]),
+            ("No.", "", [False]),
+            ("Yes.", "delete", [True]),
+            ("Yes, delete them.", "delete", [True]),
+            ("Stop.", "", [False]),
+        ):
             got = []
             d.question("Forget everything about you. Shall I?", got.append, act)
             self.hear(answer)
@@ -249,10 +282,21 @@ class Repairs(Case):
             self.assertTrue(v.asleep, text)
 
     def test_a_code_of_a_page_is_not_read_out(self):
-        for text in ("Your code is 482913.", "The one-time password is 77 42 19", "Der Code lautet 4711", "Card 4111 1111 1111 1111"):
+        for text in (
+            "Your code is 482913.",
+            "The one-time password is 77 42 19",
+            "Der Code lautet 4711",
+            "Card 4111 1111 1111 1111",
+        ):
             self.assertNotRegex(spoken.aloud(text), r"\d", text)
-        for text in ("Order 4829133 is on its way.", "Total 129.50 euros.", "I don't send passwords, codes or card numbers.",
-                     "The meeting is on 24 December 2026 at 10:30.", "Call 98400 12345.", "The password field is empty."):
+        for text in (
+            "Order 4829133 is on its way.",
+            "Total 129.50 euros.",
+            "I don't send passwords, codes or card numbers.",
+            "The meeting is on 24 December 2026 at 10:30.",
+            "Call 98400 12345.",
+            "The password field is empty.",
+        ):
             self.assertEqual(spoken.aloud(text), text)
 
     def test_a_voice_that_fails_blocks_nothing(self):
@@ -286,8 +330,14 @@ class Repairs(Case):
 
     def test_after_many_ignored_phrases_it_says_how_to_go_on(self):
         self.replies = ["none"] * 5
-        for text in ("And then she went to the market again.", "He told them about the garden last year.", "They were laughing about the old car.",
-                     "The children had been so loud that day.", "Grandma always made that soup in winter.", "Uncle Ravi never liked the rain."):
+        for text in (
+            "And then she went to the market again.",
+            "He told them about the garden last year.",
+            "They were laughing about the old car.",
+            "The children had been so loud that day.",
+            "Grandma always made that soup in winter.",
+            "Uncle Ravi never liked the rain.",
+        ):
             self.say(text)
         self.assertEqual(len([t for t in self.spoken if "start with “" in t]), 1, self.spoken)
 
@@ -322,8 +372,11 @@ class Repairs(Case):
     def test_a_question_of_a_task_is_asked_again_once(self):
         """Whoever did not hear it cannot look it up. After that it stays quiet."""
         p = d.plan
-        for ask in (lambda: setattr(p, "asked", "Which Asha?"), lambda: setattr(d, "pending_q", ("", "Which Asha?", time.monotonic()))):
-            p.turn += 1                     # the same question for another request
+        for ask in (
+            lambda: setattr(p, "asked", "Which Asha?"),
+            lambda: setattr(d, "pending_q", ("", "Which Asha?", time.monotonic())),
+        ):
+            p.turn += 1  # the same question for another request
             p.tell("Which Asha?")
             ask()
             self.spoken.clear()
@@ -364,7 +417,7 @@ class Repairs(Case):
 
     def test_what_a_local_step_works_with_is_forgotten_once_sent(self):
         p.local("point", "click 7", text="marker-4711")
-        pump(.05)
+        pump(0.05)
         self.assertEqual(self.steps["text"], "marker-4711")
         self.assertNotIn("marker-4711", repr([s.order for s in p.steps]))
         self.done()
@@ -382,25 +435,45 @@ class Repairs(Case):
         self.assertEqual(self.spoken, ["That was too long ago. Please say it again."])
 
     def test_without_a_display_the_words_still_arrive(self):
-        with patch.object(runtime.QApplication, "screenAt", return_value=None), patch.object(runtime.QApplication, "primaryScreen", return_value=None):
+        with (
+            patch.object(runtime.QApplication, "screenAt", return_value=None),
+            patch.object(runtime.QApplication, "primaryScreen", return_value=None),
+        ):
             d.pill.place()
 
     def test_the_planner_hears_the_names_people_use(self):
         from ffdrive import window_actions
-        open_now = [winutil.Window(n, "Secret plan - X", "x", 5, exe, (0, 0, 9, 9)) for n, exe in enumerate(("winword.exe", "powerpnt.exe", "windowsterminal.exe", "my_tool.exe"), 1)]
+
+        open_now = [
+            winutil.Window(n, "Secret plan - X", "x", 5, exe, (0, 0, 9, 9))
+            for n, exe in enumerate(("winword.exe", "powerpnt.exe", "windowsterminal.exe", "my_tool.exe"), 1)
+        ]
         self.patches[[p.attribute for p in self.patches].index("surroundings")].stop()
-        with patch.object(window_actions, "app_windows", return_value=open_now), patch.object(winutil, "protected_reason", return_value=None):
+        with (
+            patch.object(window_actions, "app_windows", return_value=open_now),
+            patch.object(winutil, "protected_reason", return_value=None),
+        ):
             self.assertEqual(planning.surroundings(1), ("Word", ["PowerPoint", "Terminal", "My Tool"]))
         self.patches[[p.attribute for p in self.patches].index("surroundings")].start()
 
     def test_a_task_starts_also_when_no_window_is_in_front(self):
         from ffdrive import window_actions
+
         for open_now, focus in (([L.base.window], L.base.window.hwnd), ([], 0)):
             d.prev_fg, started = 0, []
             self.replies = ["do Sort the list"]
-            with patch.object(d, "track_foreground"), patch.object(window_actions, "app_windows", return_value=open_now), \
-                    patch.object(runtime.user32, "IsIconic", return_value=False), \
-                    patch.object(d, "run_host", side_effect=lambda text, mode, *, cloud=None, **k: started.append((text, d.prev_fg, bool(cloud[3])))):
+            with (
+                patch.object(d, "track_foreground"),
+                patch.object(window_actions, "app_windows", return_value=open_now),
+                patch.object(runtime.user32, "IsIconic", return_value=False),
+                patch.object(
+                    d,
+                    "run_host",
+                    side_effect=lambda text, mode, *, cloud=None, **k: started.append(
+                        (text, d.prev_fg, bool(cloud[3]))
+                    ),
+                ),
+            ):
                 self.say("Sort the list for me.")
             self.assertEqual(started, [("Sort the list", focus, True)], self.spoken)
             p.halt()
@@ -416,17 +489,26 @@ class Repairs(Case):
         class Setup:
             on, got = True, []
             sheet = None
-            def hear(self, text): self.got.append(text); return True
-            def stop(self): pass
+
+            def hear(self, text):
+                self.got.append(text)
+                return True
+
+            def stop(self):
+                pass
+
         first, d.setup = d.setup, Setup()
         d.ears.insert(0, d.setup)
         try:
             v.toggle()
-            with patch.object(d, "gemini_voice_ready", return_value=False), patch.object(d, "continuous_enabled", return_value=False):
+            with (
+                patch.object(d, "gemini_voice_ready", return_value=False),
+                patch.object(d, "continuous_enabled", return_value=False),
+            ):
                 v.toggle()
                 v.handle(dict(event="ready"))
                 v.pump()
-                self.assertEqual((v.active, v.engine), (True, "local"))
+                self.assertTrue(v.active)
                 self.hear("Yes, that is fine.")
                 self.assertEqual((Setup.got, self.asked, self.runs), (["Yes, that is fine."], [], []))
         finally:
@@ -459,13 +541,16 @@ class Trouble(Case):
         self.say("Add lunch with Priya on Thursday.")
         p.progress(dict(story=['click "New event"'], facts=[], now="Creating the event"))
         self.say("Let's make it Friday instead.")
-        pump(.3, lambda: len(self.runs) > 1)
+        pump(0.3, lambda: len(self.runs) > 1)
         memo = json.loads(self.extra[self.extra.index("--memo") + 1])
         self.assertIn("on Thursday", memo["story"][0])
         self.assertIn('click "New event"', memo["story"])
 
     def test_a_step_that_breaks_inside_ends_only_itself(self):
-        with patch.object(d, "start_cloud", side_effect=KeyError("secret words")), patch.object(planning, "record") as kept:
+        with (
+            patch.object(d, "start_cloud", side_effect=KeyError("secret words")),
+            patch.object(planning, "record") as kept,
+        ):
             self.say("Open Paint.")
         self.assertFalse(p.busy)
         self.assertTrue(kept.called)
@@ -474,6 +559,7 @@ class Trouble(Case):
     def test_what_is_kept_about_it_holds_no_words(self):
         import tempfile
         from pathlib import Path
+
         with tempfile.TemporaryDirectory() as folder:
             file = Path(folder) / "problems.log"
             try:
@@ -485,30 +571,37 @@ class Trouble(Case):
         self.assertNotIn("secret", text)
 
     def test_wait_while_it_is_thinking(self):
-        self.slow, self.replies = .1, ["app Paint"]
+        self.slow, self.replies = 0.1, ["app Paint"]
         p.hear("Something to draw with please", True)
         p.hear("Wait.", True)
-        pump(.3)
+        pump(0.3)
         self.assertEqual(self.runs, [])
         self.hear("Continue.")
-        pump(.1)
+        pump(0.1)
         self.assertEqual(len(self.runs), 1)
 
     def test_a_long_thought_is_announced(self):
-        self.slow, self.replies = .3, ["app Paint"]
+        self.slow, self.replies = 0.3, ["app Paint"]
         p.hear("Something to draw with please", True)
         p.began -= 6
         p.alive()
         p.alive()
         self.assertEqual(self.spoken, ["Still thinking."])
-        pump(.5, lambda: not p.thinking)
+        pump(0.5, lambda: not p.thinking)
 
     def test_one_broken_line_of_the_ear_is_skipped(self):
         class Proc:
             lines = [b"nonsense\n", b"[]\n", b'{"event": "final", "text": "Open Paint."}\n']
-            def canReadLine(self): return bool(self.lines)
-            def readLine(self): return self.lines.pop(0)
-            def __getattr__(self, name): return lambda *a: 0
+
+            def canReadLine(self):
+                return bool(self.lines)
+
+            def readLine(self):
+                return self.lines.pop(0)
+
+            def __getattr__(self, name):
+                return lambda *a: 0
+
         v.proc = Proc()
         v.receive(v.proc)
         self.assertEqual(self.runs, ["Open Paint."])
@@ -521,13 +614,13 @@ class Trouble(Case):
         self.assertEqual(self.spoken[-1], "Open Paint.: done.")
 
     def test_a_sleeping_freefall_listens_on_this_pc_only(self):
-        v.engine = v.chosen = "azure"
         self.hear("Go to sleep.")
-        self.assertEqual(v.engine, "local")
-        v.handle(dict(event="ready"))
+        v.spell()
+        self.assertEqual(ctypes.windll.kernel32.WaitForSingleObject(v.shut_in, 0), 0, "nothing leaves the PC now")
         self.hear("Freefall, wake up.")
-        self.assertEqual((v.engine, v.asleep), ("azure", False))
-        v.engine = v.chosen = "local"
+        v.spell()
+        self.assertFalse(v.asleep)
+        self.assertNotEqual(ctypes.windll.kernel32.WaitForSingleObject(v.shut_in, 0), 0)
 
     def test_are_you_there(self):
         self.hear("Are you there?")
@@ -540,16 +633,28 @@ class Pipe(Case):
 
         class Proc:
             pid, stdout, stderr = 1, [], []
+
             def __init__(self, args, **_):
                 made.append(args)
                 self.stdin = self
                 self.lines = []
-            def write(self, line): self.lines.append(line)
-            def flush(self): pass
-            def poll(self): return None
-        with patch.object(runtime.sp, "Popen", Proc), patch.object(d, "keep_spare", False), patch.object(d, "spare", None):
+
+            def write(self, line):
+                self.lines.append(line)
+
+            def flush(self):
+                pass
+
+            def poll(self):
+                return None
+
+        with (
+            patch.object(runtime.sp, "Popen", Proc),
+            patch.object(d, "keep_spare", False),
+            patch.object(d, "spare", None),
+        ):
             host = d.take_host(["--text", "secret words", "--memo", "{}"], {})
-            pump(.2, lambda: host.lines)
+            pump(0.2, lambda: host.lines)
         self.assertNotIn("secret words", str(made))
         self.assertIn("secret words", host.lines[0])
 
@@ -562,25 +667,44 @@ class Spelling(unittest.TestCase):
     def test_characters_and_codes(self):
         self.assertEqual(spelling.characters("Capital Kilo, 7, hash, papa."), ("K7#p", []))
         self.assertTrue(spelling.characters("Kilo, November 3rd")[1])
-        self.assertEqual((spelling.digits("4 8 2 9 1 3"), spelling.digits("four eight two nine one three."), spelling.digits("48291"), spelling.digits("hello")), ("482913", "482913", "", ""))
+        self.assertEqual(
+            (
+                spelling.digits("4 8 2 9 1 3"),
+                spelling.digits("four eight two nine one three."),
+                spelling.digits("48291"),
+                spelling.digits("hello"),
+            ),
+            ("482913", "482913", "", ""),
+        )
 
 
 class Yes(Case):
     def answer(self, question, words):
         told = self.confirm(question)
         self.hear(words)
-        pump(.1)
+        pump(0.1)
         return told()
 
     def test_a_yes_that_names_what_was_asked_is_a_yes(self):
-        for question, words in (("Replace the file “photo list” with this one", "Yes, replace it."), ("Another event is at that time. Keep both", "Yes, keep both."),
-                                ("Save your changes to this letter", "Yes, save it."), ("Close this window", "Yes, close it."), ("Move “notes” to the folder Archive", "Yes, move it.")):
+        for question, words in (
+            ("Replace the file “photo list” with this one", "Yes, replace it."),
+            ("Another event is at that time. Keep both", "Yes, keep both."),
+            ("Save your changes to this letter", "Yes, save it."),
+            ("Close this window", "Yes, close it."),
+            ("Move “notes” to the folder Archive", "Yes, move it."),
+        ):
             with self.subTest(words):
                 self.assertEqual(self.answer(question, words), [True])
 
     def test_a_yes_to_something_else_is_none(self):
-        for question, words in (("Send this to Asha", "Yes, close it."), ("Close this window without saving", "Yes, keep it."), ("Replace the file “photo list”", "Keep both."),
-                                ("Send this to Asha", "Save it."), ("Close this window", "Close it."), ("Replace the file “photo list”", "Yes, save it as ideas.")):
+        for question, words in (
+            ("Send this to Asha", "Yes, close it."),
+            ("Close this window without saving", "Yes, keep it."),
+            ("Replace the file “photo list”", "Keep both."),
+            ("Send this to Asha", "Save it."),
+            ("Close this window", "Close it."),
+            ("Replace the file “photo list”", "Yes, save it as ideas."),
+        ):
             with self.subTest(words):
                 self.assertNotIn(True, self.answer(question, words))
 

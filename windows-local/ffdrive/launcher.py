@@ -92,7 +92,9 @@ SEARCH = {
 DENY_APPS = re.compile(
     r"(powershell|command prompt|\bcmd\b|terminal|wsl|bash|registry|regedit|group policy|gpedit|"
     r"task scheduler|services|computer management|disk management|diskpart|credential|password|"
-    r"bitlocker|uac|user account|defender|firewall|security|recovery|reset this pc|format)", re.I)
+    r"bitlocker|uac|user account|defender|firewall|security|recovery|reset this pc|format)",
+    re.I,
+)
 
 _START_CACHE = Path(os.environ.get("LOCALAPPDATA", ".")) / "FreefallLocal" / "start-apps.json"
 _start_apps: dict[str, str] | None = None
@@ -112,9 +114,18 @@ def start_apps(refresh: bool = False) -> dict[str, str]:
     if data is None:
         try:
             out = subprocess.run(
-                ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
-                 "Get-StartApps | Select-Object Name,AppID | ConvertTo-Json -Compress"],
-                capture_output=True, text=True, timeout=20, creationflags=subprocess.CREATE_NO_WINDOW)
+                [
+                    "powershell.exe",
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-Command",
+                    "Get-StartApps | Select-Object Name,AppID | ConvertTo-Json -Compress",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=20,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
             rows = json.loads(out.stdout or "[]")
             data = {r["Name"].strip().lower(): r["AppID"] for r in rows if r.get("Name") and r.get("AppID")}
             _START_CACHE.parent.mkdir(parents=True, exist_ok=True)
@@ -146,7 +157,11 @@ def closed_app(name: str) -> str:
     n = normalize(name)
     start_apps()
     n = {"cmd": "command prompt", "command line": "command prompt", "power shell": "powershell"}.get(n, n)
-    return n if n in _closed_apps else min((k for k in _closed_apps if len(n) > 2 and re.search(rf"\b{re.escape(n)}\b", k)), key=len, default="")
+    return (
+        n
+        if n in _closed_apps
+        else min((k for k in _closed_apps if len(n) > 2 and re.search(rf"\b{re.escape(n)}\b", k)), key=len, default="")
+    )
 
 
 def allow(name: str) -> None:
@@ -174,7 +189,7 @@ def _known_site(raw: str) -> tuple[str, tuple[str, ...]] | None:
     m = re.fullmatch(r"(?:https?://)?([a-z0-9.-]+\.[a-z]{2,24})(/[a-z0-9/_-]*)?/?", raw.strip(), re.I)
     if not m:
         return None
-    where = (m.group(1).lower() + (m.group(2) or "").rstrip("/").lower())
+    where = m.group(1).lower() + (m.group(2) or "").rstrip("/").lower()
     where = URL_ALIASES.get(where, where)
     for url, kw in SITES.values():
         home = url.split("://", 1)[1].rstrip("/").lower()
@@ -233,7 +248,10 @@ APPID_OWNERS = {"claude": "claude.exe"}
 
 APP_ALIASES = {
     # Claude Code lives in the Claude desktop app's Code tab on this PC (the CLI is not installed).
-    "claude code": "claude", "claude desktop": "claude", "claude app": "claude", "the claude app": "claude",
+    "claude code": "claude",
+    "claude desktop": "claude",
+    "claude app": "claude",
+    "the claude app": "claude",
 }
 
 
@@ -259,15 +277,25 @@ def resolve_app(name: str) -> tuple[str, str, str] | None:
 def windows_called(name: str) -> list:
     """The open windows of an app that is only known from the Start menu. Nobody has listed its program, but the program or the window is
     called like the app."""
-    def plain(text): return re.sub(r"[^a-z0-9]", "", text.casefold())
+
+    def plain(text):
+        return re.sub(r"[^a-z0-9]", "", text.casefold())
+
     want = plain(name)
 
     def fits(w):
         if w.exe in BROWSER_EXES:
-            return False                # a page may be called like anything
+            return False  # a page may be called like anything
         end = re.split(r"\s+[-–—|]\s+", w.title)[-1]
         made = plain(wu.product(w.pid))
-        return bool(made) and (made == want or len(made) > 4 and (made.startswith(want) or want.startswith(made))) or plain(w.exe.removesuffix(".exe")).startswith(want) or plain(w.title) == want or plain(end) == want
+        return (
+            bool(made)
+            and (made == want or len(made) > 4 and (made.startswith(want) or want.startswith(made)))
+            or plain(w.exe.removesuffix(".exe")).startswith(want)
+            or plain(w.title) == want
+            or plain(end) == want
+        )
+
     return [w for w in wu.top_windows() if len(want) > 2 and w.title and fits(w)]
 
 
@@ -280,11 +308,15 @@ def launch_app(name: str) -> tuple[bool, str, str]:
     if not owner and (wins := windows_called(normalize(name))):
         w = wu.last_used(wins)
         ok = wu.focus(w.hwnd)
-        return ok, (f"switched to {normalize(name)}" if ok else f"{normalize(name)} is open but would not come forward"), owner
+        return (
+            ok,
+            (f"switched to {normalize(name)}" if ok else f"{normalize(name)} is open but would not come forward"),
+            owner,
+        )
     if owner:
         wins = wu.windows_of(owner)
-        if owner=="explorer.exe":
-            wins=[w for w in wins if w.cls in ("CabinetWClass","ExploreWClass")]
+        if owner == "explorer.exe":
+            wins = [w for w in wins if w.cls in ("CabinetWClass", "ExploreWClass")]
         if wins:
             w = wu.last_used(wins)
             ok = wu.focus(w.hwnd)
@@ -301,7 +333,7 @@ def wait_window(owner: str, *, timeout: float = 8.0, exclude: set[int] | None = 
     end = time.monotonic() + timeout
     while time.monotonic() < end:
         for w in wu.windows_of(owner):
-            if owner=="explorer.exe" and w.cls not in ("CabinetWClass","ExploreWClass"):
+            if owner == "explorer.exe" and w.cls not in ("CabinetWClass", "ExploreWClass"):
                 continue
             if wu.protected_reason(w):
                 continue

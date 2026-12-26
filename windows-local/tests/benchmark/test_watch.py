@@ -1,7 +1,8 @@
 """The watcher that starts Freefall again after a crash or a hang.
 
-  python -B tests/benchmark/test_watch.py
+python -B tests/benchmark/test_watch.py
 """
+
 import sys
 import tempfile
 import time
@@ -34,7 +35,7 @@ class Watch(unittest.TestCase):
             app, log = Path(folder) / "app.py", Path(folder) / "log.txt"
             app.write_text(APP, "utf-8")
             began = time.monotonic()
-            code = watch.keep([sys.executable, "-S", str(app), str(log), *lives], beat=.2, missed=4, pause=.01)
+            code = watch.keep([sys.executable, "-S", str(app), str(log), *lives], beat=0.2, missed=4, pause=0.01)
             return code, log.read_text().split("\n")[:-1], time.monotonic() - began
 
     def test_closed_by_the_user_it_stays_closed(self):
@@ -55,7 +56,7 @@ class Watch(unittest.TestCase):
         self.assertEqual(self.lives("long")[1], ["None"])
 
     def test_after_many_crashes_it_waits_longer_but_goes_on(self):
-        with unittest.mock.patch.object(watch, "LONG", .05):
+        with unittest.mock.patch.object(watch, "LONG", 0.05):
             code, starts, _ = self.lives(*["crash"] * (watch.TRIES + 3), "quit")
         self.assertEqual((code, len(starts)), (0, watch.TRIES + 4))
 

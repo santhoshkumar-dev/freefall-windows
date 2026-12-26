@@ -3,6 +3,7 @@
 A secret goes from the file into the one right field and nowhere else: no keyboard, no clipboard, no model, no log. What
 comes back is how it went, never what was filled in. Used by the task process for filling and by the desk for saving.
 """
+
 import csv
 import ctypes as c
 import hashlib
@@ -23,8 +24,14 @@ from urllib.parse import urlsplit
 from . import steps, uia, winutil as wu
 from .a11y import VARIANT, _vt
 
-PATH = Path(os.environ.get("FFBENCH_LOGINS") or Path(os.environ.get("LOCALAPPDATA", ".")) / "FreefallLocal" / "logins.bin")      # never in the app folder: that is public
-TICK, SLOW, PATIENCE = .3, 1.5, 10          # seconds: between two looks at a page, until a page has reacted, until a sign-in is over
+PATH = Path(
+    os.environ.get("FFBENCH_LOGINS") or Path(os.environ.get("LOCALAPPDATA", ".")) / "FreefallLocal" / "logins.bin"
+)  # never in the app folder: that is public
+TICK, SLOW, PATIENCE = (
+    0.3,
+    1.5,
+    10,
+)  # seconds: between two looks at a page, until a page has reacted, until a sign-in is over
 
 
 # ---- the file
@@ -42,7 +49,15 @@ class Blob(c.Structure):
 
 
 for _name in ("CryptProtectData", "CryptUnprotectData"):
-    getattr(crypt32, _name).argtypes = [c.POINTER(Blob), c.c_void_p, c.POINTER(Blob), c.c_void_p, c.c_void_p, w.DWORD, c.POINTER(Blob)]
+    getattr(crypt32, _name).argtypes = [
+        c.POINTER(Blob),
+        c.c_void_p,
+        c.POINTER(Blob),
+        c.c_void_p,
+        c.c_void_p,
+        w.DWORD,
+        c.POINTER(Blob),
+    ]
 kernel32.LocalFree.argtypes = [c.c_void_p]
 kernel32.OpenProcess.restype = kernel32.CreateFileW.restype = w.HANDLE
 kernel32.CreateFileW.argtypes = [w.LPCWSTR, w.DWORD, w.DWORD, c.c_void_p, w.DWORD, w.DWORD, w.HANDLE]
@@ -55,7 +70,9 @@ aut.SysFreeString.argtypes = [c.c_void_p]
 
 def dpapi(function, data, key):
     out, extra = Blob(), Blob.of(key)
-    if not function(c.byref(Blob.of(data)), None, c.byref(extra) if key else None, None, None, 1, c.byref(out)):      # 1: never a window
+    if not function(
+        c.byref(Blob.of(data)), None, c.byref(extra) if key else None, None, None, 1, c.byref(out)
+    ):  # 1: never a window
         raise OSError(c.get_last_error(), "Windows did not open it")
     try:
         return c.string_at(out.data, out.size)
@@ -66,22 +83,26 @@ def dpapi(function, data, key):
 
 @dataclass
 class Login:
-    place: str                                      # "https://example.com" or the full path of a program
-    name: str = ""                                  # what the person calls it, when there are several for one place
+    place: str  # "https://example.com" or the full path of a program
+    name: str = ""  # what the person calls it, when there are several for one place
     user: str = field(default="", repr=False)
     password: str = field(default="", repr=False)
-    totp: str = field(default="", repr=False)       # the secret of an authenticator, base32
-    old: str = field(default="", repr=False)        # the password before a change that nobody has confirmed yet
-    also: list = field(default_factory=list)        # further origins of the same service, each added by the person on that page
+    totp: str = field(default="", repr=False)  # the secret of an authenticator, base32
+    old: str = field(default="", repr=False)  # the password before a change that nobody has confirmed yet
+    also: list = field(
+        default_factory=list
+    )  # further origins of the same service, each added by the person on that page
     changed: float = 0
     id: str = field(default_factory=lambda: secrets.token_hex(4))
 
 
-MARK, OPEN = b"FFV1", bytes(16)         # OPEN: no passphrase
+MARK, OPEN = b"FFV1", bytes(16)  # OPEN: no passphrase
 
 
 def stretch(words, salt):
-    return hashlib.scrypt(" ".join(words.casefold().split()).encode(), salt=salt, n=2**17, r=8, p=1, maxmem=2**28, dklen=32)
+    return hashlib.scrypt(
+        " ".join(words.casefold().split()).encode(), salt=salt, n=2**17, r=8, p=1, maxmem=2**28, dklen=32
+    )
 
 
 def locked(path):
@@ -105,23 +126,30 @@ def save(path, logins, key=b"", salt=OPEN):
     path.parent.mkdir(parents=True, exist_ok=True)
     fresh = path.with_suffix(".new")
     with open(fresh, "wb") as file:
-        file.write(MARK + salt + dpapi(crypt32.CryptProtectData, json.dumps([asdict(one) for one in logins]).encode(), key))
+        file.write(
+            MARK + salt + dpapi(crypt32.CryptProtectData, json.dumps([asdict(one) for one in logins]).encode(), key)
+        )
         file.flush()
         os.fsync(file.fileno())
     for tries in range(20, -1, -1):
         try:
             return os.replace(fresh, path)
-        except PermissionError:         # the virus scanner looks at it for a moment
+        except PermissionError:  # the virus scanner looks at it for a moment
             if not tries:
                 raise
-            time.sleep(.05)
+            time.sleep(0.05)
 
 
 def find(logins, place):
     return [one for one in logins if place and place in (one.place, *one.also)]
 
 
-SETS = "abcdefghijkmnpqrstuvwxyz", "ABCDEFGHJKLMNPQRSTUVWXYZ", "23456789", "-_.!"      # nothing that looks like something else
+SETS = (
+    "abcdefghijkmnpqrstuvwxyz",
+    "ABCDEFGHJKLMNPQRSTUVWXYZ",
+    "23456789",
+    "-_.!",
+)  # nothing that looks like something else
 
 
 def make(length=20, sets=SETS):
@@ -145,13 +173,14 @@ def code(secret, at, digits=6, period=30, kind="sha1"):
     plain = re.sub(r"[\s=-]", "", secret).upper()
     mac = hmac.new(b32decode(plain + "=" * (-len(plain) % 8)), int(at // period).to_bytes(8, "big"), kind).digest()
     start = mac[-1] & 15
-    return str((int.from_bytes(mac[start:start + 4], "big") & 0x7fffffff) % 10**digits).zfill(digits)
+    return str((int.from_bytes(mac[start : start + 4], "big") & 0x7FFFFFFF) % 10**digits).zfill(digits)
 
 
 # ---- where something belongs
 
+
 def origin(address):
-    """"https://host[:port]" of an address as the page's own document names it, or "" when a secret may not go there.
+    """ "https://host[:port]" of an address as the page's own document names it, or "" when a secret may not go there.
 
     Encrypted pages, and pages of this PC itself. Exactly one spelling, so that comparing is comparing strings."""
     try:
@@ -163,7 +192,7 @@ def origin(address):
     if url.scheme != "https" and not (url.scheme == "http" and local):
         return ""
     if url.username is not None or not re.fullmatch(r"[a-z0-9]([a-z0-9.-]*[a-z0-9])?|::1", host):
-        return ""           # the document names hosts in plain letters (xn--…). Anything else did not come from it
+        return ""  # the document names hosts in plain letters (xn--…). Anything else did not come from it
     host = f"[{host}]" if ":" in host else host
     usual = 443 if url.scheme == "https" else 80
     return f"{url.scheme}://{host}" + (f":{port}" if port and port != usual else "")
@@ -175,7 +204,7 @@ def domain(address):
     if not origin(address) or urlmon.CreateUri(address, 1, 0, c.byref(uri)):
         return ""
     try:
-        failed = c.WINFUNCTYPE(c.c_long, c.c_void_p, c.c_void_p)(_vt(uri, 10))(uri, c.byref(text))        # IUri::GetDomain
+        failed = c.WINFUNCTYPE(c.c_long, c.c_void_p, c.c_void_p)(_vt(uri, 10))(uri, c.byref(text))  # IUri::GetDomain
         return c.wstring_at(text.value) if failed == 0 and text.value else ""
     finally:
         aut.SysFreeString(text)
@@ -201,28 +230,65 @@ def replaceable(path):
         if handle != w.HANDLE(-1).value:
             kernel32.CloseHandle(handle)
             return True
-        if c.get_last_error() == 32:        # allowed, only not while it runs
+        if c.get_last_error() == 32:  # allowed, only not while it runs
             return True
     return False
 
 
 # ---- the page in front
 
-BUTTON, COMBO, EDIT, SPIN, DOCUMENT = 50000, 50003, 50004, 50016, 50030      # SPIN: a field that takes only numbers, as many pages have for a code
-RECT, PID, KIND, NAME, KEYBOARD, ENABLED, PASSWORD, OFFSCREEN, VALUE, READONLY = 30001, 30002, 30003, 30005, 30008, 30010, 30019, 30022, 30045, 30046
+BUTTON, COMBO, EDIT, SPIN, DOCUMENT = (
+    50000,
+    50003,
+    50004,
+    50016,
+    50030,
+)  # SPIN: a field that takes only numbers, as many pages have for a code
+RECT, PID, KIND, NAME, KEYBOARD, ENABLED, PASSWORD, OFFSCREEN, VALUE, READONLY = (
+    30001,
+    30002,
+    30003,
+    30005,
+    30008,
+    30010,
+    30019,
+    30022,
+    30045,
+    30046,
+)
 BROWSERS = {"msedge.exe", "chrome.exe", "firefox.exe", "brave.exe"}
-ANYTHING = {"applicationframehost.exe", "explorer.exe", "java.exe", "javaw.exe", "python.exe", "pythonw.exe", "rundll32.exe", "mshta.exe"}     # one file, many apps
+ANYTHING = {
+    "applicationframehost.exe",
+    "explorer.exe",
+    "java.exe",
+    "javaw.exe",
+    "python.exe",
+    "pythonw.exe",
+    "rundll32.exe",
+    "mshta.exe",
+}  # one file, many apps
 # What fields and buttons are called: English, German, French, Spanish.
-USER = re.compile(r"e-?mail|user ?name|user id|phone|account name|login|benutzer|nutzername|anmeldename|telefon|handynummer|identifiant|utilisateur|téléphone|courriel|"
-                  r"correo|usuario|teléfono", re.I)
+USER = re.compile(
+    r"e-?mail|user ?name|user id|phone|account name|login|benutzer|nutzername|anmeldename|telefon|handynummer|identifiant|utilisateur|téléphone|courriel|"
+    r"correo|usuario|teléfono",
+    re.I,
+)
 OLD = re.compile(r"\b(?:current|old|existing|aktuell\w*|alte[ns]?|bisherig\w*|actuel|ancien|actual|antigua)\b", re.I)
-CODE = re.compile(r"\bcode\b|\bpin\b|\botp\b|one-?time|\d-digit|authenticator|einmal|bestätigungscode|sicherheitscode|código", re.I)
-OTHER = re.compile(r"card|cv[cv]\b|post(?:al|code)|zip|country|area code|promo|coupon|discount|voucher|gift|referral|invit|karte|postleit|gutschein|carte|tarjeta|cup[oó]n", re.I)
+CODE = re.compile(
+    r"\bcode\b|\bpin\b|\botp\b|one-?time|\d-digit|authenticator|einmal|bestätigungscode|sicherheitscode|código", re.I
+)
+OTHER = re.compile(
+    r"card|cv[cv]\b|post(?:al|code)|zip|country|area code|promo|coupon|discount|voucher|gift|referral|invit|karte|postleit|gutschein|carte|tarjeta|cup[oó]n",
+    re.I,
+)
 SEARCH = re.compile(r"search|\bsuch|recherch|busca", re.I)
 SEND = r"sign in|log ?in|continue|next|anmelden|einloggen|weiter|se connecter|connexion|continuer|suivant|iniciar sesión|entrar|acceder|continuar|siguiente"
 CHECK = SEND + r"|verify|confirm|submit|bestätigen|überprüfen|vérifier|valider|verificar|confirmar"
-CREATE = (SEND + r"|submit|sign up|register|join|create (?:my )?account|create password|(?:save|change|update|set|reset)(?: changes| password)?|registrieren|konto erstellen|"
-          r"passwort (?:ändern|speichern)|speichern|s'inscrire|créer (?:un|mon) compte|enregistrer|registrarse|crear cuenta|guardar")
+CREATE = (
+    SEND
+    + r"|submit|sign up|register|join|create (?:my )?account|create password|(?:save|change|update|set|reset)(?: changes| password)?|registrieren|konto erstellen|"
+    r"passwort (?:ändern|speichern)|speichern|s'inscrire|créer (?:un|mon) compte|enregistrer|registrarse|crear cuenta|guardar"
+)
 
 
 def called(name, words):
@@ -249,7 +315,7 @@ class Page:
             for kind in kinds:
                 one = uia.interface(self.engine, 23, (uia.I, VARIANT), KIND, VARIANT(vt=3, val=kind))
                 if query:
-                    either = uia.interface(self.engine, 28, (uia.P, uia.P), query, one)       # CreateOrCondition
+                    either = uia.interface(self.engine, 28, (uia.P, uia.P), query, one)  # CreateOrCondition
                     uia.release(query)
                     uia.release(one)
                     one = either
@@ -268,16 +334,22 @@ class Page:
         finally:
             uia.release(walker)
 
-    def prop(self, el, number): return uia.prop(el, number)
-    def id(self, el): return uia.runtime_id(el)
+    def prop(self, el, number):
+        return uia.prop(el, number)
+
+    def id(self, el):
+        return uia.runtime_id(el)
 
     # ---- what is there
     def usable(self, el):
         rect = self.prop(el, RECT)
         return self.prop(el, ENABLED) is True and self.prop(el, OFFSCREEN) is False and bool(rect) and min(rect[2:]) > 0
 
-    def name(self, el): return " ".join((self.prop(el, NAME) or "").split())
-    def secret(self, el): return self.prop(el, PASSWORD) is not False
+    def name(self, el):
+        return " ".join((self.prop(el, NAME) or "").split())
+
+    def secret(self, el):
+        return self.prop(el, PASSWORD) is not False
 
     def documents(self, el):
         """(which, address) of every document that this lies in, innermost first. One of a frame counts like that of the page."""
@@ -298,7 +370,11 @@ class Page:
         return {"" if around or self.prop(el, PID) != self.win.pid else program(self.win.pid)}
 
     def fields(self):
-        return [el for el in self.search(EDIT, COMBO, SPIN) if self.usable(el) and self.prop(el, READONLY) is not True and (not self.browser or self.documents(el))]
+        return [
+            el
+            for el in self.search(EDIT, COMBO, SPIN)
+            if self.usable(el) and self.prop(el, READONLY) is not True and (not self.browser or self.documents(el))
+        ]
 
     def boxes(self, rows):
         """A row of small fields of one size, side by side: a box for each digit of a code. From four to eight, for a date has three."""
@@ -307,7 +383,12 @@ class Page:
             x, y, w, h = el and self.prop(el, RECT) or (0, 0, 0, 0)
             if line:
                 a, b, c_, d = self.prop(line[-1], RECT) or (0, 0, 0, 0)
-                if not el or max(abs(y - b), abs(w - c_), abs(h - d)) > 2 or not 0 <= x - a - c_ <= 3 * w or self.documents(el)[:1] != self.documents(line[-1])[:1]:
+                if (
+                    not el
+                    or max(abs(y - b), abs(w - c_), abs(h - d)) > 2
+                    or not 0 <= x - a - c_ <= 3 * w
+                    or self.documents(el)[:1] != self.documents(line[-1])[:1]
+                ):
                     if 4 <= len(line) <= 8:
                         break
                     line = []
@@ -331,7 +412,11 @@ class Page:
         hidden = [el for el in rows if self.secret(el)]
         if what == "user" and hidden:
             home = self.documents(hidden[0])[:1]
-            before = [el for el in rows[:rows.index(hidden[0])] if self.documents(el)[:1] == home and not SEARCH.search(self.name(el))]
+            before = [
+                el
+                for el in rows[: rows.index(hidden[0])]
+                if self.documents(el)[:1] == home and not SEARCH.search(self.name(el))
+            ]
             return before[-1:]
         if what == "user":
             return [el for el in rows if USER.search(self.name(el)) and not SEARCH.search(self.name(el))]
@@ -342,12 +427,21 @@ class Page:
 
     def page(self):
         """The biggest document that can be seen."""
-        def size(el): return self.prop(el, RECT)[2] * self.prop(el, RECT)[3]
-        return max((el for el in self.search(DOCUMENT) if self.usable(el) and self.prop(el, VALUE)), key=size, default=None)
+
+        def size(el):
+            return self.prop(el, RECT)[2] * self.prop(el, RECT)[3]
+
+        return max(
+            (el for el in self.search(DOCUMENT) if self.usable(el) and self.prop(el, VALUE)), key=size, default=None
+        )
 
     def bars(self):
         """Fields of the browser itself. The address bar is one of them."""
-        return [el for el in self.search(EDIT) if self.prop(el, OFFSCREEN) is False and not self.documents(el)] if self.browser else []
+        return (
+            [el for el in self.search(EDIT) if self.prop(el, OFFSCREEN) is False and not self.documents(el)]
+            if self.browser
+            else []
+        )
 
     def where(self):
         """(where this window belongs, "") or ("", what to tell the person)."""
@@ -355,7 +449,9 @@ class Page:
         if not path or self.win.exe in ANYTHING:
             return "", "I can't tell which app this is, so I don't give it passwords."
         if replaceable(path):
-            return "", "Other programs could change this app, so I don't give it passwords. " + ("Try it in Edge." if self.browser else "Try its website.")
+            return "", "Other programs could change this app, so I don't give it passwords. " + (
+                "Try it in Edge." if self.browser else "Try its website."
+            )
         if not self.browser:
             return path, ""
         el = next(filter(self.secret, self.fields()), None) or self.page()
@@ -363,8 +459,11 @@ class Page:
         if not around:
             return "", "I can't see a website here. Open the sign-in page first."
         if not (top := origin(around[-1])):
-            return "", ("This page isn't encrypted. I won't fill in a password here." if around[-1].lower().startswith("http:") else
-                        "I can't tell which website this is. I won't fill in a password here.")
+            return "", (
+                "This page isn't encrypted. I won't fill in a password here."
+                if around[-1].lower().startswith("http:")
+                else "I can't tell which website this is. I won't fill in a password here."
+            )
         if {origin(address) for address in around} != {top}:
             return "", "The sign-in box comes from another website. I won't fill it in."
         bars = [host(self.prop(el, VALUE)) for el in self.bars()]
@@ -373,9 +472,14 @@ class Page:
         return top, ""
 
     # ---- what is done
-    def focus(self, el): uia.call(el, 3)
-    def put(self, el, text): put(el, text)
-    def press(self, el): press(el)
+    def focus(self, el):
+        uia.call(el, 3)
+
+    def put(self, el, text):
+        put(el, text)
+
+    def press(self, el):
+        press(el)
 
     def check(self, targets, size):
         """How much the fields hold now. A browser shows a password as one dot for each character, other fields show nothing."""
@@ -384,7 +488,7 @@ class Page:
             held = [len(self.prop(el, VALUE) or "") for el in targets]
             if all(n >= size for n in held) or time.monotonic() > end:
                 break
-            time.sleep(min(TICK, .05))
+            time.sleep(min(TICK, 0.05))
         if any(0 < n < size for n in held):
             return dict(status="failed", summary="The page did not take all of it.", seen="length")
         return dict(status="done", summary="Filled in.")
@@ -392,7 +496,10 @@ class Page:
     def anchor(self):
         """The field that shows which form is meant."""
         rows = self.fields()
-        return next((found[-1] for found in (self.wanted("password"), self.wanted("code"), self.wanted("user")) if found), rows[0] if len(rows) == 1 else None)
+        return next(
+            (found[-1] for found in (self.wanted("password"), self.wanted("code"), self.wanted("user")) if found),
+            rows[0] if len(rows) == 1 else None,
+        )
 
     def buttons(self, field, fits):
         """(name, element, whether it comes after the field) of the buttons in the same document."""
@@ -463,15 +570,27 @@ def look(win):
             if now != before:
                 before, since = now, when
             elif any(now) and when - since >= (0 if hidden else 2 * TICK):
-                break           # a browser lists its controls only after it was asked once, and the password may come after the user name
+                break  # a browser lists its controls only after it was asked once, and the password may come after the user name
             if when > end or not page.browser:
                 break
-            time.sleep(min(TICK, .15))
+            time.sleep(min(TICK, 0.15))
         place, why = page.where()
         field = page.anchor() if place else None
-        after = [name for name, _, later in page.buttons(field, lambda name: called(name, CREATE)) if later] if field else []
-        return dict(place=place, why=why, passwords=len(hidden), user=len(user) == 1, code=len(codes) == (digits or 1), digits=digits,
-                    filled=len(hidden) == 1 and bool(page.prop(hidden[0], VALUE)), buttons=after)
+        after = (
+            [name for name, _, later in page.buttons(field, lambda name: called(name, CREATE)) if later]
+            if field
+            else []
+        )
+        return dict(
+            place=place,
+            why=why,
+            passwords=len(hidden),
+            user=len(user) == 1,
+            code=len(codes) == (digits or 1),
+            digits=digits,
+            filled=len(hidden) == 1 and bool(page.prop(hidden[0], VALUE)),
+            buttons=after,
+        )
 
 
 def typed(win):
@@ -506,19 +625,24 @@ def fill(page, login, what, guard, text="", stopped=lambda: False):
     if len(targets) != (digits or FIELDS[what]):
         return blocked("I can't tell which field is the right one. I didn't fill in anything.")
     if digits and len(secret) != digits:
-        return blocked(f"There are {digits} boxes for the code, and it has {len(secret)} digits. I didn't fill in anything.", seen="size")
+        return blocked(
+            f"There are {digits} boxes for the code, and it has {len(secret)} digits. I didn't fill in anything.",
+            seen="size",
+        )
     if not guard() or not all(right(page, el, login) for el in targets):
         return blocked("This is not the page the login was saved for.")
     for n, el in enumerate(targets):
-        if not guard() or not right(page, el, login) or what not in ("user", "code") and not page.secret(el):      # once more, right before it counts
+        if (
+            not guard() or not right(page, el, login) or what not in ("user", "code") and not page.secret(el)
+        ):  # once more, right before it counts
             return blocked("The page changed, so I stopped.")
         page.put(el, secret[n] if digits else secret)
-    if what == "code":                      # many pages send a code by themselves as soon as it is complete
+    if what == "code":  # many pages send a code by themselves as soon as it is complete
         end = time.monotonic() + min(SLOW, 1)
         while time.monotonic() < end:
             if not page.wanted("code"):
                 return watch(page, login, "code", stopped)
-            time.sleep(min(TICK, .1))
+            time.sleep(min(TICK, 0.1))
     return page.check(targets, 1 if digits else len(secret))
 
 
@@ -530,17 +654,23 @@ def submit(page, login, guard, stopped, text="", had=""):
     if not field:
         return blocked("I can't tell which button belongs to it.")
     codes = page.wanted("code")
-    had = "password" if page.secret(field) and page.id(field) not in map(page.id, codes) else "code" if codes else "user"
+    had = (
+        "password" if page.secret(field) and page.id(field) not in map(page.id, codes) else "code" if codes else "user"
+    )
     if had == "password" and not page.prop(field, VALUE):
         return blocked("The password field is still empty, so I didn't send it.")
     found = page.buttons(field, lambda name: name == text if text else called(name, CHECK if had == "code" else SEND))
     if had == "code" and not found and not text and (outcome := watch(page, login, had, stopped))["seen"] != "still":
-        return outcome                      # it was sent without a button
+        return outcome  # it was sent without a button
     after = [one for one in found if one[2]]
     hits = (after or found)[:1] if text else after if len(after) == 1 else found
     if len(hits) != 1:
-        names = [name for name, _, later in found or page.buttons(field, lambda name: len(name) <= 40) if found or later]
-        return blocked("I filled it in. Which button should I press?", seen="button", names=list(dict.fromkeys(names))[:4])
+        names = [
+            name for name, _, later in found or page.buttons(field, lambda name: len(name) <= 40) if found or later
+        ]
+        return blocked(
+            "I filled it in. Which button should I press?", seen="button", names=list(dict.fromkeys(names))[:4]
+        )
     if not guard() or not right(page, field, login) or not page.usable(hits[0][1]):
         return blocked("The page changed, so I stopped.")
     page.press(hits[0][1])
@@ -557,7 +687,7 @@ def watch(page, login, had, stopped):
             now = origin(page.documents(top)[-1][1]) if top else "" if page.browser else program(page.win.pid)
             hidden, (codes, digits) = bool(page.wanted("password")), page.coded()
         except OSError:
-            continue            # it is changing right now
+            continue  # it is changing right now
         if not now:
             seen = None
         elif now not in saved and domain(now) not in {domain(place) for place in saved} - {""}:
@@ -572,18 +702,33 @@ def watch(page, login, had, stopped):
             seen = "in"
         last, times = seen, times + 1 if seen == last else 1
         if seen and times >= 3:
-            return dict(status="done", summary="Sent.", seen=seen, **(dict(at=now) if seen == "elsewhere" else dict(digits=digits) if seen == "code" else {}))
+            return dict(
+                status="done",
+                summary="Sent.",
+                seen=seen,
+                **(dict(at=now) if seen == "elsewhere" else dict(digits=digits) if seen == "code" else {}),
+            )
     return dict(status="done", summary="Sent.", seen="still")
 
 
 # ---- what the user reads out: a password, a code, letters and digits. It goes from the ear into the field, and nowhere else.
 
-NAMES = {"card": re.compile(r"card ?(?:number|no\b|nr)|kartennummer|numéro de (?:la )?carte|número de (?:la )?tarjeta", re.I),
-         "cvv": re.compile(r"\bcv[vc]2?\b|security code|card code|sicherheitscode|prüf(?:nummer|ziffer)|código de seguridad", re.I),
-         "expiry": re.compile(r"expir|valid (?:thru|until)|mm ?/ ?yy|gültig bis|ablauf|caducidad|vencimiento", re.I),
-         "phone": re.compile(r"phone|mobile|handy|telefon|téléphone|teléfono|móvil", re.I)}
-CAREFUL = ((re.compile(r"isn't encrypted"), "This page isn't encrypted, so others in the network could read it"), (re.compile(r"comes from another website"), "The field comes from another website than the page"),
-           (re.compile(r"address at the top"), "The address at the top is not the one of this page"), (re.compile(r"Other programs could change"), "Other programs could change this app"))
+NAMES = {
+    "card": re.compile(
+        r"card ?(?:number|no\b|nr)|kartennummer|numéro de (?:la )?carte|número de (?:la )?tarjeta", re.I
+    ),
+    "cvv": re.compile(
+        r"\bcv[vc]2?\b|security code|card code|sicherheitscode|prüf(?:nummer|ziffer)|código de seguridad", re.I
+    ),
+    "expiry": re.compile(r"expir|valid (?:thru|until)|mm ?/ ?yy|gültig bis|ablauf|caducidad|vencimiento", re.I),
+    "phone": re.compile(r"phone|mobile|handy|telefon|téléphone|teléfono|móvil", re.I),
+}
+CAREFUL = (
+    (re.compile(r"isn't encrypted"), "This page isn't encrypted, so others in the network could read it"),
+    (re.compile(r"comes from another website"), "The field comes from another website than the page"),
+    (re.compile(r"address at the top"), "The address at the top is not the one of this page"),
+    (re.compile(r"Other programs could change"), "Other programs could change this app"),
+)
 
 
 def spot(page, what, label, text):
@@ -591,10 +736,19 @@ def spot(page, what, label, text):
     rows = page.fields()
     hidden, cursor = [el for el in rows if page.secret(el)], [el for el in rows if page.prop(el, KEYBOARD) is True]
 
-    def words(name): return set(re.findall(r"[^\W_]+", name.casefold()))
+    def words(name):
+        return set(re.findall(r"[^\W_]+", name.casefold()))
 
-    def best(found):        # the one with the cursor, else the first that is still empty
-        return [next((el for el in found if page.prop(el, KEYBOARD) is True), None) or next((el for el in found if not page.prop(el, VALUE)), found[0])] if found else []
+    def best(found):  # the one with the cursor, else the first that is still empty
+        return (
+            [
+                next((el for el in found if page.prop(el, KEYBOARD) is True), None)
+                or next((el for el in found if not page.prop(el, VALUE)), found[0])
+            ]
+            if found
+            else []
+        )
+
     if what in ("code", "pin") or not what and text.isdigit() and not (cursor and not page.boxes(rows)):
         codes, size = page.coded()
         if codes:
@@ -602,7 +756,7 @@ def spot(page, what, label, text):
         if what and hidden:
             return best(hidden), 0
     if what == "password" and hidden:
-        new = page.wanted("new") if len(hidden) > 1 else []         # a new one has to be written twice
+        new = page.wanted("new") if len(hidden) > 1 else []  # a new one has to be written twice
         return (new if len(new) == 2 and not any(page.prop(el, VALUE) for el in new) else best(hidden)), 0
     if what in NAMES and (found := [el for el in rows if NAMES[what].search(page.name(el))]):
         return best(found), 0
@@ -628,7 +782,12 @@ def say_in(win, what, label, text, same, keys, sure=False):
             if warning := next((told for pattern, told in CAREFUL if pattern.search(why)), ""):
                 return blocked(warning, seen="careful")
         if boxes and len(text) != boxes:
-            return blocked(f"There are {boxes} boxes, and that were {len(text)} characters.", seen="more" if len(text) < boxes else "many", want=boxes, have=len(text))
+            return blocked(
+                f"There are {boxes} boxes, and that were {len(text)} characters.",
+                seen="more" if len(text) < boxes else "many",
+                want=boxes,
+                have=len(text),
+            )
         name = page.name(fields[0])[:60]
         for way in (page.put, lambda el, part: keys(page, el, part)):
             try:
@@ -637,14 +796,21 @@ def say_in(win, what, label, text, same, keys, sure=False):
                         return blocked("The page changed, so I stopped.", seen="moved")
                     way(el, text[n] if boxes else text)
                 if boxes and not page.wanted("code"):
-                    break               # the page has taken the code, and went on by itself
+                    break  # the page has taken the code, and went on by itself
                 if page.check(fields, 1 if boxes else len(text))["status"] == "done":
                     break
             except OSError:
                 continue
         else:
             return dict(status="failed", summary="The field did not take it.", seen="length")
-        return dict(status="done", summary="Filled in.", seen="sealed" if sealed else "field", size=len(text), name=name, boxes=boxes)
+        return dict(
+            status="done",
+            summary="Filled in.",
+            seen="sealed" if sealed else "field",
+            size=len(text),
+            name=name,
+            boxes=boxes,
+        )
 
 
 def say_it(win, what, label, text, same, keys, write, sure=False):
@@ -657,7 +823,7 @@ def say_it(win, what, label, text, same, keys, write, sure=False):
         try:
             kind = uia.focus_name(win)[0]
             if hides and kind != "secret" and turn and uia.into_sealed(win):
-                time.sleep(.12)
+                time.sleep(0.12)
                 kind = uia.focus_name(win)[0]
         except (OSError, ValueError):
             kind = ""
@@ -670,15 +836,28 @@ def say_it(win, what, label, text, same, keys, write, sure=False):
             if not same():
                 return blocked("The page changed, so I stopped.", seen="moved")
             write(text)
-            return dict(status="done", summary="Filled in.", seen="sealed" if kind == "secret" else "field", size=len(text), name="", boxes=0)
-        time.sleep(.3)
+            return dict(
+                status="done",
+                summary="Filled in.",
+                seen="sealed" if kind == "secret" else "field",
+                size=len(text),
+                name="",
+                boxes=0,
+            )
+        time.sleep(0.3)
     return came
 
 
 def code_in(text, last=False):
     """The code in the text of a message, or "". Only digits close to the word. `last`: the newest one of a chat, which stands at its end."""
-    found = [re.sub(r"\D", "", m[1] or m[2]) for m in re.finditer(
-        r"\b(?:code|pin|password|otp|passcode)\b[^.!?\d]{0,60}(\d{3,4}[ -]?\d{3,4}|\d{4,8})\b|\b(\d{3,4}[ -]?\d{3,4}|\d{4,8})\b[^.!?\d]{0,50}\b(?:code|otp|pin|passcode|password)\b", text, re.I)]
+    found = [
+        re.sub(r"\D", "", m[1] or m[2])
+        for m in re.finditer(
+            r"\b(?:code|pin|password|otp|passcode)\b[^.!?\d]{0,60}(\d{3,4}[ -]?\d{3,4}|\d{4,8})\b|\b(\d{3,4}[ -]?\d{3,4}|\d{4,8})\b[^.!?\d]{0,50}\b(?:code|otp|pin|passcode|password)\b",
+            text,
+            re.I,
+        )
+    ]
     return (found[-1] if last else found[0]) if found else ""
 
 
@@ -686,10 +865,11 @@ class Hands(steps.Hands):
     def keys(self, page, el, text):
         """The cursor goes into the field, what is in it is marked, and the characters are written as on a keyboard."""
         from .router import VK_CONTROL
+
         page.focus(el)
         end = time.monotonic() + 1
         while page.prop(el, KEYBOARD) is not True and time.monotonic() < end:
-            time.sleep(.03)
+            time.sleep(0.03)
         if page.prop(el, KEYBOARD) is not True:
             raise OSError("the field does not take the cursor")
         self.expected = page.win.hwnd
@@ -723,8 +903,13 @@ class Hands(steps.Hands):
     def same(self, win):
         """The same window is still in front, and may be worked in."""
         now = wu.foreground()
-        return (not self.stopped() and wu.input_desktop().lower() == "default" and bool(now) and (now.hwnd, now.pid) == (win.hwnd, win.pid)
-                and not wu.protected_reason(now))
+        return (
+            not self.stopped()
+            and wu.input_desktop().lower() == "default"
+            and bool(now)
+            and (now.hwnd, now.pid) == (win.hwnd, win.pid)
+            and not wu.protected_reason(now)
+        )
 
     def do_login(self, arg, id="", what="", key="", text="", place="", had=""):
         """`what`: user, password, old, new, code or submit. `text`: a code that was read out, or the name of a button. `had`: "code" when that was filled in before.
@@ -732,7 +917,9 @@ class Hands(steps.Hands):
         if what not in (*FIELDS, "submit") or not id and what not in ("code", "submit"):
             return self.fail("I don't know how to do that.")
         try:
-            login = Login(place) if not id else next((one for one in load(PATH, bytes.fromhex(key)) if one.id == id), None)
+            login = (
+                Login(place) if not id else next((one for one in load(PATH, bytes.fromhex(key)) if one.id == id), None)
+            )
         except (OSError, ValueError, TypeError):
             return self.fail("I could not open your logins.")
         if not login:
@@ -747,16 +934,16 @@ class Hands(steps.Hands):
                 if not here:
                     return blocked(why)
                 if any(page.prop(el, KEYBOARD) is True for el in page.bars()):
-                    page.focus(page.page())         # what is being typed at the top may be another address
-                    time.sleep(.1)
+                    page.focus(page.page())  # what is being typed at the top may be another address
+                    time.sleep(0.1)
                     if any(page.prop(el, KEYBOARD) is True for el in page.bars()):
                         return blocked("The cursor is in the address bar. Say “press escape”, then try again.")
                 if what == "submit":
                     return submit(page, login, lambda: self.same(win), self.stopped, text, had)
                 if what == "code" and not text and login.totp:
-                    while 30 - time.time() % 30 < 5:        # one that is about to end is no use
+                    while 30 - time.time() % 30 < 5:  # one that is about to end is no use
                         self._check()
-                        time.sleep(.1)
+                        time.sleep(0.1)
                     text = code(login.totp, time.time())
                 return fill(page, login, what, lambda: self.same(win), text, self.stopped)
         except (OSError, ValueError):

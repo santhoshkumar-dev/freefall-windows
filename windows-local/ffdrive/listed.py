@@ -3,6 +3,7 @@
 Windows knows the name, kind and state of everything on screen. The model gets that list as text and answers
 with all the actions that are possible there, so most tasks need one or two short answers. agent.py does the work.
 """
+
 from __future__ import annotations
 
 import re
@@ -282,10 +283,24 @@ done: The clock is drawn, it shows three o'clock.
 
 def quick(guide):
     """The guide for a PC with reflexes."""
-    for old, new in (("scroll down, scroll up, scroll right, scroll left = ", FAST + "scroll down, scroll up, scroll right, scroll left = "), ("Example\nThe user says: \"Play some chess for me", PROGRAMS + "Example\nThe user says: \"Play some chess for me"),
-                     ("In a game read the board from every new picture, play to win, and write one to six moves in one answer: fewer when each one changes what is best next.",
-                      "In a game that leaves you time, read the board from every new picture, play to win, and write one to six moves in one answer: fewer when each one changes what is best next. A quick game, or one with many rounds of the same kind, gets a program: fast."),
-                     ("- In a paint or design program: a freehand line is one drag", "- In a paint or design program everything with more than two lines is drawn by one program with draw_circle, draw_line, draw_text and so on, see \"Fast programs\". Without a program: a freehand line is one drag")):
+    for old, new in (
+        (
+            "scroll down, scroll up, scroll right, scroll left = ",
+            FAST + "scroll down, scroll up, scroll right, scroll left = ",
+        ),
+        (
+            'Example\nThe user says: "Play some chess for me',
+            PROGRAMS + 'Example\nThe user says: "Play some chess for me',
+        ),
+        (
+            "In a game read the board from every new picture, play to win, and write one to six moves in one answer: fewer when each one changes what is best next.",
+            "In a game that leaves you time, read the board from every new picture, play to win, and write one to six moves in one answer: fewer when each one changes what is best next. A quick game, or one with many rounds of the same kind, gets a program: fast.",
+        ),
+        (
+            "- In a paint or design program: a freehand line is one drag",
+            '- In a paint or design program everything with more than two lines is drawn by one program with draw_circle, draw_line, draw_text and so on, see "Fast programs". Without a program: a freehand line is one drag',
+        ),
+    ):
         if guide.count(old) != 1:
             raise ValueError(old[:60])
         guide = guide.replace(old, new)
@@ -297,13 +312,21 @@ TOOL = """
 
 You also have the computer tool, with the same picture and the same pixels. Take it for what happens only in the picture and is easier with the hand: a canvas, a paint or design program, a map, a slider, several clicks with a key held, a drag along a path. Everything that has a name in the list, and every address, text, search, drawing on the screen and answer goes with the lines."""
 
+
 def talking(guide):
     """The same guide for a conversation that goes on from answer to answer, and from one task to the next. The agent, Codex, keeps it."""
-    for old, new in (("Each time you get what they said, what has happened so far, a picture of the window in front, and a numbered list of its controls in reading order. The list has the exact names for clicking.",
-                      "With their words you get the screen: a numbered list of the controls of the window in front, in reading order, and mostly a picture of it. The list has the exact names for clicking."),
-                     ("what is where, what has just come up.\n", "what is where, what has just come up. After each of your answers you get back what your lines did, and the new screen. Only the newest screen counts, with its own "
-                      "numbers. The older ones are taken out of this conversation, so keep what you need later. When a task is over the next one may follow: what was said before still helps to understand it.\n"),
-                     ('- In "Done so far", what stands behind', "- In what comes back, what stands behind")):
+    for old, new in (
+        (
+            "Each time you get what they said, what has happened so far, a picture of the window in front, and a numbered list of its controls in reading order. The list has the exact names for clicking.",
+            "With their words you get the screen: a numbered list of the controls of the window in front, in reading order, and mostly a picture of it. The list has the exact names for clicking.",
+        ),
+        (
+            "what is where, what has just come up.\n",
+            "what is where, what has just come up. After each of your answers you get back what your lines did, and the new screen. Only the newest screen counts, with its own "
+            "numbers. The older ones are taken out of this conversation, so keep what you need later. When a task is over the next one may follow: what was said before still helps to understand it.\n",
+        ),
+        ('- In "Done so far", what stands behind', "- In what comes back, what stands behind"),
+    ):
         if guide.count(old) != 1:
             raise ValueError(old[:60])
         guide = guide.replace(old, new)
@@ -350,25 +373,92 @@ Use only facts from the text below. No technical words, no control numbers, no a
 # What helps in one app only. It is told when that app is in front.
 TIPS = {
     "terminal": 'Commands are typed here: "type: COMMAND", then "press enter" runs it. “command line” in the list shows the last lines of what came out, so no picture is needed. "wait" waits until a command is finished. '
-                'Read what it says before you write done: an error is no success, and what it asks you answer the same way.',
+    "Read what it says before you write done: an error is no success, and what it asks you answer the same way.",
     "explorer.exe": 'New folder: "press ctrl+shift+n", "type: NAME", "press enter". Rename: click the file, "press f2", "type: NAME", "press enter".',
     "calculator": 'Never click digits. Write "type: 12+15*3" and "press enter", then read the result from the next list.',
 }
 HINT = "What you tried did not get you further. Look at the picture, think about why, and take another way: another control, a menu, a right click, the keyboard, find, a search field, or start that part again from its beginning."
 
-BUTTON, CHECK, COMBO, EDIT, LINK, IMAGE, ROW, LIST, MENU, OPTION, SLIDER, SPIN, TAB, TEXT, TREE, CUSTOM, GROUP, CELL, DOC, SPLIT, HEAD, TABLE = (
-    50000, 50002, 50003, 50004, 50005, 50006, 50007, 50008, 50011, 50013, 50015, 50016, 50019, 50020, 50024, 50025, 50026, 50029, 50030, 50031, 50035, 50036)
-KIND = {BUTTON: "button", SPLIT: "button", CHECK: "checkbox", COMBO: "dropdown", EDIT: "field", SPIN: "field", DOC: "document", LINK: "link", IMAGE: "image",
-        ROW: "item", TREE: "item", CELL: "item", CUSTOM: "item", MENU: "menu item", OPTION: "option", SLIDER: "slider", TAB: "tab", TEXT: "text",
-        GROUP: "group", LIST: "list", TABLE: "table", HEAD: "column"}
+(
+    BUTTON,
+    CHECK,
+    COMBO,
+    EDIT,
+    LINK,
+    IMAGE,
+    ROW,
+    LIST,
+    MENU,
+    OPTION,
+    SLIDER,
+    SPIN,
+    TAB,
+    TEXT,
+    TREE,
+    CUSTOM,
+    GROUP,
+    CELL,
+    DOC,
+    SPLIT,
+    HEAD,
+    TABLE,
+) = (
+    50000,
+    50002,
+    50003,
+    50004,
+    50005,
+    50006,
+    50007,
+    50008,
+    50011,
+    50013,
+    50015,
+    50016,
+    50019,
+    50020,
+    50024,
+    50025,
+    50026,
+    50029,
+    50030,
+    50031,
+    50035,
+    50036,
+)
+KIND = {
+    BUTTON: "button",
+    SPLIT: "button",
+    CHECK: "checkbox",
+    COMBO: "dropdown",
+    EDIT: "field",
+    SPIN: "field",
+    DOC: "document",
+    LINK: "link",
+    IMAGE: "image",
+    ROW: "item",
+    TREE: "item",
+    CELL: "item",
+    CUSTOM: "item",
+    MENU: "menu item",
+    OPTION: "option",
+    SLIDER: "slider",
+    TAB: "tab",
+    TEXT: "text",
+    GROUP: "group",
+    LIST: "list",
+    TABLE: "table",
+    HEAD: "column",
+}
 FIELDS = {EDIT, COMBO, SPIN, DOC}
 PRESS = {BUTTON, SPLIT, CHECK, COMBO, EDIT, SPIN, LINK, ROW, TREE, CELL, MENU, OPTION, TAB, SLIDER}
 BROWSERS = {"msedge.exe", "chrome.exe", "firefox.exe", "brave.exe"}
-MOST, LETTERS = 170, 9000      # lines and characters of a list
-MARKS = re.compile(r"[\u200e\u200f\u202a-\u202e]")       # invisible signs around dates
+MOST, LETTERS = 170, 9000  # lines and characters of a list
+MARKS = re.compile(r"[\u200e\u200f\u202a-\u202e]")  # invisible signs around dates
 
 
 # ---- the list
+
 
 def _inside(rect, area):
     x, y = rect[0] + rect[2] // 2, rect[1] + rect[3] // 2
@@ -380,7 +470,9 @@ def _called(e):
     if hint := " ".join(str(e.get("help") or "").split()):
         return hint[:80]
     words = re.sub(r"(?<=[a-z])(?=[A-Z])|[_.-]+", " ", str(e.get("id") or "")).split()
-    return " ".join(words) if words and len(words) <= 5 and all(re.fullmatch(r"[A-Za-z]{2,20}", w) for w in words) else ""
+    return (
+        " ".join(words) if words and len(words) <= 5 and all(re.fullmatch(r"[A-Za-z]{2,20}", w) for w in words) else ""
+    )
 
 
 def shortlist(entries, area, browser=False, whole=False):
@@ -388,7 +480,11 @@ def shortlist(entries, area, browser=False, whole=False):
 
     Of a browser only the page and its tabs, unless `whole`."""
     area = area[0], area[1], area[2] - area[0], area[3] - area[1]
-    page = max((e["rect"] for e in entries if e["kind"] == DOC), key=lambda r: r[2] * r[3], default=None) if browser else None
+    page = (
+        max((e["rect"] for e in entries if e["kind"] == DOC), key=lambda r: r[2] * r[3], default=None)
+        if browser
+        else None
+    )
     rows = []
     for e in entries:
         kind, rect = e["kind"], e["rect"]
@@ -396,14 +492,24 @@ def shortlist(entries, area, browser=False, whole=False):
         if kind not in KIND or not _inside(rect, area) or (browser and kind == DOC):
             continue
         if page and not whole and kind != TAB and not _inside(rect, page):
-            continue        # the browser's own buttons
+            continue  # the browser's own buttons
         if kind == TAB:
             name = re.sub(r" - (?:Memory usage - .*|Sleeping.*|Part of group .*)$", "", name)
         if not name and kind in PRESS and kind not in FIELDS:
             name = _called(e)
         if not name and kind not in FIELDS:
             continue
-        if kind == EDIT and e.get("readonly") and not browser and (line := next((r for r in reversed(rows[-14:]) if r["kind"] in (ROW, CELL, TREE) and _inside(rect, r["rect"])), None)):
+        if (
+            kind == EDIT
+            and e.get("readonly")
+            and not browser
+            and (
+                line := next(
+                    (r for r in reversed(rows[-14:]) if r["kind"] in (ROW, CELL, TREE) and _inside(rect, r["rect"])),
+                    None,
+                )
+            )
+        ):
             # The columns of a list: they say something about their line and nothing can be typed there.
             value = "" if private(e) else MARKS.sub("", str(e.get("value") or "")).strip()
             if value and value not in line["title"] and value not in line["more"]:
@@ -411,26 +517,52 @@ def shortlist(entries, area, browser=False, whole=False):
             continue
         # A line of a page may be called like the button in it. When something else is in it too, the line is not what is meant.
         # The name of a chat is often a link in its line. There the line stays: it says whether it is the open one.
-        if kind in (BUTTON, MENU) and (line := next((r for r in rows[-14:] if r["kind"] in (ROW, CELL) and r["title"] == name and _inside(rect, r["rect"])
-                                                           and any(o is not r and o["title"] != name and _inside(o["rect"], r["rect"]) for o in rows[-14:])), None)):
+        if kind in (BUTTON, MENU) and (
+            line := next(
+                (
+                    r
+                    for r in rows[-14:]
+                    if r["kind"] in (ROW, CELL)
+                    and r["title"] == name
+                    and _inside(rect, r["rect"])
+                    and any(o is not r and o["title"] != name and _inside(o["rect"], r["rect"]) for o in rows[-14:])
+                ),
+                None,
+            )
+        ):
             rows.remove(line)
             if len(called(name)) > 1:
                 e = dict(e, line=True, selected=e.get("selected") or line["selected"])
         # A row reads out everything in it, and a button its own label.
-        if kind not in FIELDS and (around := [r for r in rows[-14:] if name.casefold() in r["title"].casefold() and _inside(rect, r["rect"]) and
-                                              (kind == TEXT or r["title"].casefold() == name.casefold())]):
+        if kind not in FIELDS and (
+            around := [
+                r
+                for r in rows[-14:]
+                if name.casefold() in r["title"].casefold()
+                and _inside(rect, r["rect"])
+                and (kind == TEXT or r["title"].casefold() == name.casefold())
+            ]
+        ):
             for r in around if kind == TEXT else ():
                 if r["kind"] != TEXT and r["title"].startswith(name + " "):
-                    r.setdefault("head", name)      # the first text in it: the name of the person or thing
+                    r.setdefault("head", name)  # the first text in it: the name of the person or thing
             continue
         rows.append(dict(e, title=name, above=rows[-1]["title"] if rows else "", more=[]))
     counted = Counter((r["kind"], r["title"]) for r in rows)
     for r in rows:
-        if r["kind"] in PRESS and r["kind"] not in FIELDS and r["title"] and counted[r["kind"], r["title"]] > 1 and (near := beside(r, rows)):
+        if (
+            r["kind"] in PRESS
+            and r["kind"] not in FIELDS
+            and r["title"]
+            and counted[r["kind"], r["title"]] > 1
+            and (near := beside(r, rows))
+        ):
             r["above"] = r["beside"] = near
     if len(rows) > MOST:
         left = len(rows) - MOST
-        rows = [r for r in rows if r["kind"] in PRESS] + [r for r in rows if r["kind"] not in PRESS][:max(0, MOST - sum(r["kind"] in PRESS for r in rows))]
+        rows = [r for r in rows if r["kind"] in PRESS] + [r for r in rows if r["kind"] not in PRESS][
+            : max(0, MOST - sum(r["kind"] in PRESS for r in rows))
+        ]
         rows = sorted(rows[:MOST], key=lambda r: (r["rect"][1] // 8, r["rect"][0]))
         rows[-1] = dict(rows[-1], left=left)
     return rows
@@ -445,6 +577,7 @@ def together(rows, above):
 def private(row):
     """Whether only the person may fill in this field. One without a name is known by its hint, its name in the code, or the label before it."""
     from .cloud_drive import theirs
+
     if row["title"]:
         return theirs(row["title"])
     return any(theirs(re.sub(r"(?<=[a-z])(?=[A-Z])", " ", str(row.get(key) or ""))) for key in ("help", "id", "above"))
@@ -455,7 +588,19 @@ def public(rows):
     that only the person fills in, and of every field on a page with a password field, it says no more than whether something is in it."""
     from .cloud_drive import HIDDEN, hidden, tells, veiled
     from .uia import ROLES
-    covers = hidden([dict(title=" ".join([r["title"], str(r.get("value") or ""), *r.get("more", ())]).strip(), rect=r["rect"], role=ROLES.get(r["kind"], "AXGroup")) for r in rows if not r.get("sealed")], words=False)
+
+    covers = hidden(
+        [
+            dict(
+                title=" ".join([r["title"], str(r.get("value") or ""), *r.get("more", ())]).strip(),
+                rect=r["rect"],
+                role=ROLES.get(r["kind"], "AXGroup"),
+            )
+            for r in rows
+            if not r.get("sealed")
+        ],
+        words=False,
+    )
 
     def safe(r):
         if r.get("sealed"):
@@ -467,26 +612,42 @@ def public(rows):
             r = dict(r, above=veiled(r["above"]))
         if r["kind"] not in FIELDS:
             return r
-        if covered and r["kind"] == DOC and not (r.get("locked") or private(r)):       # a long text with a password somewhere in it
+        if (
+            covered and r["kind"] == DOC and not (r.get("locked") or private(r))
+        ):  # a long text with a password somewhere in it
             return dict(r, value="\n".join(veiled(line) for line in str(r.get("value") or "").splitlines()))
         return dict(r, value="", filled=bool(r.get("value"))) if covered or r.get("locked") or private(r) else r
+
     return [safe(r) for r in rows]
 
 
 def written(rows):
     """One line for each control: its kind, name, number, content and state."""
     lines, size, twins = [], 0, Counter((r["kind"], r["title"]) for r in rows if r["title"])
-    left = sum(r.get("left", 0) for r in rows)      # what is not in the list
+    left = sum(r.get("left", 0) for r in rows)  # what is not in the list
     for n, r in enumerate(rows, 1):
         kind, states = r["kind"], []
-        title = r["shown"] if "shown" in r else f'{r["head"]} |{r["title"][len(r["head"]):]}' if r.get("head") else r["title"]
+        title = (
+            r["shown"]
+            if "shown" in r
+            else f"{r['head']} |{r['title'][len(r['head']) :]}"
+            if r.get("head")
+            else r["title"]
+        )
         most = 300 if kind == TEXT else 100
-        line = ("password field" if r.get("sealed") else KIND[kind]) + (" " + title[:most] + ("…" if len(title) > most else "") if title else " without a name") + f" #{n}"
+        line = (
+            ("password field" if r.get("sealed") else KIND[kind])
+            + (" " + title[:most] + ("…" if len(title) > most else "") if title else " without a name")
+            + f" #{n}"
+        )
         if r.get("more"):
             line += f" [{', '.join(r['more'])}]"
         elif twins[kind, r["title"]] > 1 and r.get("above"):
             line += f' [{"beside" if r.get("beside") else "after"} "{r["above"][:40]}"]'
-        value, room = "\\n".join(" ".join(part.split()) for part in str(r.get("value") or "").strip().splitlines()), 900 if kind == DOC else 120
+        value, room = (
+            "\\n".join(" ".join(part.split()) for part in str(r.get("value") or "").strip().splitlines()),
+            900 if kind == DOC else 120,
+        )
         if kind in FIELDS and value:
             line += f' = "{value[:room]}{"…" if len(value) > room else ""}"'
         if kind == CHECK or r.get("togglable"):
@@ -516,26 +677,57 @@ def written(rows):
     return "\n".join(lines)
 
 
-SAYS = re.compile(r"\b(?:error|fail\w*|wrong|invalid|required|cannot|can['’]t|could ?n['’]t|unable|denied|not (?:found|allowed|saved|sent|available)|please|must|success\w*|warning|expired)\b", re.I)
+SAYS = re.compile(
+    r"\b(?:error|fail\w*|wrong|invalid|required|cannot|can['’]t|could ?n['’]t|unable|denied|not (?:found|allowed|saved|sent|available)|please|must|success\w*|warning|expired)\b",
+    re.I,
+)
 
 
 def news(old, new):
     """What is different on the screen, in a few words. "" when nothing is."""
-    def state(r): return f'ends with “{" ⏎ ".join(line for line in str(r.get("value") or "").splitlines() if line.strip())[-110:]}”' if r.get("console") else ("filled" if r["filled"] else "empty") if r.get("filled") is not None else f'= "{str(r.get("value"))[:40]}"' if r.get("value") else {0: "off", 1: "on"}.get(r.get("toggle"), "") if r.get("togglable") else "selected" if r["selected"] else ""
-    was, now = ({(KIND[r["kind"]], r.get("shown") or r["title"]): state(r) for r in rows if r["title"]} for rows in (old, new))
+
+    def state(r):
+        return (
+            f"ends with “{' ⏎ '.join(line for line in str(r.get('value') or '').splitlines() if line.strip())[-110:]}”"
+            if r.get("console")
+            else ("filled" if r["filled"] else "empty")
+            if r.get("filled") is not None
+            else f'= "{str(r.get("value"))[:40]}"'
+            if r.get("value")
+            else {0: "off", 1: "on"}.get(r.get("toggle"), "")
+            if r.get("togglable")
+            else "selected"
+            if r["selected"]
+            else ""
+        )
+
+    was, now = (
+        {(KIND[r["kind"]], r.get("shown") or r["title"]): state(r) for r in rows if r["title"]} for rows in (old, new)
+    )
     came, gone = ([k for k in a if k not in b] for a, b in ((now, was), (was, now)))
-    if len(gone) > len(was) * .6 and len(gone) > 3:
+    if len(gone) > len(was) * 0.6 and len(gone) > 3:
         return "another page or view is there now"
-    came.sort(key=lambda k: (not (k[0] == "text" and SAYS.search(k[1])), k[0] != "text"))         # messages first, and what they say about an error before all
-    parts = [("new: ", [f'{kind} "{title[:70]}"' for kind, title in came]), ("gone: ", [f'{kind} "{title[:40]}"' for kind, title in gone]),
-             ("now: ", [f"{k[1][:40]} {now[k] or 'not ' + was[k]}" for k in now if k in was and now[k] != was[k]])]
-    return "; ".join(head + ", ".join(some[:4]) + (f" and {len(some) - 4} more" if len(some) > 4 else "") for head, some in parts if some)
+    came.sort(
+        key=lambda k: (not (k[0] == "text" and SAYS.search(k[1])), k[0] != "text")
+    )  # messages first, and what they say about an error before all
+    parts = [
+        ("new: ", [f'{kind} "{title[:70]}"' for kind, title in came]),
+        ("gone: ", [f'{kind} "{title[:40]}"' for kind, title in gone]),
+        ("now: ", [f"{k[1][:40]} {now[k] or 'not ' + was[k]}" for k in now if k in was and now[k] != was[k]]),
+    ]
+    return "; ".join(
+        head + ", ".join(some[:4]) + (f" and {len(some) - 4} more" if len(some) > 4 else "")
+        for head, some in parts
+        if some
+    )
 
 
 CLOCK = re.compile(r"\d{1,2}[:.]\d\d(?:[:.]\d\d)?(?: ?[ap]\.?m\.?)?", re.I)
 
 
-RUNS = re.compile(rf"-?{CLOCK.pattern}(?:\s*(?:/|of|\||–|-)\s*-?{CLOCK.pattern})?", re.I)        # also “0:04 / 2:15” of a song or a film
+RUNS = re.compile(
+    rf"-?{CLOCK.pattern}(?:\s*(?:/|of|\||–|-)\s*-?{CLOCK.pattern})?", re.I
+)  # also “0:04 / 2:15” of a song or a film
 
 
 def runs(row):
@@ -546,17 +738,38 @@ def runs(row):
 def unclocked(rows):
     """The list without what goes on by itself: clocks, and beside one the slider that shows how far a song is."""
     ticks = any(runs(r) for r in rows)
-    return [dict(r, title="clock") if runs(r) else dict(r, value="") if ticks and r["kind"] == SLIDER else r for r in rows]
+    return [
+        dict(r, title="clock") if runs(r) else dict(r, value="") if ticks and r["kind"] == SLIDER else r for r in rows
+    ]
 
 
 def only_a_clock(old, new):
     """Whether nothing differs but a clock that went on. It says nothing about what a click did."""
-    def clocks(rows): return [(r["title"], r["rect"][:2]) for r in rows if runs(r)]
+
+    def clocks(rows):
+        return [(r["title"], r["rect"][:2]) for r in rows if runs(r)]
+
     was, now = clocks(old), clocks(new)
-    if [at for _, at in was] != [at for _, at in now] or sum(a != b for a, b in zip(was, now)) not in (1, 2):      # a calendar that was scrolled has many
+    if [at for _, at in was] != [at for _, at in now] or sum(a != b for a, b in zip(was, now)) not in (
+        1,
+        2,
+    ):  # a calendar that was scrolled has many
         return False
 
-    def rest(rows): return [(r["kind"], r["title"], r.get("value"), r["selected"], r.get("toggle"), r.get("expanded"), () if runs(r) else r["rect"]) for r in unclocked(rows)]
+    def rest(rows):
+        return [
+            (
+                r["kind"],
+                r["title"],
+                r.get("value"),
+                r["selected"],
+                r.get("toggle"),
+                r.get("expanded"),
+                () if runs(r) else r["rect"],
+            )
+            for r in unclocked(rows)
+        ]
+
     return rest(old) == rest(new)
 
 
@@ -568,18 +781,29 @@ def overtaken(claim, saw, rows):
         came, gone = (re.findall(r'"([^"]+)"', part) for part in (came, gone.partition("; now: ")[0]))
         for old in gone:
             for new in came:
-                if CLOCK.fullmatch(new) or numbers.sub("#", old)[:36] != numbers.sub("#", new)[:len(numbers.sub("#", old))][:36] or not any(r["title"].startswith(new[:60]) for r in rows):
+                if (
+                    CLOCK.fullmatch(new)
+                    or numbers.sub("#", old)[:36] != numbers.sub("#", new)[: len(numbers.sub("#", old))][:36]
+                    or not any(r["title"].startswith(new[:60]) for r in rows)
+                ):
                     continue
-                if any(a != b and a in said and b not in said for a, b in zip(numbers.findall(old), numbers.findall(new))):
+                if any(
+                    a != b and a in said and b not in said for a, b in zip(numbers.findall(old), numbers.findall(new))
+                ):
                     return f'"{old}" has become "{new}"'
     return ""
 
 
 # ---- who gets a message
 
-WRITING = re.compile(r"\b(?:message|reply|comment|chat|write|type|nachricht|antwort\w*|r[ée]pon\w+|mensaje|responder)\b", re.I)
+WRITING = re.compile(
+    r"\b(?:message|reply|comment|chat|write|type|nachricht|antwort\w*|r[ée]pon\w+|mensaje|responder)\b", re.I
+)
 TOWARDS = re.compile(r"(?:message|type|reply|write|chat|nachricht)\b.*?\b(?:to|with|an)\s+(.+)", re.I)
-ONLINE = re.compile(r"(?:online|offline|typing|last|active|away|busy|unread|muted|pinned|you|today|yesterday|now|am|pm|mon|tue|wed|thu|fri|sat|sun)(?:day|sday|nesday|rsday|urday)?", re.I)
+ONLINE = re.compile(
+    r"(?:online|offline|typing|last|active|away|busy|unread|muted|pinned|you|today|yesterday|now|am|pm|mon|tue|wed|thu|fri|sat|sun)(?:day|sday|nesday|rsday|urday)?",
+    re.I,
+)
 
 
 def called(title, head=""):
@@ -601,51 +825,102 @@ def addressed(task, rows, field=None):
     """(how sure, whose chat is open, who is meant). "same": they fit. "other": a longer or shorter name that the task means is in the
     list. "near": the open name goes on after what the task says. "": the open chat does not say a name of the task."""
     from .names import _norm, _sound, joined
+
     first, _, own = task.partition("\nIn the user's own words")
-    texts = [[_sound(w) for w in _norm(re.sub(r'"[^"]*"|“[^”]*”', " ", first)).split()], [_sound(w) for w in _norm(own).split()]]
+    texts = [
+        [_sound(w) for w in _norm(re.sub(r'"[^"]*"|“[^”]*”', " ", first)).split()],
+        [_sound(w) for w in _norm(own).split()],
+    ]
 
     def said(name):
         """How many words of this name the task says, from the first one on."""
         want = [_sound(w) for word in name for w in _norm(word).split()]
-        if len(want) > 1 and any(joined(word, " ".join(name)) >= .86 for word in re.sub(r'"[^"]*"|“[^”]*”', " ", task).split()):
-            return 2                    # heard as one word
+        if len(want) > 1 and any(
+            joined(word, " ".join(name)) >= 0.86 for word in re.sub(r'"[^"]*"|“[^”]*”', " ", task).split()
+        ):
+            return 2  # heard as one word
         for words in texts:
             for size in range(len(want), 0, -1):
-                if any(words[at:at + size] == want[:size] for at in range(len(words) - size + 1)) and (size > 1 or len(name[0]) > 2 and re.search(rf"(?<!^)\b{re.escape(name[0][0])}", first)):
+                if any(words[at : at + size] == want[:size] for at in range(len(words) - size + 1)) and (
+                    size > 1 or len(name[0]) > 2 and re.search(rf"(?<!^)\b{re.escape(name[0][0])}", first)
+                ):
                     return size
         return 0
+
     lists = (ROW, CELL, TREE, OPTION)
-    people = [(said(name), len(name), name) for r in rows if (r["kind"] in lists or r.get("line")) and (name := called(r["title"], r.get("head")))]
+    people = [
+        (said(name), len(name), name)
+        for r in rows
+        if (r["kind"] in lists or r.get("line")) and (name := called(r["title"], r.get("head")))
+    ]
     top = []
     if field:
         if towards := TOWARDS.search(field["title"]):
             top = [called(towards[1])]
         x, y, w, _ = field["rect"]
-        top += [[] if re.search(r",\s*(?!%s)[A-Z]" % ONLINE.pattern, r["title"]) else called(r["title"]) for r in sorted(rows, key=lambda r: r["rect"][1])
-                if r["kind"] not in (*lists, *FIELDS, TAB, LIST, TABLE) and r["title"] and r["rect"][1] < y and x - 40 <= r["rect"][0] + r["rect"][2] // 2 <= x + w + 40][:3]
-    open_ = next((name for name in top if name and said(name)), None) or next((name for r in rows if (r["kind"] in lists or r.get("line")) and r["selected"] and (name := called(r["title"], r.get("head"))) and said(name)), None)
+        top += [
+            [] if re.search(r",\s*(?!%s)[A-Z]" % ONLINE.pattern, r["title"]) else called(r["title"])
+            for r in sorted(rows, key=lambda r: r["rect"][1])
+            if r["kind"] not in (*lists, *FIELDS, TAB, LIST, TABLE)
+            and r["title"]
+            and r["rect"][1] < y
+            and x - 40 <= r["rect"][0] + r["rect"][2] // 2 <= x + w + 40
+        ][:3]
+    open_ = next((name for name in top if name and said(name)), None) or next(
+        (
+            name
+            for r in rows
+            if (r["kind"] in lists or r.get("line"))
+            and r["selected"]
+            and (name := called(r["title"], r.get("head")))
+            and said(name)
+        ),
+        None,
+    )
     if not open_:
         best = max(people, key=lambda p: (p[0], -p[1]), default=(0, 0, []))
-        return "", "", " ".join(best[2][:best[0]]) if best[0] > 1 or best[0] and best[0] == best[1] else ""
+        return "", "", " ".join(best[2][: best[0]]) if best[0] > 1 or best[0] and best[0] == best[1] else ""
     size, plain = said(open_), [_sound(_norm(w)) for w in open_]
-    alike = [(n, whole, name) for n, whole, name in people if n >= size and [_sound(_norm(w)) for w in name[:size]] == plain[:size]]
-    if longer := next((name[:n] for n, _, name in alike if n > size), None) or size < len(open_) and next((name for n, whole, name in alike if whole == size), None):
+    alike = [
+        (n, whole, name)
+        for n, whole, name in people
+        if n >= size and [_sound(_norm(w)) for w in name[:size]] == plain[:size]
+    ]
+    if (
+        longer := next((name[:n] for n, _, name in alike if n > size), None)
+        or size < len(open_)
+        and next((name for n, whole, name in alike if whole == size), None)
+    ):
         return "other", " ".join(open_), " ".join(longer)
     return "near" if 1 < size < len(open_) else "same", " ".join(open_), " ".join(open_[:size])
 
 
 LINKING = ("from", "at", "in", "called", "named")
-TO_WHOM = re.compile(r"\b(?:chat|conversation|message|tell|text|write|call|send|reply|ask|inform|ping|let|share|forward|remind|answer|invite|thank)\b", re.I)
+TO_WHOM = re.compile(
+    r"\b(?:chat|conversation|message|tell|text|write|call|send|reply|ask|inform|ping|let|share|forward|remind|answer|invite|thank)\b",
+    re.I,
+)
 MAILS = re.compile(r"\b(?:e-?)?mails?\s+(?:from|by|of|about)\b", re.I)
 
 
 def rivals(task, row, rows):
     """The names of all who are meant as much as this one: the task says “Asha”, and there are Asha Rao and Asha Rao Work. [] when it is clear."""
     from .names import _norm, _sound
-    def line(r): return r["kind"] in (ROW, CELL, TREE, OPTION) or r.get("line")
-    def heard(words): return [_sound(w) for word in words for w in _norm(word).split()]
+
+    def line(r):
+        return r["kind"] in (ROW, CELL, TREE, OPTION) or r.get("line")
+
+    def heard(words):
+        return [_sound(w) for word in words for w in _norm(word).split()]
+
     mine = called(row["title"], row.get("head"))
-    if not line(row) or len(mine) < 2 or mine[0].casefold() in ("new", "all") or not TO_WHOM.search(task) or MAILS.search(task):
+    if (
+        not line(row)
+        or len(mine) < 2
+        or mine[0].casefold() in ("new", "all")
+        or not TO_WHOM.search(task)
+        or MAILS.search(task)
+    ):
         return []
     words = heard(task.split())
 
@@ -653,18 +928,29 @@ def rivals(task, row, rows):
         """How many words of the name the task says, and whether it tells it apart: “Asha from work”."""
         for n in range(len(name), 0, -1):
             for at in range(len(words) - n + 1):
-                if words[at:at + n] == name[:n]:
+                if words[at : at + n] == name[:n]:
                     after = at + n
                     while after < len(words) and after < at + n + 2 and words[after] in LINKING:
                         after += 1
-                    if after > at + n and words[after:after + 1] and words[after] in name[n:]:
+                    if after > at + n and words[after : after + 1] and words[after] in name[n:]:
                         return n, True
-        return next((n for n in range(len(name), 0, -1) if any(words[at:at + n] == name[:n] for at in range(len(words)))), 0), False
+        return next(
+            (n for n in range(len(name), 0, -1) if any(words[at : at + n] == name[:n] for at in range(len(words)))), 0
+        ), False
+
     plain = heard(mine)
     size, apart = said(plain)
-    if not size and (last := next((w for w in plain[1:] if len(w) > 2 and w in words), "")):       # “Rao's chat”
-        same = {" ".join(key): name for r in rows if line(r) and (name := called(r["title"], r.get("head"))) and last in (key := heard(name))[1:]}
-        return [" ".join(name) for name in same.values()] if len(same) > 1 and not any(key.split()[0] in words for key in same) else []
+    if not size and (last := next((w for w in plain[1:] if len(w) > 2 and w in words), "")):  # “Rao's chat”
+        same = {
+            " ".join(key): name
+            for r in rows
+            if line(r) and (name := called(r["title"], r.get("head"))) and last in (key := heard(name))[1:]
+        }
+        return (
+            [" ".join(name) for name in same.values()]
+            if len(same) > 1 and not any(key.split()[0] in words for key in same)
+            else []
+        )
     if not size or size == len(plain) or len(plain[0]) < 3 or apart:
         return []
     others = {}
@@ -674,29 +960,39 @@ def rivals(task, row, rows):
         if key[:size] == plain[:size] and key != plain:
             longer, apart = said(key)
             if longer > size or apart:
-                return []           # that one is told apart, so the model has read more than this does
+                return []  # that one is told apart, so the model has read more than this does
             others[" ".join(key)] = " ".join(name)
     return [" ".join(mine), *others.values()] if others else []
 
 
-NOTHING = re.compile(r": (?:refused|not done|nothing\b|that did not|this is the end|it does not show|you had no)|not there any more|had come up$")
+NOTHING = re.compile(
+    r": (?:refused|not done|nothing\b|that did not|this is the end|it does not show|you had no)|not there any more|had come up$"
+)
 
 
 def brief(story, last=20, first=20):
     """The latest lines, and of the older ones what worked. Once “Add to cart” had dropped out, and the person heard that nothing was in the cart."""
     old, new = list(story[:-last]), list(story[-last:])
-    old = [line for n, line in enumerate(old) if line not in old[n + 1:] and line not in new and not NOTHING.search(line)]
+    old = [
+        line for n, line in enumerate(old) if line not in old[n + 1 :] and line not in new and not NOTHING.search(line)
+    ]
     return old[-first:] + new
 
 
-RECIPIENT = re.compile(r"\b(?:[Tt]o|[Tt]ell|[Mm]essage|[Tt]ext|[Aa]sk|[Ii]nform|[Rr]emind|[Aa]nswer)\s+((?:[A-Z][\w'’-]*)(?:\s+[A-Z][\w'’-]*)*)")
-NOBODY = re.compile(r"(?:I|Chrome|Edge|Firefox|Google|YouTube|Microsoft|WhatsApp|Teams|Telegram|Signal|Slack|Discord|Messenger|Outlook|Gmail|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b")
+RECIPIENT = re.compile(
+    r"\b(?:[Tt]o|[Tt]ell|[Mm]essage|[Tt]ext|[Aa]sk|[Ii]nform|[Rr]emind|[Aa]nswer)\s+((?:[A-Z][\w'’-]*)(?:\s+[A-Z][\w'’-]*)*)"
+)
+NOBODY = re.compile(
+    r"(?:I|Chrome|Edge|Firefox|Google|YouTube|Microsoft|WhatsApp|Teams|Telegram|Signal|Slack|Discord|Messenger|Outlook|Gmail|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b"
+)
 
 
 def recipient(task):
     """Whom the task writes to, by its words alone. The list may have that name in another spelling."""
     text = re.sub(r'"[^"]*"|“[^”]*”', " ", task.partition("\nIn the user's own words")[0])
-    text = re.split(r"\bthat\b(?!\s+(?:[a-z][\w'’-]*\s+)?to\b)", text)[0]        # “that I spoke to Tom” is not to Tom, “that photo to Tom” is
+    text = re.split(r"\bthat\b(?!\s+(?:[a-z][\w'’-]*\s+)?to\b)", text)[
+        0
+    ]  # “that I spoke to Tom” is not to Tom, “that photo to Tom” is
     return next((name[1] for name in RECIPIENT.finditer(text) if not NOBODY.match(name[1])), "")
 
 
@@ -704,16 +1000,35 @@ def fits(name, head):
     """Whether these can be the same name, one of them misheard: NOR and Noor, Ashurao and Asha Rao."""
     from difflib import SequenceMatcher
     from .names import _norm, _sound, joined
+
     said, there = ([_sound(w) for w in _norm(text).split()] for text in (name, head))
-    return any(SequenceMatcher(None, a, b, autojunk=False).ratio() >= .6 for a in said for b in there) or joined(name, head) >= .7
+    return (
+        any(SequenceMatcher(None, a, b, autojunk=False).ratio() >= 0.6 for a in said for b in there)
+        or joined(name, head) >= 0.7
+    )
 
 
 def heading(rows, field):
     """The name above a message box, for a chat that no name of the task fits."""
     x, y, w, _ = field["rect"]
     # Some apps make the name a button. It counts when the list has a line with that name.
-    people = {" ".join(called(r["title"], r.get("head"))) for r in rows if r["kind"] in (ROW, CELL, TREE, OPTION) or r.get("line")} - {""}
-    near = [r for r in rows if (r["kind"] == TEXT and not NOBODY.match(r["title"]) or r["kind"] in (BUTTON, HEAD, LINK) and " ".join(called(r["title"])) in people) and r["rect"][1] < y and x - 40 <= r["rect"][0] + r["rect"][2] // 2 <= x + w + 40]
+    people = {
+        " ".join(called(r["title"], r.get("head")))
+        for r in rows
+        if r["kind"] in (ROW, CELL, TREE, OPTION) or r.get("line")
+    } - {""}
+    near = [
+        r
+        for r in rows
+        if (
+            r["kind"] == TEXT
+            and not NOBODY.match(r["title"])
+            or r["kind"] in (BUTTON, HEAD, LINK)
+            and " ".join(called(r["title"])) in people
+        )
+        and r["rect"][1] < y
+        and x - 40 <= r["rect"][0] + r["rect"][2] // 2 <= x + w + 40
+    ]
     first = min(near, key=lambda r: r["rect"][1], default=None)
     return " ".join(called(first["title"])) if first else ""
 
@@ -721,11 +1036,35 @@ def heading(rows, field):
 def _bones(word):
     """The consonants of a word as they sound: “Sev” and “Save” have the same."""
     from .names import _sound
-    return re.sub(r"(.)\1+", r"\1", re.sub(r"[aeiouyhw]", "", _sound(word.casefold())).translate(str.maketrans("dbgzvj", "tpksfs")))
+
+    return re.sub(
+        r"(.)\1+",
+        r"\1",
+        re.sub(r"[aeiouyhw]", "", _sound(word.casefold())).translate(str.maketrans("dbgzvj", "tpksfs")),
+    )
 
 
-_NTH = {word: n for n, words in enumerate(("first 1st முதல்", "second 2nd ரெண்டாவது இரண்டாவது", "third 3rd மூணாவது மூன்றாவது", "fourth 4th நாலாவது நான்காவது", "fifth 5th அஞ்சாவது ஐந்தாவது", "sixth 6th", "seventh 7th", "eighth 8th"), 1) for word in words.split()}
-_LINES = re.compile(rf"({'|'.join(_NTH)})\s+(?:\S+\s+)?(?:chats?|charts?|groups?|messages?|mails?|e-?mails?|files?|folders?|items?|rows?|lines?|songs?|results?|entr(?:y|ies)|contacts?|conversations?)\b", re.I)
+_NTH = {
+    word: n
+    for n, words in enumerate(
+        (
+            "first 1st முதல்",
+            "second 2nd ரெண்டாவது இரண்டாவது",
+            "third 3rd மூணாவது மூன்றாவது",
+            "fourth 4th நாலாவது நான்காவது",
+            "fifth 5th அஞ்சாவது ஐந்தாவது",
+            "sixth 6th",
+            "seventh 7th",
+            "eighth 8th",
+        ),
+        1,
+    )
+    for word in words.split()
+}
+_LINES = re.compile(
+    rf"({'|'.join(_NTH)})\s+(?:\S+\s+)?(?:chats?|charts?|groups?|messages?|mails?|e-?mails?|files?|folders?|items?|rows?|lines?|songs?|results?|entr(?:y|ies)|contacts?|conversations?)\b",
+    re.I,
+)
 
 
 def nth(said, rows):
@@ -733,32 +1072,78 @@ def nth(said, rows):
     if not (m := _LINES.search(said)):
         return ""
     lines = [(n, r) for n, r in enumerate(rows, 1) if r["kind"] in (ROW, TREE) and r["title"]]
-    lists = Counter((r["rect"][0] // 12, r["rect"][2] // 24) for _, r in lines)          # lines of one list stand below each other and are equally wide
+    lists = Counter(
+        (r["rect"][0] // 12, r["rect"][2] // 24) for _, r in lines
+    )  # lines of one list stand below each other and are equally wide
     (key, many), *more = lists.most_common(2) or [((0, 0), 0)]
     if many < 3 or more and more[0][1] * 2 > many:
         return ""
-    some = sorted(((n, r) for n, r in lines if (r["rect"][0] // 12, r["rect"][2] // 24) == key), key=lambda one: one[1]["rect"][1])
+    some = sorted(
+        ((n, r) for n, r in lines if (r["rect"][0] // 12, r["rect"][2] // 24) == key), key=lambda one: one[1]["rect"][1]
+    )
     want = _NTH[m[1].casefold()]
-    return f'the {m[1]} line of the list is "{(some[want - 1][1].get("head") or some[want - 1][1]["title"])[:60]}" #{some[want - 1][0]}' if want <= len(some) else ""
+    return (
+        f'the {m[1]} line of the list is "{(some[want - 1][1].get("head") or some[want - 1][1]["title"])[:60]}" #{some[want - 1][0]}'
+        if want <= len(some)
+        else ""
+    )
 
 
 # Everyday words of a screen that the ear mixes up. Only a hint, and only when the word itself is nowhere to be seen
-_SLIPS = {"chart": "chat", "charts": "chats", "test": "tab", "tests": "tabs", "tap": "tab", "taps": "tabs", "roll": "scroll", "sheet": "chat", "pass": "pause", "cable": "table", "male": "mail", "whats up": "WhatsApp", "cloud": "Claude", "clouds": "Claude"}
+_SLIPS = {
+    "chart": "chat",
+    "charts": "chats",
+    "test": "tab",
+    "tests": "tabs",
+    "tap": "tab",
+    "taps": "tabs",
+    "roll": "scroll",
+    "sheet": "chat",
+    "pass": "pause",
+    "cable": "table",
+    "male": "mail",
+    "whats up": "WhatsApp",
+    "cloud": "Claude",
+    "clouds": "Claude",
+}
 
 
 def misheard(task, rows):
     """Names in the task that are not on the screen as they were written down, but sound like one that is."""
     from .names import alike, joined, sounds_like
+
     there = " ".join(r["title"] for r in rows).casefold()
-    hints, last = [], re.findall(r'(?m)^(?:Then the user said|The user answered): *"?(.+?)"?$', task) or [task.partition("\n")[0]]
+    hints, last = (
+        [],
+        re.findall(r'(?m)^(?:Then the user said|The user answered): *"?(.+?)"?$', task) or [task.partition("\n")[0]],
+    )
     for word, meant_ in _SLIPS.items():
-        if re.search(rf"\b{word}\b", last[-1], re.I) and not re.search(rf"\b{word}\b", there) and (meant_ != "Claude" or re.search(r"cloud (?:code|port|desktop|app|-|க்கு|கொடு)", last[-1], re.I)):
+        if (
+            re.search(rf"\b{word}\b", last[-1], re.I)
+            and not re.search(rf"\b{word}\b", there)
+            and (meant_ != "Claude" or re.search(r"cloud (?:code|port|desktop|app|-|க்கு|கொடு)", last[-1], re.I))
+        ):
             hints.append(f'"{word}" is probably "{meant_}"')
     if one := nth(last[-1], rows):
         hints.append(one)
-    if len(alone := re.findall(r"[^\W\d_][\w'’-]*", last[-1])) == 1 and len(alone[0]) > 2 and alone[0].casefold() not in there:         # “Sev”, with a button “Save” there
-        near = {r["title"].casefold(): (n, r["title"]) for n, r in enumerate(rows, 1) if r["kind"] in PRESS and len(r["title"]) > 2 and " " not in r["title"].strip()
-                and abs(len(r["title"].strip()) - len(alone[0])) < 3 and (sounds_like(alone[0], r["title"]) or len(_bones(alone[0])) > 1 and _bones(alone[0]) == _bones(r["title"]))}
+    if (
+        len(alone := re.findall(r"[^\W\d_][\w'’-]*", last[-1])) == 1
+        and len(alone[0]) > 2
+        and alone[0].casefold() not in there
+    ):  # “Sev”, with a button “Save” there
+        near = {
+            r["title"].casefold(): (n, r["title"])
+            for n, r in enumerate(rows, 1)
+            if r["kind"] in PRESS
+            and len(r["title"]) > 2
+            and " " not in r["title"].strip()
+            and abs(len(r["title"].strip()) - len(alone[0])) < 3
+            and (
+                sounds_like(alone[0], r["title"])
+                or len(_bones(alone[0])) > 1
+                and _bones(alone[0]) == _bones(r["title"])
+            )
+        }
         if len(near) == 1:
             n, title = next(iter(near.values()))
             hints.append(f'"{alone[0]}" is probably "{title}" #{n}')
@@ -768,27 +1153,45 @@ def misheard(task, rows):
         for a, b in parts:
             said = " ".join(words[a:b])
             if b - a == 1 and (len(said) < 4 or run.start() == 0 and a == 0):
-                continue        # the first word of the task is its verb
+                continue  # the first word of the task is its verb
             if said.casefold() in there:
                 break
             near = []
             for n, r in enumerate(rows, 1):
-                name = " ".join(r["title"].split()[:b - a + (joined(said, r["title"], True) >= .86)])
+                name = " ".join(r["title"].split()[: b - a + (joined(said, r["title"], True) >= 0.86)])
                 score = 1 if sounds_like(said, r["title"]) else alike(said, r["title"], True)
-                if score >= .86 and name:
-                    more = r["title"][len(name):].lstrip()[:1].isalpha()
+                if score >= 0.86 and name:
+                    more = r["title"][len(name) :].lstrip()[:1].isalpha()
                     near.append((score, r["kind"] in PRESS, not more, -n, name))
             if near:
                 best = max(near)
-                if all(x[4].casefold() == best[4].casefold() for x in near if x[0] >= best[0] - .02):      # never between two people
+                if all(
+                    x[4].casefold() == best[4].casefold() for x in near if x[0] >= best[0] - 0.02
+                ):  # never between two people
                     hints.append(f'"{said}" is probably "{best[4]}" #{-best[3]}')
                 break
     return hints
 
 
-def question(task, app, rows, story, others, kept=(), *, title="", tips="", before=None, seen=(), claim="", hint="", picture=False):
+def question(
+    task,
+    app,
+    rows,
+    story,
+    others,
+    kept=(),
+    *,
+    title="",
+    tips="",
+    before=None,
+    seen=(),
+    claim="",
+    hint="",
+    picture=False,
+):
     """Everything the model is told for one answer."""
     from .cloud_drive import safe_context
+
     rows = public(rows)
     parts = [f"Task: {task}", f"In front: {app}" + (f', window "{title[:100]}"' if title else "")]
     if others:
@@ -809,22 +1212,73 @@ def question(task, app, rows, story, others, kept=(), *, title="", tips="", befo
         parts += [f"Seen before in {name}:\n{text}" for name, text in seen] + ["On the screen now:"]
     if hints := misheard(task, rows):
         parts.append("Names: " + ", ".join(hints))
-    parts.append(written(rows) if rows else "Nothing on this window has a name." + ("" if picture else " Reply look to get a picture."))
+    parts.append(
+        written(rows)
+        if rows
+        else "Nothing on this window has a name." + ("" if picture else " Reply look to get a picture.")
+    )
     if picture:
         parts.append("The picture shows this window.")
     return parts[0] + "\n" + safe_context("\n".join(parts[1:]))
 
 
-UNSEEN = ("You get no picture this time, because the list says a lot already. Must you see the window to be sure: colours, places, what a photo, a film or a game shows, how something looks? "
-          "Then reply only: look")
+UNSEEN = (
+    "You get no picture this time, because the list says a lot already. Must you see the window to be sure: colours, places, what a photo, a film or a game shows, how something looks? "
+    "Then reply only: look"
+)
 
 
-def sight(task, app, rows, story, others, kept=(), *, title="", context="", playing="", tips="", before=None, hint="", size=None, why="", drawn=(), screen="", spared=False, small=()):
+def sight(
+    task,
+    app,
+    rows,
+    story,
+    others,
+    kept=(),
+    *,
+    title="",
+    context="",
+    playing="",
+    tips="",
+    before=None,
+    hint="",
+    size=None,
+    why="",
+    drawn=(),
+    screen="",
+    spared=False,
+    small=(),
+):
     """Everything the model is told when it sees the screen itself: the user's words first, then how things are.
     `size`: of the picture that comes with it. `spared`: it could have one, and gets it when it asks. `why`: what is in front may neither be
     seen nor used. `drawn`: what is written and drawn over the apps. `screen`: how far that can go."""
-    return head_of(task) + "\n" + "\n".join(text for _, text in told(task, app, rows, story, others, kept, title=title, context=context, playing=playing, tips=tips, before=before, hint=hint, size=size,
-                                                                        why=why, drawn=drawn, screen=screen, spared=spared, small=small))
+    return (
+        head_of(task)
+        + "\n"
+        + "\n".join(
+            text
+            for _, text in told(
+                task,
+                app,
+                rows,
+                story,
+                others,
+                kept,
+                title=title,
+                context=context,
+                playing=playing,
+                tips=tips,
+                before=before,
+                hint=hint,
+                size=size,
+                why=why,
+                drawn=drawn,
+                screen=screen,
+                spared=spared,
+                small=small,
+            )
+        )
+    )
 
 
 def head_of(task):
@@ -832,32 +1286,78 @@ def head_of(task):
     return f'The user says: "{said}"' + ("\n" + more if more else "")
 
 
-_WISHES = re.compile(r"\b(?:open|close|click|go|scroll|search|find|play|pause|type|write|send|reply|message|switch|press|copy|paste|delete|mute|volume|what|who|how|when|where|why|which|can you|could you|please|i want|i need|chat|tab|page|window)\b", re.I)
+_WISHES = re.compile(
+    r"\b(?:open|close|click|go|scroll|search|find|play|pause|type|write|send|reply|message|switch|press|copy|paste|delete|mute|volume|what|who|how|when|where|why|which|can you|could you|please|i want|i need|chat|tab|page|window)\b",
+    re.I,
+)
 
 
-_SOUND = re.compile(r"\b(?:music|songs?|videos?|sound|volume|play\w*|paus\w*|pass|resume|continue|stop|next|previous|again|track|listen\w*|artist|singer|lyrics)\b|பாட்டு|பாட்ட|गाना|गाने|పాట|ಹಾಡು|പാട്ട്", re.I)
+_SOUND = re.compile(
+    r"\b(?:music|songs?|videos?|sound|volume|play\w*|paus\w*|pass|resume|continue|stop|next|previous|again|track|listen\w*|artist|singer|lyrics)\b|பாட்டு|பாட்ட|गाना|गाने|పాట|ಹಾಡು|പാട്ട്",
+    re.I,
+)
 
 
 def sings(task):
     """Whether what was said last can be a line of a song: many words, and nothing in them that is a wish. A short word is always meant for somebody."""
-    last = (re.findall(r'(?m)^(?:Then the user said|The user answered): *"?(.+?)"?$', task) or [task.partition("\n")[0]])[-1]
+    last = (
+        re.findall(r'(?m)^(?:Then the user said|The user answered): *"?(.+?)"?$', task) or [task.partition("\n")[0]]
+    )[-1]
     return len(last.split()) > 5 and not _WISHES.search(last) and not tongues.WANTS.search(last)
 
 
-def told(task, app, rows, story, others, kept=(), *, title="", context="", playing="", tips="", before=None, hint="", size=None, why="", drawn=(), screen="", spared=False, small=()):
+def told(
+    task,
+    app,
+    rows,
+    story,
+    others,
+    kept=(),
+    *,
+    title="",
+    context="",
+    playing="",
+    tips="",
+    before=None,
+    hint="",
+    size=None,
+    why="",
+    drawn=(),
+    screen="",
+    spared=False,
+    small=(),
+):
     """[(where it belongs, text)]: "context" is about the user and the day, "story" is what was done, and "screen" is over once a newer one is there."""
     from .cloud_drive import safe_context
+
     rows, parts = public(rows), []
 
-    def put(where, text): parts.append((where, safe_context(text)))
+    def put(where, text):
+        parts.append((where, safe_context(text)))
+
     if context:
         put("context", context)
-    put("screen", f"In front: nothing that you may see or use, because {why}. Only open, search, note, write, draw, say, ask, allow, volume, media, done, more and none work from here. You do not know what stands there: when they mean something in it, say so, and never make it up" if why else
-        f"In front: {app}" + (f', window "{title[:120]}"' if title else ""))
+    put(
+        "screen",
+        f"In front: nothing that you may see or use, because {why}. Only open, search, note, write, draw, say, ask, allow, volume, media, done, more and none work from here. You do not know what stands there: when they mean something in it, say so, and never make it up"
+        if why
+        else f"In front: {app}" + (f', window "{title[:120]}"' if title else ""),
+    )
     if others:
         put("screen", "Also open: " + ", ".join(others))
-    if playing and ("is playing" in playing or _SOUND.search(task.rpartition("\n")[2])):       # what is paused says nothing, unless they speak of it
-        put("screen", "Sound: " + playing + (". What you were told now may be lines of that song, or sung along with it. If it is, write none" if "is playing" in playing and sings(task) else ""))
+    if playing and (
+        "is playing" in playing or _SOUND.search(task.rpartition("\n")[2])
+    ):  # what is paused says nothing, unless they speak of it
+        put(
+            "screen",
+            "Sound: "
+            + playing
+            + (
+                ". What you were told now may be lines of that song, or sung along with it. If it is, write none"
+                if "is playing" in playing and sings(task)
+                else ""
+            ),
+        )
     if story:
         put("story", "Done so far:\n" + "\n".join("- " + line for line in brief(story)))
     if kept:
@@ -871,8 +1371,20 @@ def told(task, app, rows, story, others, kept=(), *, title="", context="", playi
     if hints := misheard(task, rows):
         put("screen", "Names: " + ", ".join(hints))
     if not why:
-        put("screen", written(rows) if rows else "Nothing on this window has a name." + (" Use places in the picture." if size else ""))
-        put("screen", f"The picture shows this window, {size[0]} x {size[1]} pixels." if size else UNSEEN if spared else "There is no picture of this window this time.")
+        put(
+            "screen",
+            written(rows)
+            if rows
+            else "Nothing on this window has a name." + (" Use places in the picture." if size else ""),
+        )
+        put(
+            "screen",
+            f"The picture shows this window, {size[0]} x {size[1]} pixels."
+            if size
+            else UNSEEN
+            if spared
+            else "There is no picture of this window this time.",
+        )
     if screen:
         put("screen", screen)
     if small:
@@ -884,7 +1396,10 @@ def told(task, app, rows, story, others, kept=(), *, title="", context="", playi
 
 def again(old, now):
     """The same control in a newer list. None when it is gone or cannot be told from others like it."""
-    def far(r): return max(abs(p - q) for p, q in zip(r["rect"][:2], old["rect"][:2]))
+
+    def far(r):
+        return max(abs(p - q) for p, q in zip(r["rect"][:2], old["rect"][:2]))
+
     same = [r for r in now if r["kind"] == old["kind"] and r["title"] == old["title"]]
     if len(same) > 1 and old.get("above"):
         same = [r for r in same if r.get("above") == old["above"]] or same
@@ -896,16 +1411,17 @@ def again(old, now):
 
 # ---- the answer
 
+
 @dataclass
 class Order:
     verb: str
     n: int = 0
     text: str = ""
     name: str = ""
-    at: tuple = None            # a place in the picture
-    to: "Order" = None          # where something is dragged to
-    look: dict = None           # of something drawn: size, color, width, radius, filled, capsule
-    points: list = None         # of a drawn line
+    at: tuple = None  # a place in the picture
+    to: "Order" = None  # where something is dragged to
+    look: dict = None  # of something drawn: size, color, width, radius, filled, capsule
+    points: list = None  # of a drawn line
 
 
 SOUND = re.compile(r"(?:volume\s*:?\s*(up|down|mute|unmute|\d{1,3})\s*%?|(mute|unmute))[.]?", re.I)
@@ -915,11 +1431,17 @@ _N = r"-?\d+(?:\.\d+)?"
 _AT = rf"\(?\s*({_N})\s*,\s*({_N})\s*\)?"
 _INKS = "red|green|blue|yellow|orange|purple|pink|white|black|gr[ae]y|cyan|teal|brown|gold|silver|navy|lime|turquoise|violet|magenta|beige"
 _WRITE = re.compile(rf"write(?:\s+(?!at\b)([\w-]{{1,40}}))?(?:\s+at\s+{_AT})?\s*([^:]{{0,160}}?)\s*:\s*(.*)", re.I)
-_DRAW = re.compile(r"draw(?:\s+(?!(?:line|arrow|circle|box)\b)([\w-]{1,40}))?([^:]{0,120}?)\s+(line|arrow|circle|box|rectangle)\b\s*([^:]{0,160}?)\s*:\s*(.+)", re.I)
+_DRAW = re.compile(
+    r"draw(?:\s+(?!(?:line|arrow|circle|box)\b)([\w-]{1,40}))?([^:]{0,120}?)\s+(line|arrow|circle|box|rectangle)\b\s*([^:]{0,160}?)\s*:\s*(.+)",
+    re.I,
+)
 
 
-_ITS = re.compile(r"#(\d{1,4})\b")           # a control of the list, in place of X,Y
-_MARKS = re.compile(r"draw(?:\s+(?!(?:line|arrow|circle|box|rectangle)\b)([\w-]{1,40}))?\s+(line|arrow|circle|box|rectangle)\b([^:#]*)(?:#(\d{1,4}))[^:]*", re.I)
+_ITS = re.compile(r"#(\d{1,4})\b")  # a control of the list, in place of X,Y
+_MARKS = re.compile(
+    r"draw(?:\s+(?!(?:line|arrow|circle|box|rectangle)\b)([\w-]{1,40}))?\s+(line|arrow|circle|box|rectangle)\b([^:#]*)(?:#(\d{1,4}))[^:]*",
+    re.I,
+)
 
 
 def places(text):
@@ -956,8 +1478,20 @@ def look(words):
             found[key] = not m[1]
     if re.search(r"\b(?:normal|regular)\b", words, re.I):
         found.update(bold=False, italic=False, font="")
-    if m := re.search(r"\bfont\s*[:=]?\s*([A-Za-z][A-Za-z ]{2,30}?)\s*(?=,|$|\b(?:size|colou?r|bold|italic|capsule|plain)\b)", words, re.I):
-        if len(m[1].strip()) > 2 and m[1].strip().lower() not in ("bold", "italic", "normal", "regular", "size", "color", "colour"):
+    if m := re.search(
+        r"\bfont\s*[:=]?\s*([A-Za-z][A-Za-z ]{2,30}?)\s*(?=,|$|\b(?:size|colou?r|bold|italic|capsule|plain)\b)",
+        words,
+        re.I,
+    ):
+        if len(m[1].strip()) > 2 and m[1].strip().lower() not in (
+            "bold",
+            "italic",
+            "normal",
+            "regular",
+            "size",
+            "color",
+            "colour",
+        ):
             found["font"] = m[1].strip()
     return found
 
@@ -966,11 +1500,26 @@ def drawing(plain):
     """An order to write or draw on the screen itself, or None."""
     if m := _WRITE.fullmatch(plain):
         its = _ITS.search(m[4]) if not m[2] else None
-        return Order("write", int(its[1]) if its else 0, _text(m[5]), m[1] or "", at=(float(m[2]), float(m[3])) if m[2] else None, look=look(m[4]))
+        return Order(
+            "write",
+            int(its[1]) if its else 0,
+            _text(m[5]),
+            m[1] or "",
+            at=(float(m[2]), float(m[3])) if m[2] else None,
+            look=look(m[4]),
+        )
     if m := _DRAW.fullmatch(plain):
         kind, found = m[3].lower().replace("rectangle", "box"), places(m[5])
-        if (its := _ITS.search(m[5]) or _ITS.search(m[4])) and len(found) < 2:           # “draw box1 box: #34”: around that control, wherever it is
-            return Order("draw", int(its[1]), name=m[1] or "", look=dict(look(f"{m[2]} {m[4]} {re.sub(_AT, ' ', m[5])}"), kind=kind), points=found or None)
+        if (its := _ITS.search(m[5]) or _ITS.search(m[4])) and len(
+            found
+        ) < 2:  # “draw box1 box: #34”: around that control, wherever it is
+            return Order(
+                "draw",
+                int(its[1]),
+                name=m[1] or "",
+                look=dict(look(f"{m[2]} {m[4]} {re.sub(_AT, ' ', m[5])}"), kind=kind),
+                points=found or None,
+            )
         if not found:
             return None
         shape = dict(look(f"{m[2]} {m[4]} {re.sub(_AT, ' ', m[5])}"), kind=kind)
@@ -980,10 +1529,14 @@ def drawing(plain):
             (a, b), (c, d) = found[0], found[1] if len(found) > 1 else found[0]
             if len(found) < 2:
                 return None
-            return Order("draw", name=m[1] or "", look=dict(shape, w=abs(c - a), h=abs(d - b)), at=((a + c) / 2, (b + d) / 2))
+            return Order(
+                "draw", name=m[1] or "", look=dict(shape, w=abs(c - a), h=abs(d - b)), at=((a + c) / 2, (b + d) / 2)
+            )
         return Order("draw", name=m[1] or "", look=dict(shape, radius=shape.get("radius") or 30.0), at=found[0])
     if m := _MARKS.fullmatch(plain):
-        return Order("draw", int(m[4]), name=m[1] or "", look=dict(look(m[3]), kind=m[2].lower().replace("rectangle", "box")))
+        return Order(
+            "draw", int(m[4]), name=m[1] or "", look=dict(look(m[3]), kind=m[2].lower().replace("rectangle", "box"))
+        )
     if m := re.fullmatch(r"change\s+([\w-]{1,40})\s*[:=]?\s*(.+)", plain, re.I):
         found = places(m[2])
         return Order("change", name=m[1], at=found[0] if found else None, look=look(re.sub(_AT, " ", m[2])))
@@ -1008,7 +1561,7 @@ def parse(reply, see=False):
     """The model's lines as orders. Everything that is not one of the known forms is dropped. `see`: also those of SEE."""
     out, program = [], None
     for line in re.sub(r"(?m)^\s*```.*$", "", reply).strip().splitlines():
-        if program:                     # everything up to “end” belongs to it, with its indents
+        if program:  # everything up to “end” belongs to it, with its indents
             if not _AFTER.match(line):
                 program.text += line.rstrip() + "\n"
                 continue
@@ -1019,34 +1572,106 @@ def parse(reply, see=False):
             out.append(Order("fast", 0, "", "again", look=dict(closed=True, seconds=0, again=int(m[1] or 1))))
             continue
         if see and (m := _FAST.fullmatch(line)):
-            out.append(program := Order("fast", 0, "", m[2].strip()[:120], look=dict(closed=False, seconds=int(m[1] or 0))))
+            out.append(
+                program := Order("fast", 0, "", m[2].strip()[:120], look=dict(closed=False, seconds=int(m[1] or 0)))
+            )
             continue
         line = line.strip()
         plain = re.sub(r"^(?:[-*•–]\s+|\d+[.)]\s+)", "", line)
-        if see and plain != line and out and out[-1].verb in ("type", "add", "here", "keep", "note", "noteadd", "write"):
-            out[-1].text += "\n" + _text(line)          # a point of the text that is being written, such as “2. Open the settings”
+        if (
+            see
+            and plain != line
+            and out
+            and out[-1].verb in ("type", "add", "here", "keep", "note", "noteadd", "write")
+        ):
+            out[-1].text += "\n" + _text(
+                line
+            )  # a point of the text that is being written, such as “2. Open the settings”
             continue
-        if see and (m := re.fullmatch(r"(?:switch|go|change)\s+(?:back\s+)?to\s+(\S.{0,80})|focus\s+(\S.{0,80})", plain, re.I)):
+        if see and (
+            m := re.fullmatch(r"(?:switch|go|change)\s+(?:back\s+)?to\s+(\S.{0,80})|focus\s+(\S.{0,80})", plain, re.I)
+        ):
             plain = "open " + (m[1] or m[2])
-        elif see and (m := re.fullmatch(r"(?:open\s+(?:a\s+)?)?(new|next|previous|reopen)\s+tab[.]?|(?:go\s+)?(back|forward)[.]?|(refresh|reload)(?:\s+(?:the\s+)?page)?[.]?", plain, re.I)):
-            plain = "press " + dict(new="ctrl+t", next="ctrl+tab", previous="ctrl+shift+tab", reopen="ctrl+shift+t", back="alt+left", forward="alt+right", refresh="f5", reload="f5")[(m[1] or m[2] or m[3]).lower()]
+        elif see and (
+            m := re.fullmatch(
+                r"(?:open\s+(?:a\s+)?)?(new|next|previous|reopen)\s+tab[.]?|(?:go\s+)?(back|forward)[.]?|(refresh|reload)(?:\s+(?:the\s+)?page)?[.]?",
+                plain,
+                re.I,
+            )
+        ):
+            plain = (
+                "press "
+                + dict(
+                    new="ctrl+t",
+                    next="ctrl+tab",
+                    previous="ctrl+shift+tab",
+                    reopen="ctrl+shift+t",
+                    back="alt+left",
+                    forward="alt+right",
+                    refresh="f5",
+                    reload="f5",
+                )[(m[1] or m[2] or m[3]).lower()]
+            )
         if see and re.fullmatch(r"press\s+ctrl\s*\+\s*(?:w|f4)[.]?", plain, re.I):
-            plain = "close tab"             # with its own checks
+            plain = "close tab"  # with its own checks
         elif see and re.fullmatch(r"press\s+alt\s*\+\s*f4[.]?", plain, re.I):
             plain = "close"
-        elif see and re.match(r"write\b(?!(?:\s+[\w-]+)?\s+(?:at|beside|next to|near|by|above|below)\b)[^:]*#\d+\s*:", plain, re.I):
-            plain = "type" + plain[5:]      # a field of the list
+        elif see and re.match(
+            r"write\b(?!(?:\s+[\w-]+)?\s+(?:at|beside|next to|near|by|above|below)\b)[^:]*#\d+\s*:", plain, re.I
+        ):
+            plain = "type" + plain[5:]  # a field of the list
         if see and (made := drawing(plain)):
             out.append(made)
         elif see and (m := re.match(r"drag\s+at\s+(.*)", plain, re.I)) and len((path := route(m[1]))[0]) > 2:
-            out.append(Order("drag", name=path[1], at=path[0][0], to=Order("drag", at=path[0][-1]), points=path[0][:400]))
-        elif see and (m := re.match(rf"(click|double|right|hover)\s+(?:over\s+)?(?:at\s+{_AT}|(\S.*?)\s*#([1-9]\d{{0,3}}))(?:\s*\b(?:holding|with)\s+((?:ctrl|shift|alt)(?:\s*\+\s*(?:ctrl|shift|alt))*)\b)?\s*[:=]?\s*(.*)", plain, re.I)):
-            out.append(Order(m[1].lower(), int(m[5] or 0), re.sub(r"\s", "", m[6] or "").lower(), m[4] or m[7], at=(round(float(m[2])), round(float(m[3]))) if m[2] else None))
-        elif see and (m := re.match(rf"scroll\s+(?:at\s+{_AT}\s+|(\S.*?)\s*#(\d{{1,4}})\s+)?(?:(?:up|down|all the way)\s+)*(?:to\s+)?(?:the\s+)?(?:very\s+)?(top|bottom|end|beginning)\b", plain, re.I)):
-            out.append(Order("scroll", int(m[4] or 0), "up" if m[5].lower() in ("top", "beginning") else "down", m[3] or "", at=(round(float(m[1])), round(float(m[2]))) if m[1] else None, look=dict(all=True)))
+            out.append(
+                Order("drag", name=path[1], at=path[0][0], to=Order("drag", at=path[0][-1]), points=path[0][:400])
+            )
+        elif see and (
+            m := re.match(
+                rf"(click|double|right|hover)\s+(?:over\s+)?(?:at\s+{_AT}|(\S.*?)\s*#([1-9]\d{{0,3}}))(?:\s*\b(?:holding|with)\s+((?:ctrl|shift|alt)(?:\s*\+\s*(?:ctrl|shift|alt))*)\b)?\s*[:=]?\s*(.*)",
+                plain,
+                re.I,
+            )
+        ):
+            out.append(
+                Order(
+                    m[1].lower(),
+                    int(m[5] or 0),
+                    re.sub(r"\s", "", m[6] or "").lower(),
+                    m[4] or m[7],
+                    at=(round(float(m[2])), round(float(m[3]))) if m[2] else None,
+                )
+            )
+        elif see and (
+            m := re.match(
+                rf"scroll\s+(?:at\s+{_AT}\s+|(\S.*?)\s*#(\d{{1,4}})\s+)?(?:(?:up|down|all the way)\s+)*(?:to\s+)?(?:the\s+)?(?:very\s+)?(top|bottom|end|beginning)\b",
+                plain,
+                re.I,
+            )
+        ):
+            out.append(
+                Order(
+                    "scroll",
+                    int(m[4] or 0),
+                    "up" if m[5].lower() in ("top", "beginning") else "down",
+                    m[3] or "",
+                    at=(round(float(m[1])), round(float(m[2]))) if m[1] else None,
+                    look=dict(all=True),
+                )
+            )
         elif see and (m := re.match(rf"scroll\s+(?:at\s+{_AT}\s+)?(down|up|left|right)\b\s*(\d+)?", plain, re.I)):
-            out.append(Order("scroll", 0, m[3].lower(), at=(round(float(m[1])), round(float(m[2]))) if m[1] else None, look=dict(notches=min(30, int(m[4]))) if m[4] else None))
-        elif m := re.match(r"drag\s+at\s+(\d+)\s*,\s*(\d+)\s+to\s+(?:at\s+)?(\d+)\s*,\s*(\d+)\s*[:=]?\s*(.*)", plain, re.I):
+            out.append(
+                Order(
+                    "scroll",
+                    0,
+                    m[3].lower(),
+                    at=(round(float(m[1])), round(float(m[2]))) if m[1] else None,
+                    look=dict(notches=min(30, int(m[4]))) if m[4] else None,
+                )
+            )
+        elif m := re.match(
+            r"drag\s+at\s+(\d+)\s*,\s*(\d+)\s+to\s+(?:at\s+)?(\d+)\s*,\s*(\d+)\s*[:=]?\s*(.*)", plain, re.I
+        ):
             out.append(Order("drag", name=m[5], at=(int(m[1]), int(m[2])), to=Order("drag", at=(int(m[3]), int(m[4])))))
         elif m := re.match(r"drag\s+(\S.*?)\s*#(\d{1,4})\s+(?:to|onto|into)\s+(\S.*?)\s*#(\d{1,4})", plain, re.I):
             out.append(Order("drag", int(m[2]), name=m[1], to=Order("drag", int(m[4]), name=m[3])))
@@ -1058,8 +1683,10 @@ def parse(reply, see=False):
             out.append(Order(m[1].lower(), 0, name=m[2]))
         elif m := re.match(r"(now|select|find|read)\s*:\s*(\S.*)", plain, re.I):
             out.append(Order(m[1].lower(), 0, _text(m[2])[:400]))
-        elif see and (m := re.fullmatch(r"close\s+(?:all\s+)?(?:the\s+)?other\s+tabs\s*[:=]?\s*(.{0,120}?)[.]?", plain, re.I)):
-            out.append(Order("others", 0, re.sub(r"\s*#\d+$", "", m[1]).strip(" \"“”")))
+        elif see and (
+            m := re.fullmatch(r"close\s+(?:all\s+)?(?:the\s+)?other\s+tabs\s*[:=]?\s*(.{0,120}?)[.]?", plain, re.I)
+        ):
+            out.append(Order("others", 0, re.sub(r"\s*#\d+$", "", m[1]).strip(' "“”')))
         elif re.fullmatch(r"close(?: (?:the |this )?window)?[.]?", plain, re.I):
             out.append(Order("close"))
         elif see and (m := re.match(r"(search|note|say)\s*:\s*(\S.*)", plain, re.I)):
@@ -1070,15 +1697,42 @@ def parse(reply, see=False):
             out.append(Order("minimize", 0, m[1]))
         elif see and re.fullmatch(r"allow\b.*", plain, re.I):
             out.append(Order("allow"))
-        elif see and (m := re.fullmatch(r"small window\s*[:=]?\s*(?:to (?:the )?)?((?:top|bottom|upper|lower)?\s*(?:left|right)?|close|bigger|larger|smaller|away)[.]?", plain, re.I)) and m[1].strip():
-            out.append(Order("small", 0, " ".join(m[1].lower().replace("upper", "top").replace("lower", "bottom").replace("larger", "bigger").split())))
+        elif (
+            see
+            and (
+                m := re.fullmatch(
+                    r"small window\s*[:=]?\s*(?:to (?:the )?)?((?:top|bottom|upper|lower)?\s*(?:left|right)?|close|bigger|larger|smaller|away)[.]?",
+                    plain,
+                    re.I,
+                )
+            )
+            and m[1].strip()
+        ):
+            out.append(
+                Order(
+                    "small",
+                    0,
+                    " ".join(
+                        m[1]
+                        .lower()
+                        .replace("upper", "top")
+                        .replace("lower", "bottom")
+                        .replace("larger", "bigger")
+                        .split()
+                    ),
+                )
+            )
         elif see and re.fullmatch(r"close (?:the |this )?(?:browser )?tab[.]?", plain, re.I):
             out.append(Order("tab"))
         elif see and (m := SOUND.fullmatch(plain)):
             out.append(Order("volume", 0, (m[1] or m[2]).lower()))
         elif see and (m := re.fullmatch(r"media\s*:?\s*(pause|play|next|previous)[.]?", plain, re.I)):
             out.append(Order("media", 0, m[1].lower()))
-        elif see and (m := re.fullmatch(r"(more|none)\b[.:]?(?:\s.*)?", plain, re.I)) and not (out and out[-1].verb in ("type", "add", "here", "keep", "note")):
+        elif (
+            see
+            and (m := re.fullmatch(r"(more|none)\b[.:]?(?:\s.*)?", plain, re.I))
+            and not (out and out[-1].verb in ("type", "add", "here", "keep", "note"))
+        ):
             out.append(Order(m[1].lower()))
             break
         elif m := re.match(r"(type|add|pick)\s+(\S.*?)\s*#([1-9]\d{0,3})\s*[:=]\s*(.*)", plain, re.I):
@@ -1107,7 +1761,7 @@ def parse(reply, see=False):
             elif see and (combo := keys(m[1], own=True) or risky_keys(m[1])):
                 out.append(Order("press", 0, combo, name="ask"))
             elif see:
-                out.append(Order("odd", 0, plain))          # a key that only the user may press
+                out.append(Order("odd", 0, plain))  # a key that only the user may press
         elif m := re.match(r"scroll\s+(?:(.*?)\s*#?(\d+)\s+)?(down|up)\b", plain, re.I):
             out.append(Order("scroll", int(m[2] or 0), m[3].lower(), m[1] or ""))
         elif m := re.match(r"open\s+(\S.{0,%d})" % (600 if see else 120), plain, re.I):
@@ -1127,47 +1781,88 @@ def parse(reply, see=False):
 def beside(row, rows):
     """What a button like “Remove” belongs to, when there are several: the line it is in, or what stands to the left of it."""
     x, y, w, h = row["rect"]
-    holders = [r for r in rows if r is not row and r["kind"] in (ROW, CELL, TREE, OPTION) and _inside(row["rect"], r["rect"]) and r["rect"][2] > w]
+    holders = [
+        r
+        for r in rows
+        if r is not row
+        and r["kind"] in (ROW, CELL, TREE, OPTION)
+        and _inside(row["rect"], r["rect"])
+        and r["rect"][2] > w
+    ]
     if holders:
         r = min(holders, key=lambda r: r["rect"][2] * r["rect"][3])
         return (r.get("head") or r["title"]).strip()
-    if any(r is not row and r["title"] == row["title"] and r["kind"] == row["kind"] and abs(r["rect"][1] - y) < h for r in rows):
-        return ""           # cards side by side: what stands to the left belongs to the neighbour
-    line = [r for r in rows if r is not row and r["title"] and r["kind"] in (TEXT, CHECK, LINK, IMAGE, EDIT, ROW, CELL) and r["rect"][0] + r["rect"][2] // 2 < x and y - 4 <= r["rect"][1] + r["rect"][3] // 2 <= y + h + 4]
+    if any(
+        r is not row and r["title"] == row["title"] and r["kind"] == row["kind"] and abs(r["rect"][1] - y) < h
+        for r in rows
+    ):
+        return ""  # cards side by side: what stands to the left belongs to the neighbour
+    line = [
+        r
+        for r in rows
+        if r is not row
+        and r["title"]
+        and r["kind"] in (TEXT, CHECK, LINK, IMAGE, EDIT, ROW, CELL)
+        and r["rect"][0] + r["rect"][2] // 2 < x
+        and y - 4 <= r["rect"][1] + r["rect"][3] // 2 <= y + h + 4
+    ]
     line.sort(key=lambda r: -r["rect"][0])
     # Two things may cost the same. What names only this line says more than what is nearest.
-    own = list(dict.fromkeys(r["title"][:40] for r in line if re.search(r"[^\W\d_]", r["title"]) and sum(o["title"] == r["title"] for o in rows) == 1))[:3]
+    own = list(
+        dict.fromkeys(
+            r["title"][:40]
+            for r in line
+            if re.search(r"[^\W\d_]", r["title"]) and sum(o["title"] == r["title"] for o in rows) == 1
+        )
+    )[:3]
     return ", ".join(reversed(own)) or line[0]["title"] if line else ""
 
 
 def holds(title, name):
     """Whether a name stands in a longer one, word for word: “Asha” in “2 unread messages Asha 4:45 pm See you”."""
     long, short = (re.findall(r"[^\W_]+", text.casefold()) for text in (title, name))
-    return len("".join(short)) > 3 and any(long[n:n + len(short)] == short for n in range(len(long) - len(short) + 1))
+    return len("".join(short)) > 3 and any(long[n : n + len(short)] == short for n in range(len(long) - len(short) + 1))
 
 
 def meant(order, rows):
     """The control an answer means. The name decides, the number only between controls of one name: models copy names well and miscount."""
+
     def plain(text):
         return re.sub(r"[\W_]+", "", text.casefold())
+
     row = rows[order.n - 1] if 0 < order.n <= len(rows) else None
-    given = order.name.partition("•")[0].strip(" \"'.")       # a code in the name was not shown
+    given = order.name.partition("•")[0].strip(" \"'.")  # a code in the name was not shown
     if not order.n and given.isdigit() and not any(plain(r["title"]) == plain(given) for r in rows):
         row, given = rows[int(given) - 1] if 0 < int(given) <= len(rows) else None, ""
-    short = re.sub(r"^(?:%s)\s+(?=\S)" % "|".join(sorted(set(KIND.values()), key=len, reverse=True)), "", given, flags=re.I)
+    short = re.sub(
+        r"^(?:%s)\s+(?=\S)" % "|".join(sorted(set(KIND.values()), key=len, reverse=True)), "", given, flags=re.I
+    )
     if not given or row and not plain(row["title"]) and "without a name" in given:
         return row
 
     def near(found):
-        return row if any(r is row for r in found) else min(found, key=lambda r: abs(next(n for n, x in enumerate(rows, 1) if x is r) - order.n), default=None)
+        return (
+            row
+            if any(r is row for r in found)
+            else min(found, key=lambda r: abs(next(n for n, x in enumerate(rows, 1) if x is r) - order.n), default=None)
+        )
 
     def fits(title, name):
         return min(len(title), len(name)) > 2 and (title.startswith(name) or name.startswith(title))
+
     for name in dict.fromkeys((plain(given), plain(short), plain(re.sub(r"^#?\d+\s+", "", short)))):
-        if found := name and [r for r in rows if plain(r["title"]) == name] or [r for r in rows if fits(plain(r["title"]), name)]:
+        if (
+            found := name
+            and [r for r in rows if plain(r["title"]) == name]
+            or [r for r in rows if fits(plain(r["title"]), name)]
+        ):
             return near(found)
     # The line of a list says more than the name of what it stands for. A button does not: “Save” is not “Don't save”.
-    lines = [r for r in rows if r["kind"] in (ROW, CELL, TREE, OPTION, TAB, LINK) and any(holds(r["title"], name) for name in (given, short))]
+    lines = [
+        r
+        for r in rows
+        if r["kind"] in (ROW, CELL, TREE, OPTION, TAB, LINK) and any(holds(r["title"], name) for name in (given, short))
+    ]
     if lines and (len(lines) == 1 or any(r is row for r in lines)):
         return near(lines)
     return row if not plain(given) else None
@@ -1187,5 +1882,16 @@ def numbers(text):
 
 def named(name, task):
     """The task itself speaks of this app or site."""
-    words = set(re.findall(r"[^\W_]{3,}", name.casefold())) - {"www", "com", "org", "net", "web", "app", "http", "https", "the", "open"}
+    words = set(re.findall(r"[^\W_]{3,}", name.casefold())) - {
+        "www",
+        "com",
+        "org",
+        "net",
+        "web",
+        "app",
+        "http",
+        "https",
+        "the",
+        "open",
+    }
     return bool(words & set(re.findall(r"[^\W_]{3,}", task.casefold())))

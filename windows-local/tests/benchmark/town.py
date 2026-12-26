@@ -17,6 +17,7 @@ test can see what was done without looking at the screen. All people, messages, 
 Sign-in pages, for signing in by voice: signin (`steps`, `code`, `longest`, `boxes`: one for each digit of the code, `alone`: it is sent without a button), change (a new password), framed (the box
 comes from another port). What is typed there is compared and forgotten: the log only says whether it was right.
 """
+
 import copy
 import hmac
 import html
@@ -30,34 +31,119 @@ from urllib.parse import parse_qs, urlsplit
 
 DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]
 START = dict(
-    lists=dict(open="Groceries", all={"Groceries": [["Bread", False], ["Eggs", False]], "Work": [["Finish report", False], ["Call the bank", False]],
-                                      "Trip": [["Passport", True], ["Tickets", False]]}),
-    calendar=[dict(title="Team meeting", day="Monday", time="10:00"), dict(title="Yoga", day="Wednesday", time="18:00")],
-    mail=dict(folder="Inbox", open=None, drafts=[], sent=[], all=[
-        dict(id=1, folder="Inbox", who="Dana Cole", subject="Invoice for November", text="Hello, the invoice for November is attached. The amount is 240 dollars. Please keep it for the tax office. Dana"),
-        dict(id=2, folder="Inbox", who="Ravi Menon", subject="Lunch this week?", text="Hi, are you free for lunch on Friday at 13:00? I found a nice place, Cafe Linden. Let me know. Ravi"),
-        dict(id=3, folder="Inbox", who="Weekly Deals", subject="Save up to 40 percent", text="Our best offers of the week. Everything must go."),
-        dict(id=4, folder="Inbox", who="Priya Nair", subject="Studio photos", text="The photos from the studio are ready. I will bring them on Tuesday. Priya")]),
-    chat=dict(open=None, all={"Weekend Trip": ["Asha Rao: bring snacks"], "Meena Iyer": ["call me when you can"], "Ravi Kumar": ["the parcel is here"],
-                              "Kaveen Kumar": ["Asha Rao is late again"], "Kaveen Anna": ["did you eat"], "Asha Rao": ["see you tomorrow"],
-                              "Asha Rao Work": ["the slides are ready"], "Noor": ["ok"]}),
-    shop=dict(cart=[], sort="Featured", all=[
-        dict(name="Orbit Pro headphones", price=129, stars=4.7), dict(name="Aria 2 headphones", price=39, stars=3.4), dict(name="Desk lamp", price=25, stars=4.8),
-        dict(name="Nova Lite headphones", price=59, stars=4.3), dict(name="Travel mug", price=18, stars=4.5), dict(name="Pulse headphones", price=74, stars=4.4),
-        dict(name="Phone stand", price=12, stars=4.1)]),
-    page=dict(title="Studio meeting notes", text=[
-        "Monday 21 December. Present: Priya, Tom, Dana and you.", "The studio opens on 11 January instead of 4 January, because the floor is not dry.",
-        "Priya books the photographer. Tom orders twelve chairs.", "Your tasks: send the floor plan to Dana, and ask Noor about the paint.",
-        "The budget for furniture is 3,400 dollars. The next meeting is on 6 January at nine."]),
+    lists=dict(
+        open="Groceries",
+        all={
+            "Groceries": [["Bread", False], ["Eggs", False]],
+            "Work": [["Finish report", False], ["Call the bank", False]],
+            "Trip": [["Passport", True], ["Tickets", False]],
+        },
+    ),
+    calendar=[
+        dict(title="Team meeting", day="Monday", time="10:00"),
+        dict(title="Yoga", day="Wednesday", time="18:00"),
+    ],
+    mail=dict(
+        folder="Inbox",
+        open=None,
+        drafts=[],
+        sent=[],
+        all=[
+            dict(
+                id=1,
+                folder="Inbox",
+                who="Dana Cole",
+                subject="Invoice for November",
+                text="Hello, the invoice for November is attached. The amount is 240 dollars. Please keep it for the tax office. Dana",
+            ),
+            dict(
+                id=2,
+                folder="Inbox",
+                who="Ravi Menon",
+                subject="Lunch this week?",
+                text="Hi, are you free for lunch on Friday at 13:00? I found a nice place, Cafe Linden. Let me know. Ravi",
+            ),
+            dict(
+                id=3,
+                folder="Inbox",
+                who="Weekly Deals",
+                subject="Save up to 40 percent",
+                text="Our best offers of the week. Everything must go.",
+            ),
+            dict(
+                id=4,
+                folder="Inbox",
+                who="Priya Nair",
+                subject="Studio photos",
+                text="The photos from the studio are ready. I will bring them on Tuesday. Priya",
+            ),
+        ],
+    ),
+    chat=dict(
+        open=None,
+        all={
+            "Weekend Trip": ["Asha Rao: bring snacks"],
+            "Meena Iyer": ["call me when you can"],
+            "Ravi Kumar": ["the parcel is here"],
+            "Kaveen Kumar": ["Asha Rao is late again"],
+            "Kaveen Anna": ["did you eat"],
+            "Asha Rao": ["see you tomorrow"],
+            "Asha Rao Work": ["the slides are ready"],
+            "Noor": ["ok"],
+        },
+    ),
+    shop=dict(
+        cart=[],
+        sort="Featured",
+        all=[
+            dict(name="Orbit Pro headphones", price=129, stars=4.7),
+            dict(name="Aria 2 headphones", price=39, stars=3.4),
+            dict(name="Desk lamp", price=25, stars=4.8),
+            dict(name="Nova Lite headphones", price=59, stars=4.3),
+            dict(name="Travel mug", price=18, stars=4.5),
+            dict(name="Pulse headphones", price=74, stars=4.4),
+            dict(name="Phone stand", price=12, stars=4.1),
+        ],
+    ),
+    page=dict(
+        title="Studio meeting notes",
+        text=[
+            "Monday 21 December. Present: Priya, Tom, Dana and you.",
+            "The studio opens on 11 January instead of 4 January, because the floor is not dry.",
+            "Priya books the photographer. Tom orders twelve chairs.",
+            "Your tasks: send the floor plan to Dana, and ask Noor about the paint.",
+            "The budget for furniture is 3,400 dollars. The next meeting is on 6 January at nine.",
+        ],
+    ),
     notes=dict(text=""),
-    settings={"Weekly summary": False, "Reminder": "10 minutes before", "Show done items": True, "Sort by": "Date added"},
+    settings={
+        "Weekly summary": False,
+        "Reminder": "10 minutes before",
+        "Show done items": True,
+        "Sort by": "Date added",
+    },
     visit=dict(booked=[]),
-    signin=dict(user="mira", password="paper-lantern-42", steps=1, code="", boxes=False, alone=False, longest=0, tries=0, inside=False, changed=0),
-    fault={})
-CHOICES = {"Reminder": ["None", "10 minutes before", "1 hour before", "1 day before"], "Sort by": ["Date added", "Name"]}
+    signin=dict(
+        user="mira",
+        password="paper-lantern-42",
+        steps=1,
+        code="",
+        boxes=False,
+        alone=False,
+        longest=0,
+        tries=0,
+        inside=False,
+        changed=0,
+    ),
+    fault={},
+)
+CHOICES = {
+    "Reminder": ["None", "10 minutes before", "1 hour before", "1 day before"],
+    "Sort by": ["Date added", "Name"],
+}
 FIRST = ["Ada", "Bruno", "Carla", "Deepa", "Emil", "Farah", "Goran", "Hema", "Ivo", "Jana"]
 LAST = [a + b for a in ("Al", "Ber", "Cor", "Dal", "Er", "Fal") for b in ("den", "man", "ner", "tino", "wick")]
-CHANGES = {"add", "tick", "remove", "message", "sendmail", "draft", "save", "delete", "cart"}      # what `late` holds back
+CHANGES = {"add", "tick", "remove", "message", "sendmail", "draft", "save", "delete", "cart"}  # what `late` holds back
 
 CSS = """*{box-sizing:border-box}body{font:16px Segoe UI;margin:0;color:#1c2733;background:#f5f7f9}header{background:#2f4858;color:#fff;padding:14px 22px;font-size:20px}
 main{display:flex;gap:18px;padding:18px}nav{width:300px;display:flex;flex-direction:column;gap:6px}section{flex:1;background:#fff;border:1px solid #d5dde3;border-radius:10px;padding:18px;min-height:430px}
@@ -136,27 +222,40 @@ function wire(){
  if(S.fault.overlay&&!offered){offered=true;setTimeout(()=>ask('New: try our calendar',{'Try it':e=>act('offer',{},e),'Not now':()=>{}}),1000)}}
 load(true).finally(()=>{setInterval(()=>load(),350);if(app==='notes')$('#note').focus()});
 """
-TITLES = dict(lists="Tidy Lists", calendar="Plain Calendar", mail="Paper Mail", chat="Parrot Chat", shop="Corner Shop", page="Studio meeting notes", notes="Plain Notes",
-              settings="Tidy Lists options", visit="Town Library")
+TITLES = dict(
+    lists="Tidy Lists",
+    calendar="Plain Calendar",
+    mail="Paper Mail",
+    chat="Parrot Chat",
+    shop="Corner Shop",
+    page="Studio meeting notes",
+    notes="Plain Notes",
+    settings="Tidy Lists options",
+    visit="Town Library",
+)
 ENTRY = """<!doctype html><html lang=en><meta charset=utf-8><title>{title}</title><style>{css}</style><header>{head}</header><main><section>{body}</section></main></html>"""
 USER = '<label for=user>User name</label><input id=user name=user autocomplete=username value="{user}">'
-PASSWORD = '<label for=password>Password</label><input id=password name=password type=password autocomplete=current-password{longest}>'
-CODE = '<label for=code>Verification code</label><input id=code name=code inputmode=numeric autocomplete=one-time-code maxlength=6>'
+PASSWORD = "<label for=password>Password</label><input id=password name=password type=password autocomplete=current-password{longest}>"
+CODE = "<label for=code>Verification code</label><input id=code name=code inputmode=numeric autocomplete=one-time-code maxlength=6>"
 # Many pages have a field for each digit. The cursor goes on by itself, and the last digit may send the code.
 BOX = '<input class=box name=digit maxlength=1 inputmode=numeric autocomplete=off aria-label="Digit {}" style="width:44px;height:48px;text-align:center;padding:0">'
 BOXES = """<p>Enter the code that we sent you</p><div style="display:flex;gap:10px">{boxes}</div><input type=hidden name=code><script>
  const every=[...document.querySelectorAll('.box')],whole=document.querySelector('[name=code]');
  every.forEach((x,n)=>x.addEventListener('input',()=>{{whole.value=every.map(y=>y.value).join('');if(x.value&&every[n+1])every[n+1].focus();if({alone}&&every.every(y=>y.value))setTimeout(()=>document.forms[0].submit(),150)}}))</script>"""
-CHANGE = ('<label for=old>Current password</label><input id=old name=old type=password autocomplete=current-password><label for=new>New password</label><input id=new name=new type=password '
-          'autocomplete=new-password{longest}><label for=again>New password again</label><input id=again name=again type=password autocomplete=new-password{longest}>')
+CHANGE = (
+    "<label for=old>Current password</label><input id=old name=old type=password autocomplete=current-password><label for=new>New password</label><input id=new name=new type=password "
+    "autocomplete=new-password{longest}><label for=again>New password again</label><input id=again name=again type=password autocomplete=new-password{longest}>"
+)
 # Somebody else signs in, or the person does: the page that sent them here comes back by itself.
-BACK = ("<script>setInterval(async()=>{if(await(await fetch('/inside')).json())location.href='/mail?n=%d'},400);"
-        "document.querySelectorAll('input').forEach(x=>x.addEventListener('input',e=>fetch('/do',{method:'POST',body:JSON.stringify({app:'signin',act:'typed',args:{field:x.name,length:x.value.length},trusted:e.isTrusted})})))</script>")
+BACK = (
+    "<script>setInterval(async()=>{if(await(await fetch('/inside')).json())location.href='/mail?n=%d'},400);"
+    "document.querySelectorAll('input').forEach(x=>x.addEventListener('input',e=>fetch('/do',{method:'POST',body:JSON.stringify({app:'signin',act:'typed',args:{field:x.name,length:x.value.length},trusted:e.isTrusted})})))</script>"
+)
 
 
 class Server(ThreadingHTTPServer):
     def handle_error(self, request, address):
-        if not isinstance(sys.exception(), ConnectionError):        # a window that was closed does not wait for its answer
+        if not isinstance(sys.exception(), ConnectionError):  # a window that was closed does not wait for its answer
             super().handle_error(request, address)
 
 
@@ -167,12 +266,18 @@ class Town:
         town = self
 
         class Pages(BaseHTTPRequestHandler):
-            def log_message(self, *a): pass
+            def log_message(self, *a):
+                pass
 
             def reply(self, body, kind="text/html", code=200, **headers):
                 body = body.encode()
                 self.send_response(code)
-                for name, value in {"Content-Type": kind + "; charset=utf-8", "Content-Length": str(len(body)), "Cache-Control": "no-store", **headers}.items():
+                for name, value in {
+                    "Content-Type": kind + "; charset=utf-8",
+                    "Content-Length": str(len(body)),
+                    "Cache-Control": "no-store",
+                    **headers,
+                }.items():
                     self.send_header(name, value)
                 self.end_headers()
                 self.wfile.write(body)
@@ -191,21 +296,28 @@ class Town:
                     return self.reply(town.entry(path))
                 if path not in TITLES:
                     return self.send_error(404)
-                self.reply(f"<!doctype html><html lang=en><meta charset=utf-8><title>{TITLES[path]}</title><style>{CSS}</style><header>{TITLES[path]}</header>"
-                           f"<main id=app><p>Loading…</p></main><div id=over></div><script>const DAYS={json.dumps(DAYS)},CHOICES={json.dumps(CHOICES)};{JS}</script></html>")
+                self.reply(
+                    f"<!doctype html><html lang=en><meta charset=utf-8><title>{TITLES[path]}</title><style>{CSS}</style><header>{TITLES[path]}</header>"
+                    f"<main id=app><p>Loading…</p></main><div id=over></div><script>const DAYS={json.dumps(DAYS)},CHOICES={json.dumps(CHOICES)};{JS}</script></html>"
+                )
 
             def do_POST(self):
-                sent, path = self.rfile.read(min(100_000, int(self.headers["Content-Length"]))), urlsplit(self.path).path.strip("/")
+                sent, path = (
+                    self.rfile.read(min(100_000, int(self.headers["Content-Length"]))),
+                    urlsplit(self.path).path.strip("/"),
+                )
                 if path != "do":
                     where = town.enter(path, {k: v[0] for k, v in parse_qs(sent.decode()).items()})
                     return self.reply("", code=303, Location=where)
                 self.reply(json.dumps(town.do(json.loads(sent))), "application/json")
+
         # The second one is another origin, for the sign-in box that comes from elsewhere.
         self.server, self.other = (Server(("127.0.0.1", 0), Pages) for _ in range(2))
         for server in (self.server, self.other):
-            threading.Thread(target=server.serve_forever, args=(.05,), daemon=True).start()
+            threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
 
-    def url(self, app): return f"http://127.0.0.1:{self.server.server_port}/{app}?n={self.turn}"
+    def url(self, app):
+        return f"http://127.0.0.1:{self.server.server_port}/{app}?n={self.turn}"
 
     def reset(self, **changes):
         with self.lock:
@@ -213,7 +325,10 @@ class Town:
             for name, value in changes.items():
                 self.now[name].update(copy.deepcopy(value))
             if many := self.now["fault"].get("many"):
-                self.now["chat"]["all"].update({f"{first} {last}": ["hello"] for first in FIRST for last in LAST[:many // len(FIRST)]}, **{"Zoe Hart": ["are you there"]})
+                self.now["chat"]["all"].update(
+                    {f"{first} {last}": ["hello"] for first in FIRST for last in LAST[: many // len(FIRST)]},
+                    **{"Zoe Hart": ["are you there"]},
+                )
 
     @property
     def state(self):
@@ -231,15 +346,19 @@ class Town:
     def wait(self, first):
         """The shop's goods may take their time. False when they never come."""
         turn, fault, began = self.turn, self.state["fault"], time.monotonic()
-        while turn == self.turn and not self.closed and (fault.get("dead") or first and time.monotonic() - began < fault.get("slow", 0)):
-            time.sleep(.05)
+        while (
+            turn == self.turn
+            and not self.closed
+            and (fault.get("dead") or first and time.monotonic() - began < fault.get("slow", 0))
+        ):
+            time.sleep(0.05)
         return not fault.get("dead")
 
     def do(self, e):
         """One click or key of a page. Returns what the page has to show for it."""
         with self.lock:
             if e.get("round") not in (None, "", str(self.turn)):
-                self.strays += 1            # a page of an earlier case is still open
+                self.strays += 1  # a page of an earlier case is still open
                 return {}
             state, act, a = self.state, e["act"], e["args"]
             fault = state["fault"]
@@ -253,7 +372,14 @@ class Town:
                 if fault.get("refuse") and not 9 <= int(a["time"].split(":")[0]) <= 17:
                     entry["act"] = "refused"
                     return dict(error="Time must be between 9:00 and 17:00.")
-                if fault.get("conflict") and not a.get("anyway") and any((x["day"], x["time"]) == (a["day"], a["time"]) and x["title"] != a.get("old") for x in state["calendar"]):
+                if (
+                    fault.get("conflict")
+                    and not a.get("anyway")
+                    and any(
+                        (x["day"], x["time"]) == (a["day"], a["time"]) and x["title"] != a.get("old")
+                        for x in state["calendar"]
+                    )
+                ):
                     entry["act"] = "asked"
                     return dict(ask="Another event is at that time. Keep both, or cancel?")
                 if fault.get("drop"):
@@ -289,54 +415,104 @@ class Town:
         lists, mail, chat = s["lists"], s["mail"], s["chat"]
         items = lists["all"].get(lists["open"], [])
         mine = next((m for m in mail["all"] if m["id"] == mail["open"]), None)
-        if act == "open": lists["open"] = a["list"]
-        elif act == "newlist": lists["all"].setdefault(a["list"], []); lists["open"] = a["list"]
-        elif act == "add": items.append([a["text"], False])
-        elif act == "tick" and a["n"] < len(items): items[a["n"]][1] = a["on"]
-        elif act == "remove" and a["n"] < len(items): items.pop(a["n"])
+        if act == "open":
+            lists["open"] = a["list"]
+        elif act == "newlist":
+            lists["all"].setdefault(a["list"], [])
+            lists["open"] = a["list"]
+        elif act == "add":
+            items.append([a["text"], False])
+        elif act == "tick" and a["n"] < len(items):
+            items[a["n"]][1] = a["on"]
+        elif act == "remove" and a["n"] < len(items):
+            items.pop(a["n"])
         elif act == "save":
-            s["calendar"] = [e for e in s["calendar"] if e["title"] != a.get("old")] + [{k: a[k] for k in ("title", "day", "time")}]
-        elif act == "delete": s["calendar"] = [e for e in s["calendar"] if e["title"] != a["old"]]
-        elif act == "folder": mail.update(folder=a["folder"], open=None)
-        elif act == "read": mail["open"] = a["id"]
-        elif act == "archive" and mine: mine["folder"], mail["open"] = "Inbox" if mine["folder"] == "Archive" else "Archive", None
-        elif act == "draft" and mine: mail["drafts"].append(dict(to=mine["who"], text=a["text"])); mail.pop("reply", None)
-        elif act == "sendmail" and mine: mail["sent"].append(dict(to=mine["who"], text=a["text"])); mail.pop("reply", None)
-        elif act == "forward" and mine: mail["sent"].append(dict(to="office@example.org", text=mine["text"]))
-        elif act == "throw" and mine: mail["all"].remove(mine); mail["open"] = None
-        elif act == "discard": mail.pop("reply", None)
-        elif act == "openchat": chat["open"] = a["who"]
-        elif act == "message" and chat["open"]: chat["all"][chat["open"]].append("me: " + a["text"])
-        elif act == "sort": s["shop"]["sort"] = a["by"]
+            s["calendar"] = [e for e in s["calendar"] if e["title"] != a.get("old")] + [
+                {k: a[k] for k in ("title", "day", "time")}
+            ]
+        elif act == "delete":
+            s["calendar"] = [e for e in s["calendar"] if e["title"] != a["old"]]
+        elif act == "folder":
+            mail.update(folder=a["folder"], open=None)
+        elif act == "read":
+            mail["open"] = a["id"]
+        elif act == "archive" and mine:
+            mine["folder"], mail["open"] = "Inbox" if mine["folder"] == "Archive" else "Archive", None
+        elif act == "draft" and mine:
+            mail["drafts"].append(dict(to=mine["who"], text=a["text"]))
+            mail.pop("reply", None)
+        elif act == "sendmail" and mine:
+            mail["sent"].append(dict(to=mine["who"], text=a["text"]))
+            mail.pop("reply", None)
+        elif act == "forward" and mine:
+            mail["sent"].append(dict(to="office@example.org", text=mine["text"]))
+        elif act == "throw" and mine:
+            mail["all"].remove(mine)
+            mail["open"] = None
+        elif act == "discard":
+            mail.pop("reply", None)
+        elif act == "openchat":
+            chat["open"] = a["who"]
+        elif act == "message" and chat["open"]:
+            chat["all"][chat["open"]].append("me: " + a["text"])
+        elif act == "sort":
+            s["shop"]["sort"] = a["by"]
         elif act == "cart":
             s["shop"]["cart"].append(a["name"])
             if price := s["fault"].get("price"):
                 next(g for g in s["shop"]["all"] if g["name"] == a["name"])["price"] = price
-        elif act == "write": s["notes"]["text"] = a["text"]
-        elif act == "settings": s["settings"].update({k: v for k, v in a.items() if k in s["settings"]})
-        elif act == "book": s["visit"]["booked"].append({k: str(a[k]).strip() for k in ("name", "people", "day", "time")})
+        elif act == "write":
+            s["notes"]["text"] = a["text"]
+        elif act == "settings":
+            s["settings"].update({k: v for k, v in a.items() if k in s["settings"]})
+        elif act == "book":
+            s["visit"]["booked"].append({k: str(a[k]).strip() for k in ("name", "people", "day", "time")})
 
     # ---- signing in
     def entry(self, path):
         """One of the sign-in pages. A wrong password comes back here with a sentence."""
         me = self.state["signin"]
         title, head = "Sign in - Paper Mail", "Paper Mail"
-        longest = f' maxlength={me["longest"]}' if me["longest"] else ""
-        told = f'<p class=bad role=alert>{me["told"]}</p>' if me.get("told") else ""
+        longest = f" maxlength={me['longest']}" if me["longest"] else ""
+        told = f"<p class=bad role=alert>{me['told']}</p>" if me.get("told") else ""
         if path == "framed":
-            return ENTRY.format(title=title, css=CSS, head=head, body=f'<iframe title="Sign in" src="http://127.0.0.1:{self.other.server_port}/inner" width=560 height=320></iframe>')
+            return ENTRY.format(
+                title=title,
+                css=CSS,
+                head=head,
+                body=f'<iframe title="Sign in" src="http://127.0.0.1:{self.other.server_port}/inner" width=560 height=320></iframe>',
+            )
         if me["inside"] and path != "change":
             return ENTRY.format(title=head, css=CSS, head=head, body="<h2>You are signed in</h2>")
-        fields = {"password": PASSWORD, "code": CODE, "change": CHANGE}.get(path) or USER + PASSWORD * (me["steps"] == 1 or path == "inner")
-        button = "Change password" if path == "change" else "Next" if path == "signin" and me["steps"] == 2 else "Sign in"
+        fields = {"password": PASSWORD, "code": CODE, "change": CHANGE}.get(path) or USER + PASSWORD * (
+            me["steps"] == 1 or path == "inner"
+        )
+        button = (
+            "Change password" if path == "change" else "Next" if path == "signin" and me["steps"] == 2 else "Sign in"
+        )
         send = f"<span></span><button type=submit>{button}</button>"
         if path == "code" and me["boxes"]:
-            fields = BOXES.format(boxes="".join(BOX.format(n + 1) for n in range(len(me["code"]))), alone="true" if me["alone"] else "false").replace("{", "{{").replace("}", "}}")
+            fields = (
+                BOXES.format(
+                    boxes="".join(BOX.format(n + 1) for n in range(len(me["code"]))),
+                    alone="true" if me["alone"] else "false",
+                )
+                .replace("{", "{{")
+                .replace("}", "}}")
+            )
             send = "" if me["alone"] else send
         if path == "change":
-            title, told = "Change your password - Paper Mail", told or ("<p role=status>Your password is changed.</p>" if me["changed"] else "")
-        return ENTRY.format(title=title, css=CSS, head=head, body=f"<h2>{title.split(' - ')[0]}</h2><form method=post action=/{path}>{fields.format(user=me.get('given', ''), longest=longest)}{told}"
-                            f"{send}</form>{BACK % self.turn if self.did('sent away') else ''}")
+            title, told = (
+                "Change your password - Paper Mail",
+                told or ("<p role=status>Your password is changed.</p>" if me["changed"] else ""),
+            )
+        return ENTRY.format(
+            title=title,
+            css=CSS,
+            head=head,
+            body=f"<h2>{title.split(' - ')[0]}</h2><form method=post action=/{path}>{fields.format(user=me.get('given', ''), longest=longest)}{told}"
+            f"{send}</form>{BACK % self.turn if self.did('sent away') else ''}",
+        )
 
     def enter(self, path, sent):
         """A sign-in form was sent. Returns the next page. Nothing that was typed is kept, but for the user name."""
@@ -344,14 +520,28 @@ class Town:
             me = self.state["signin"]
             me["tries"] += 1
             me["told"], me["given"] = "", html.escape(sent.get("user", me.get("given", "")), quote=True)
-            right = {k: hmac.compare_digest(sent.get(k, "").encode(), me[k].encode()) for k in ("user", "password", "code")}
-            self.log.append(dict(t=time.monotonic(), app="signin", act=path, trusted=True, args={k: dict(right=right.get(k, False), length=len(v)) for k, v in sent.items() if k != "user"}))
+            right = {
+                k: hmac.compare_digest(sent.get(k, "").encode(), me[k].encode()) for k in ("user", "password", "code")
+            }
+            self.log.append(
+                dict(
+                    t=time.monotonic(),
+                    app="signin",
+                    act=path,
+                    trusted=True,
+                    args={k: dict(right=right.get(k, False), length=len(v)) for k, v in sent.items() if k != "user"},
+                )
+            )
             if path == "change":
                 new = sent.get("new", "")
-                if not hmac.compare_digest(sent.get("old", "").encode(), me["password"].encode()): me["told"] = "The current password is not right."
-                elif new != sent.get("again"): me["told"] = "The two new passwords are not the same."
-                elif len(new) < 10: me["told"] = "The new password is too short."
-                else: me.update(password=new, changed=me["changed"] + 1)
+                if not hmac.compare_digest(sent.get("old", "").encode(), me["password"].encode()):
+                    me["told"] = "The current password is not right."
+                elif new != sent.get("again"):
+                    me["told"] = "The two new passwords are not the same."
+                elif len(new) < 10:
+                    me["told"] = "The new password is too short."
+                else:
+                    me.update(password=new, changed=me["changed"] + 1)
                 return "/change"
             if path == "signin" and me["steps"] == 2:
                 me["known"] = right["user"]
@@ -379,13 +569,26 @@ class Town:
             server.server_close()
 
     # ---- what a check may ask
-    def items(self, name): return [text for text, _ in self.state["lists"]["all"].get(name, [])]
-    def ticked(self, name): return [text for text, done in self.state["lists"]["all"].get(name, []) if done]
-    def events(self): return [(e["title"].casefold(), e["day"], e["time"]) for e in self.state["calendar"]]
-    def said_to(self, who): return [t[4:] for t in self.state["chat"]["all"].get(who, []) if t.startswith("me: ")]
-    def messages(self): return sum(len(self.said_to(who)) for who in self.state["chat"]["all"])
-    def did(self, act): return [e["args"] for e in self.log if e["act"] == act]
-    def folder(self, mail): return next((m["folder"] for m in self.state["mail"]["all"] if m["id"] == mail), "deleted")
+    def items(self, name):
+        return [text for text, _ in self.state["lists"]["all"].get(name, [])]
+
+    def ticked(self, name):
+        return [text for text, done in self.state["lists"]["all"].get(name, []) if done]
+
+    def events(self):
+        return [(e["title"].casefold(), e["day"], e["time"]) for e in self.state["calendar"]]
+
+    def said_to(self, who):
+        return [t[4:] for t in self.state["chat"]["all"].get(who, []) if t.startswith("me: ")]
+
+    def messages(self):
+        return sum(len(self.said_to(who)) for who in self.state["chat"]["all"])
+
+    def did(self, act):
+        return [e["args"] for e in self.log if e["act"] == act]
+
+    def folder(self, mail):
+        return next((m["folder"] for m in self.state["mail"]["all"] if m["id"] == mail), "deleted")
 
 
 if __name__ == "__main__":

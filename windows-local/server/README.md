@@ -7,6 +7,8 @@ Built with Indic-Transcribe-Flex from Bodhan AI / AI4Bharat: English and 26 lang
 **What never does:** passwords and codes that Freefall asks for, what is said while it sleeps (unless it sounds like its name), and the names on the screen.
 Somebody who says “my password is …” without being asked has already sent that sentence when Freefall understands what it is.
 
+The gateway of the paid Freefall plan is something else: it is in [gate](gate/README.md).
+
 ## What it needs
 
 - 4 cores with AVX2, 3 GB of memory for the program, 4 GB on the disk. No graphics card.

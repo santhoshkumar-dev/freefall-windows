@@ -5,18 +5,25 @@ the registry are stand-ins.
 
   python -B tests/benchmark/test_setup.py
 """
+
 import re
-import sys
-import tempfile
 import time
 import unittest
-from pathlib import Path
 from unittest.mock import patch
 
 import test_listening as L
-from ffdesk import caption, common, continuous, plans, runtime, settings, setup, signin, welcome
+from ffdesk import caption, common, continuous, plans, settings, signin, welcome
 from ffdrive import cloud, winutil
-from PySide6.QtWidgets import QAbstractButton, QAbstractSlider, QAbstractSpinBox, QApplication, QComboBox, QLineEdit, QListWidget, QPlainTextEdit
+from PySide6.QtWidgets import (
+    QAbstractButton,
+    QAbstractSlider,
+    QAbstractSpinBox,
+    QApplication,
+    QComboBox,
+    QLineEdit,
+    QListWidget,
+    QPlainTextEdit,
+)
 
 d, p, v, pump = L.d, L.p, L.v, L.pump
 BARE = re.compile(r"\b(yes|no)\b", re.I)
@@ -24,9 +31,11 @@ BARE = re.compile(r"\b(yes|no)\b", re.I)
 
 class Registry:
     """As much of winreg as is used here. Nothing reaches the real one."""
+
     HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_SZ = "user", "machine", 1
 
-    def __init__(self): self.values, self.broken = {}, False
+    def __init__(self):
+        self.values, self.broken = {}, False
 
     def CreateKey(self, hive, path):
         if self.broken:
@@ -39,11 +48,17 @@ class Registry:
         return self.Key(hive, path)
 
     class Key(tuple):
-        def __new__(cls, *at): return super().__new__(cls, at)
-        def __enter__(self): return self
-        def __exit__(self, *_): pass
+        def __new__(cls, *at):
+            return super().__new__(cls, at)
 
-    def SetValueEx(self, key, name, _, kind, value): self.values[(*key, name)] = value
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            pass
+
+    def SetValueEx(self, key, name, _, kind, value):
+        self.values[(*key, name)] = value
 
     def DeleteValue(self, key, name):
         if (*key, name) not in self.values:
@@ -56,18 +71,29 @@ class Registry:
         return self.values[(*key, name)], 1
 
     @property
-    def starts(self): return [value for (_, path, _), value in self.values.items() if path.endswith("Run")]
+    def starts(self):
+        return [value for (_, path, _), value in self.values.items() if path.endswith("Run")]
 
 
 class Case(L.Case):
     def setUp(self):
         super().setUp()
         self.kept, self.registry, self.keys = dict(d.s), Registry(), {"gemini", "foundry"}
-        self.extra_patches = [patch.object(settings, "winreg", self.registry), patch.object(signin, "winreg", self.registry), patch.object(signin, "prompted", return_value=False),
-                              patch.object(caption, "protect", lambda w: None), patch.object(d, "in_front", lambda w: w.isVisible()), patch.object(d, "focus_back", lambda: None),
-                              *[patch.object(where, "credential", side_effect=lambda code, *a: "fixture" if code in self.keys else None) for where in (cloud, plans)],
-                              patch.object(common, "SETTLE", 0), patch.object(v.voice, "tune", lambda: None, create=True),
-                              patch.object(continuous.Continuous, "again", side_effect=lambda: self.again.append(d.s.get("pause")))]
+        self.extra_patches = [
+            patch.object(settings, "winreg", self.registry),
+            patch.object(signin, "winreg", self.registry),
+            patch.object(signin, "prompted", return_value=False),
+            patch.object(caption, "protect", lambda w: None),
+            patch.object(d, "in_front", lambda w: w.isVisible()),
+            patch.object(d, "focus_back", lambda: None),
+            *[
+                patch.object(where, "credential", side_effect=lambda code, *a: "fixture" if code in self.keys else None)
+                for where in (cloud, plans)
+            ],
+            patch.object(common, "SETTLE", 0),
+            patch.object(v.voice, "tune", lambda: None, create=True),
+            patch.object(continuous.Continuous, "again", side_effect=lambda: self.again.append(d.s.get("pause"))),
+        ]
         self.again, self.sheets = [], []
         for one in self.extra_patches:
             one.start()
@@ -88,7 +114,7 @@ class Case(L.Case):
     def open(self, sheet):
         self.sheets.append(sheet)
         sheet.open()
-        pump(.05)
+        pump(0.05)
         self.assertIs(QApplication.activeModalWidget(), sheet)
         return sheet
 
@@ -96,7 +122,7 @@ class Case(L.Case):
         """One phrase. What is said in answer."""
         before = len(self.spoken)
         super().hear(text)
-        pump(.05)
+        pump(0.05)
         return " ".join(self.spoken[before:])
 
 
@@ -117,6 +143,7 @@ class FirstStart(Case):
             self.assertEqual((self.asked, self.runs), ([], []))
             self.hear("Yes, I allow it.")
             return sheet.result()
+
         with patch.object(welcome.Welcome, "exec", shown):
             self.assertTrue(d.setup.first())
         self.assertEqual(seen, [(0, True, True, False), (1, True, True, False), (2, True, True, False)])
@@ -125,7 +152,7 @@ class FirstStart(Case):
     def test_without_a_key_it_does_not_go_on(self):
         self.keys = set()
         d.s.update(plan="key", cloud_provider="openai")
-        d.setup.on = True               # as in the first start: it listens on this PC
+        d.setup.on = True  # as in the first start: it listens on this PC
         sheet = self.open(welcome.Welcome(d))
         self.hear("Next.")
         self.hear("Next.")
@@ -230,7 +257,7 @@ class Settings(Case):
         self.registry.broken = True
         self.hear("Start with Windows.")
         self.hear("Yes.")
-        pump(.7)
+        pump(0.7)
         self.assertNotIn("WinError", " ".join(self.spoken))
         self.assertIn("did not let me", " ".join(self.spoken))
         self.assertFalse(d.s.get("startup"))
@@ -252,7 +279,7 @@ class Windows(Case):
         sheet = d.sheet = settings.Settings(d, page)
         self.sheets.append(sheet)
         sheet.show()
-        pump(.05)
+        pump(0.05)
         self.spoken.clear()
         return sheet
 
@@ -266,7 +293,7 @@ class Windows(Case):
             self.assertTrue(opened.called)
         sheet = self.settings()
         self.hear("Safety.")
-        self.assertEqual(sheet.now, 4)
+        self.assertEqual(sheet.names[sheet.now], "Safety")
         said = self.hear("Read it.")
         self.assertIn("Let Freefall draw on my screen: on", said)
         self.hear("Close.")
@@ -288,7 +315,7 @@ class Windows(Case):
             self.assertIn("closed already", self.hear("Close."))
             self.assertEqual(p.steps, [])
             with patch.object(p, "hear") as plan:
-                v.handle(dict(event="final", text="Close."))        # said once more it is meant
+                v.handle(dict(event="final", text="Close."))  # said once more it is meant
             self.assertTrue(plan.called)
             p.halt()
 
@@ -302,7 +329,7 @@ class Windows(Case):
             p.halt()
 
     def test_a_switch(self):
-        self.settings(4)
+        self.settings(settings.Settings.names.index("Safety"))
         self.hear("Turn off let Freefall draw on my screen.")
         self.assertFalse(d.s["drawing"])
         self.assertIn("on", self.hear("Turn on let Freefall draw on my screen."))
@@ -340,14 +367,29 @@ class Windows(Case):
     def test_no_control_without_a_name(self):
         """Voice Access and Narrator call them by it."""
         d.s.update(plan="key", cloud_provider="gemini")
-        sheets = [(settings.Settings(d), 5, lambda s, n: s.nav.button(n).setChecked(True)), (welcome.Welcome(d), 2, lambda s, n: s.page(n))]
+        sheets = [
+            (settings.Settings(d), len(settings.Settings.names), lambda s, n: s.nav.button(n).setChecked(True)),
+            (welcome.Welcome(d), 2, lambda s, n: s.page(n)),
+        ]
         for sheet, count, go in sheets:
             self.sheets.append(sheet)
             for n in range(count):
                 go(sheet, n)
-                kinds = QAbstractButton, QAbstractSlider, QAbstractSpinBox, QComboBox, QLineEdit, QListWidget, QPlainTextEdit
+                kinds = (
+                    QAbstractButton,
+                    QAbstractSlider,
+                    QAbstractSpinBox,
+                    QComboBox,
+                    QLineEdit,
+                    QListWidget,
+                    QPlainTextEdit,
+                )
                 for w in (w for kind in kinds for w in sheet.findChildren(kind)):
-                    if w.isHidden() or isinstance(w.parentWidget(), (QComboBox, QAbstractSpinBox)) or type(w).__name__ == "QScrollBar":
+                    if (
+                        w.isHidden()
+                        or isinstance(w.parentWidget(), (QComboBox, QAbstractSpinBox))
+                        or type(w).__name__ == "QScrollBar"
+                    ):
                         continue
                     name = w.accessibleName() or (w.text() if isinstance(w, QAbstractButton) else "")
                     self.assertRegex(name, "[A-Za-z]", (type(sheet).__name__, n, type(w).__name__))
@@ -378,22 +420,40 @@ class SignIn(Case):
         before = dict(self.registry.values)
         with patch.object(signin, "cameras", return_value=0):
             found = dict(signin.check())
-        self.assertEqual((found["Voice Access before sign-in"], found["face"], found["Freefall after sign-in"]), ("on", "off", "off"))
+        self.assertEqual(
+            (found["Voice Access before sign-in"], found["face"], found["Freefall after sign-in"]), ("on", "off", "off")
+        )
         self.assertEqual(self.registry.values, before)
 
     def test_what_nobody_can_read_is_not_guessed(self):
-        with patch.object(signin, "cameras", return_value=1), patch.object(self.registry, "OpenKey", side_effect=PermissionError):
+        with (
+            patch.object(signin, "cameras", return_value=1),
+            patch.object(self.registry, "OpenKey", side_effect=PermissionError),
+        ):
             self.assertEqual({state for _, state in signin.check()}, {"can't tell"})
 
     def test_a_start_that_windows_switched_off_is_off(self):
         settings.startup(True)
         self.assertEqual(dict(signin.check())["Freefall after sign-in"], "on")
-        self.registry.values["user", r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run", "FreefallDesk"] = b"\3" + bytes(11)
+        self.registry.values[
+            "user", r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run", "FreefallDesk"
+        ] = b"\3" + bytes(11)
         self.assertEqual(dict(signin.check())["Freefall after sign-in"], "off")
 
     def test_the_page_is_opened_after_a_yes(self):
-        with patch.object(signin, "check", return_value=[("Voice Access before sign-in", "off"), ("face", "off"), ("PIN", "can't tell"), ("Freefall after sign-in", "on")]), \
-                patch.object(signin.os, "startfile", create=True) as opened:
+        with (
+            patch.object(
+                signin,
+                "check",
+                return_value=[
+                    ("Voice Access before sign-in", "off"),
+                    ("face", "off"),
+                    ("PIN", "can't tell"),
+                    ("Freefall after sign-in", "on"),
+                ],
+            ),
+            patch.object(signin.os, "startfile", create=True) as opened,
+        ):
             said = self.hear("Check my sign-in.")
             self.assertIn("can't tell", said)
             self.assertFalse(opened.called)

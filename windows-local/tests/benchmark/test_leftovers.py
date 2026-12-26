@@ -1,4 +1,5 @@
 """What a cut-off task leaves behind is removed, and nothing else."""
+
 import os
 import sys
 import tempfile
@@ -14,7 +15,12 @@ class Leftovers(unittest.TestCase):
     def test_only_old_stores_go(self):
         with tempfile.TemporaryDirectory() as root:
             root = Path(root)
-            for name, file, hours in (("ffdrive-old", "tasks.sqlite", 3), ("ffdrive-new", "tasks.sqlite", 0), ("ffdrive-else", "letter.txt", 3), ("other", "tasks.sqlite", 3)):
+            for name, file, hours in (
+                ("ffdrive-old", "tasks.sqlite", 3),
+                ("ffdrive-new", "tasks.sqlite", 0),
+                ("ffdrive-else", "letter.txt", 3),
+                ("other", "tasks.sqlite", 3),
+            ):
                 (root / name).mkdir()
                 (root / name / file).write_text("x")
                 for path in (root / name / file, root / name):

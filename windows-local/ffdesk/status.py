@@ -3,6 +3,7 @@
 A click on it opens the black field to type in, see field.py, and the round button stops. When nobody listens the black field stands there
 instead of the pill. While Freefall works with the mouse, no click lands on any of this but on that button.
 """
+
 import math
 import os
 import time
@@ -16,8 +17,8 @@ from .field import Field
 from .theme import protect
 
 FLAGS = Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus
-CHANGE = .28            # seconds from one look to the next
-WIPE = .34              # seconds in which new words come in
+CHANGE = 0.28  # seconds from one look to the next
+WIPE = 0.34  # seconds in which new words come in
 
 
 class Stop(QWidget):
@@ -103,12 +104,12 @@ class Status(QWidget):
         self.words, self.old, self.told = "Listening", "", 0.0
         self.look, self.before, self.since = "listening", None, 0.0
         self.wide, self.aim, self.moved = 0.0, 0.0, 0.0
-        self.level = self.heard = 0.0       # how loud the user speaks
+        self.level = self.heard = 0.0  # how loud the user speaks
         self.behind, self.seen = None, 0.0  # what lies under the pill, tiny: for the frosted glass
-        self.held = ""                      # keys that are held down
-        self.beside = False                 # it steps aside for a click
+        self.held = ""  # keys that are held down
+        self.beside = False  # it steps aside for a click
         self.text = Words(self)
-        self.away = self.full = False       # put away by the user; a film fills the screen
+        self.away = self.full = False  # put away by the user; a film fills the screen
         self.button = Stop(self)
         self.catch = Catch(self)
         self.field = Field(self)
@@ -123,7 +124,7 @@ class Status(QWidget):
             words = f"{self.held} · {words}"
         if words != self.words:
             # While somebody speaks the words grow at the end: what stands there already does not come in anew
-            grows = words.startswith(self.words[:max(4, len(self.words) - 6)]) and look == "hearing"
+            grows = words.startswith(self.words[: max(4, len(self.words) - 6)]) and look == "hearing"
             self.old, self.words = "" if grows else self.words, words
             self.told = now - (WIPE if grows else 0)
             self.measure()
@@ -139,6 +140,7 @@ class Status(QWidget):
         def back():
             if self.words == said:
                 self.desk.listener.rest() if self.desk.listener.active else self.desk.plan.show()
+
         QTimer.singleShot(round(seconds * 1000), back)
 
     def loud(self, level):
@@ -153,7 +155,7 @@ class Status(QWidget):
     # ---- where it is
     def scale(self):
         screen = self.screen_()
-        self.k = min(1.7, max(.9, screen.geometry().height() / 1080)) if screen else 1.0
+        self.k = min(1.7, max(0.9, screen.geometry().height() / 1080)) if screen else 1.0
         self.resize(round(self.WIDE * self.k), round(self.HIGH * self.k))
         self.measure()
         self.wide = self.aim
@@ -177,7 +179,11 @@ class Status(QWidget):
 
     def cover(self):
         """What the blossom and the pill cover on the screen."""
-        r = (self.field.capsule().translated(self.field.x(), self.field.y()) if self.field.shape else self.pill().translated(self.x(), self.y()))
+        r = (
+            self.field.capsule().translated(self.field.x(), self.field.y())
+            if self.field.shape
+            else self.pill().translated(self.x(), self.y())
+        )
         return r.united(QRectF(self.centre().x() - 34 * self.k, self.y(), 68 * self.k, self.TOP * self.k))
 
     def font_(self):
@@ -200,7 +206,9 @@ class Status(QWidget):
     def fit(self):
         """The button goes with the end of the pill."""
         at, side = self.knob(self.pill()), round((self.KNOB + 6) * self.k)
-        self.button.setGeometry(QRect(round(self.x() + at.x() - side / 2), round(self.y() + at.y() - side / 2), side, side))
+        self.button.setGeometry(
+            QRect(round(self.x() + at.x() - side / 2), round(self.y() + at.y() - side / 2), side, side)
+        )
         self.catch.setGeometry(self.geometry())
         self.catch.update()
 
@@ -228,8 +236,10 @@ class Status(QWidget):
                 return
         if d.asks():
             field.take("ask")
-        elif field.shape == "open" and (field.entry.hasFocus() or field.entry.text().strip() or field.left.isActive() or not works):
-            pass                        # somebody is typing
+        elif field.shape == "open" and (
+            field.entry.hasFocus() or field.entry.text().strip() or field.left.isActive() or not works
+        ):
+            pass  # somebody is typing
         elif works or d.listener.wanted or d.listener.active:
             field.take("")
         else:
@@ -240,7 +250,10 @@ class Status(QWidget):
         """What can be clicked at the moment."""
         if self.beside:
             return
-        for window, there in ((self.button, self.shows_pill()), (self.catch, not works and self.field.shape in ("", "rest"))):
+        for window, there in (
+            (self.button, self.shows_pill()),
+            (self.catch, not works and self.field.shape in ("", "rest")),
+        ):
             if there != window.isVisible():
                 self.fit()
                 self.reveal(window) if there else window.hide()
@@ -264,13 +277,20 @@ class Status(QWidget):
 
     def filled(self):
         from ffdrive import winutil as wu
+
         front = wu.foreground()
-        if not front or front.pid == os.getpid() or front.cls in ("Progman", "WorkerW", "Shell_TrayWnd", "XamlExplorerHostIslandWindow"):
+        if (
+            not front
+            or front.pid == os.getpid()
+            or front.cls in ("Progman", "WorkerW", "Shell_TrayWnd", "XamlExplorerHostIslandWindow")
+        ):
             return False
         if wu.user32.IsZoomed(front.hwnd) and wu.user32.GetWindowLongW(front.hwnd, -16) & 0xC40000:
-            return False                # only maximized: where the taskbar hides itself, that covers the whole screen as well. A film takes the frame away
+            return False  # only maximized: where the taskbar hides itself, that covers the whole screen as well. A film takes the frame away
         near = wu.user32.MonitorFromWindow
-        return tuple(front.rect) == tuple(wu.monitor_rect_for(front.hwnd)) and near(front.hwnd, 2) == near(int(self.winId()), 2)
+        return tuple(front.rect) == tuple(wu.monitor_rect_for(front.hwnd)) and near(front.hwnd, 2) == near(
+            int(self.winId()), 2
+        )
 
     def dodge(self):
         """Something below is to be clicked: whatever could catch that click steps aside for a moment."""
@@ -342,23 +362,35 @@ class Status(QWidget):
 
     def step(self):
         now = time.monotonic()
-        if now - self.seen > (.45 if self.look != "asleep" else 3) and not self.desk.preview and self.shows_pill():
+        if now - self.seen > (0.45 if self.look != "asleep" else 3) and not self.desk.preview and self.shows_pill():
             self.seen, new = now, self.peek()
             if new != self.behind:
                 self.behind = new
                 self.update()
-        self.level += (self.heard - self.level) * (.5 if self.heard > self.level else .16)
-        self.heard *= .72
-        if abs(self.aim - self.wide) > .4:
-            self.wide += (self.aim - self.wide) * .26
+        self.level += (self.heard - self.level) * (0.5 if self.heard > self.level else 0.16)
+        self.heard *= 0.72
+        if abs(self.aim - self.wide) > 0.4:
+            self.wide += (self.aim - self.wide) * 0.26
             self.fit()
         elif self.wide != self.aim:
             self.wide = self.aim
             self.fit()
-        busy = now - self.since < CHANGE or now - self.told < WIPE + .1 or self.wide != self.aim or self.level > .04
+        busy = now - self.since < CHANGE or now - self.told < WIPE + 0.1 or self.wide != self.aim or self.level > 0.04
         # A sleeping blossom hardly moves, and costs nothing
-        self.clock.setInterval(16 if busy else 200 if self.look == "asleep" else 120 if self.resting() else 40 if self.look in ("working", "hearing") else 66)
-        self.update(self.rect() if busy else QRectF(self.width() / 2 - 44 * self.k, 0, 88 * self.k, 64 * self.k).toAlignedRect())
+        self.clock.setInterval(
+            16
+            if busy
+            else 200
+            if self.look == "asleep"
+            else 120
+            if self.resting()
+            else 40
+            if self.look in ("working", "hearing")
+            else 66
+        )
+        self.update(
+            self.rect() if busy else QRectF(self.width() / 2 - 44 * self.k, 0, 88 * self.k, 64 * self.k).toAlignedRect()
+        )
 
     def paintEvent(self, event):
         p = QPainter(self)
@@ -368,29 +400,49 @@ class Status(QWidget):
     def draw(self, p, now):
         k, r = self.k, self.pill()
         p.setRenderHint(QPainter.Antialiasing)
-        glow = 1 + (.03 * math.sin(now * 3.2) if self.look == "working" else 0)
+        glow = 1 + (0.03 * math.sin(now * 3.2) if self.look == "working" else 0)
         shown = 1 - min(1.0, self.field.solid) if self.field.isVisible() else 1.0
-        if shown > .02 and not (self.field.shape and self.field.way.state() != self.field.way.State.Running):
+        if shown > 0.02 and not (self.field.shape and self.field.way.state() != self.field.way.State.Running):
             p.save()
             p.setOpacity(shown)
             self.draw_pill(p, now, k, r)
             p.restore()
         look = "listening" if self.resting() else self.look
-        glass.blossom(p, QPointF(self.width() / 2, self.MIDDLE * k), self.FLOWER * k * glow, look, now, self.before, min(1.0, (now - self.since) / CHANGE), self.level, self.desk.theme.reduce, away=self.desk.overlay.away)
+        glass.blossom(
+            p,
+            QPointF(self.width() / 2, self.MIDDLE * k),
+            self.FLOWER * k * glow,
+            look,
+            now,
+            self.before,
+            min(1.0, (now - self.since) / CHANGE),
+            self.level,
+            self.desk.theme.reduce,
+            away=self.desk.overlay.away,
+        )
 
     def draw_pill(self, p, now, k, r):
         glass.frosted(p, r, behind=self.behind)
         room = QRectF(r.left() + self.LEFT * k, r.top(), max(1.0, self.wide), r.height())
         ink, came = QColor("#17171b"), now - self.told
-        if self.old and came < .13:
+        if self.old and came < 0.13:
             p.save()
-            p.setOpacity(1 - came / .13)
+            p.setOpacity(1 - came / 0.13)
             glass.faded(p, room, self.old, self.font_(), ink, 1.0, 30 * k, cut=True)
             p.restore()
         full = QFontMetricsF(self.font_()).horizontalAdvance(self.words)
         if self.look == "hearing" and full > self.aim + 1:
-            glass.ending(p, room, self.words, self.font_(), ink, 26 * k)        # what is being said right now
+            glass.ending(p, room, self.words, self.font_(), ink, 26 * k)  # what is being said right now
         else:
-            glass.faded(p, room, self.words, self.font_(), ink, glass.out(max(0.0, came - (.08 if self.old else 0)) / WIPE), 34 * k, cut=full > self.aim + 1)
+            glass.faded(
+                p,
+                room,
+                self.words,
+                self.font_(),
+                ink,
+                glass.out(max(0.0, came - (0.08 if self.old else 0)) / WIPE),
+                34 * k,
+                cut=full > self.aim + 1,
+            )
         if not self.button.isVisible():
             glass.stop_sign(p, self.knob(r), self.KNOB * k)

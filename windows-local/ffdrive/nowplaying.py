@@ -2,6 +2,7 @@
 
 The same list as on the media keys' panel (GlobalSystemMediaTransportControlsSessionManager), asked without PowerShell.
 """
+
 from __future__ import annotations
 
 import ctypes as c
@@ -45,7 +46,7 @@ def _result(operation, seconds=1.2, plain=False):
         while (state := _number(info, 7)) == 0:
             if time.monotonic() > end:
                 raise OSError("Windows does not answer about media")
-            time.sleep(.002)
+            time.sleep(0.002)
         if state != 1:
             raise OSError("Windows could not tell about media")
         if plain:
@@ -59,7 +60,7 @@ def _result(operation, seconds=1.2, plain=False):
 
 
 def _manager():
-    _BASE.RoInitialize(1)           # says so if the thread has another kind already, and that is fine too
+    _BASE.RoInitialize(1)  # says so if the thread has another kind already, and that is fine too
     name, factory = P(), P()
     _BASE.WindowsCreateString(_CLASS, len(_CLASS), c.byref(name))
     try:
@@ -89,7 +90,12 @@ def _told(session):
     try:
         about = _result(interface(session, 7))
         info = interface(session, 9)
-        return dict(title=_text(about, 6) if about else "", artist=_text(about, 9) if about else "", state=_STATES.get(_number(info, 7), ""), source=_text(session, 6))
+        return dict(
+            title=_text(about, 6) if about else "",
+            artist=_text(about, 9) if about else "",
+            state=_STATES.get(_number(info, 7), ""),
+            source=_text(session, 6),
+        )
     finally:
         release(about)
         release(info)
@@ -104,7 +110,7 @@ def sessions() -> list[dict]:
             try:
                 found.append(_told(session))
             except OSError:
-                continue            # it has just ended
+                continue  # it has just ended
         return found
     finally:
         release(manager)
@@ -134,9 +140,11 @@ def control(action, seconds=1.6) -> str:
         if _result(interface(session, _DO[action]), plain=True):
             while time.monotonic() < end:
                 now = _told(session)
-                if now["state"] == {"pause": "Paused", "play": "Playing"}.get(action, now["state"]) and (action in ("pause", "play") or now["title"] != before):
+                if now["state"] == {"pause": "Paused", "play": "Playing"}.get(action, now["state"]) and (
+                    action in ("pause", "play") or now["title"] != before
+                ):
                     return _DONE[action]
-                time.sleep(.03)
+                time.sleep(0.03)
         raise OSError("The player did not react.")
     finally:
         release(session)

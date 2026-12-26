@@ -5,6 +5,9 @@ You choose who thinks for Freefall: a provider with your own key, or a model on 
 | What | Where it goes |
 |---|---|
 | Your voice | It stays on this PC. A speech model on your graphics card writes down what you say, and the sound is not saved. |
+| Your voice, when a speech service listens | Only when you chose that in the settings, or with the Freefall plan on a PC without a speech model. The sound of what is said goes there while you talk, encrypted, and the words come back: to Sarvam AI in India, or to your own server. Passwords and codes that Freefall asks for, and everything that is said while it sleeps or waits for its name, stay on this PC. |
+| With the Freefall plan | Your words, the picture of the window and your voice go through our server to the same services. Nothing of it is kept or logged there, only how much it was: seconds, number of questions, credits. Your account has your name, your e-mail address, the name of your PC, and a fingerprint of it, so that the free credits are given only once. |
+| Paying | On a page of Razorpay in your browser. Freefall never sees a card number, and none is on this PC. |
 | What you ask for | Your words and the names of what is on the window in front go to the AI you chose, again after each action until the task is done. A picture of that window goes along when the names say too little, when your words are about how something looks, or when the AI asks for it. So whatever you can see in that window can be sent, also a private chat or document. Fixed commands such as "stop", "scroll down", "show numbers" and dictation are not sent. |
 | With a model on this PC | The same goes only to that model, on this PC or in your home network. |
 | Your microphone | Listened to on this PC only. While something plays, Windows takes the sound of the speakers out of it, also on this PC. Nothing of it is recorded. |

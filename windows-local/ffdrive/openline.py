@@ -6,6 +6,7 @@ pointer can set out while the end of the answer is still being written. Whatever
 Nothing is asked to be stored. The other side remembers the last answer of a line in its memory as long as the line is open, so it is
 closed after a few minutes without a question, and opened again as soon as somebody begins to speak.
 """
+
 from __future__ import annotations
 
 import base64
@@ -53,8 +54,21 @@ class Wire:
             raise
         self.rest = b""
         try:
-            lines = {"Host": host, "Upgrade": "websocket", "Connection": "Upgrade", "Sec-WebSocket-Key": key, "Sec-WebSocket-Version": "13", **headers}
-            self.sock.sendall((f"GET {path} HTTP/1.1\r\n" + "".join(f"{name}: {value}\r\n" for name, value in lines.items()) + "\r\n").encode("latin-1"))
+            lines = {
+                "Host": host,
+                "Upgrade": "websocket",
+                "Connection": "Upgrade",
+                "Sec-WebSocket-Key": key,
+                "Sec-WebSocket-Version": "13",
+                **headers,
+            }
+            self.sock.sendall(
+                (
+                    f"GET {path} HTTP/1.1\r\n"
+                    + "".join(f"{name}: {value}\r\n" for name, value in lines.items())
+                    + "\r\n"
+                ).encode("latin-1")
+            )
             while b"\r\n\r\n" not in self.rest:
                 self._more()
                 if len(self.rest) > 65536:
@@ -78,9 +92,20 @@ class Wire:
 
     def _put(self, kind, data):
         size, mask = len(data), os.urandom(4)
-        head = bytes([128 | size]) if size < 126 else b"\xfe" + struct.pack(">H", size) if size < 65536 else b"\xff" + struct.pack(">Q", size)
+        head = (
+            bytes([128 | size])
+            if size < 126
+            else b"\xfe" + struct.pack(">H", size)
+            if size < 65536
+            else b"\xff" + struct.pack(">Q", size)
+        )
         cover = (mask * (size // 4 + 1))[:size]
-        self.sock.sendall(bytes([128 | kind]) + head + mask + (int.from_bytes(data, "big") ^ int.from_bytes(cover, "big")).to_bytes(size, "big"))
+        self.sock.sendall(
+            bytes([128 | kind])
+            + head
+            + mask
+            + (int.from_bytes(data, "big") ^ int.from_bytes(cover, "big")).to_bytes(size, "big")
+        )
 
     def _frame(self):
         """(kind, content, whether it is the last part). Nothing is taken away before all of it is there."""
@@ -95,8 +120,8 @@ class Wire:
             if size is not None and size > LARGEST:
                 raise Closed()
             if size is not None and len(b) >= at + size:
-                self.rest = b[at + size:]
-                return b[0] & 15, b[at:at + size], bool(b[0] & 128)
+                self.rest = b[at + size :]
+                return b[0] & 15, b[at : at + size], bool(b[0] & 128)
             self._more()
 
     def send(self, thing):
@@ -125,7 +150,7 @@ class Wire:
             if not (self.rest or self.sock.pending() or select.select([self.sock], [], [], 0)[0]):
                 return True
             usual = self.sock.gettimeout()
-            self.sock.settimeout(.02)
+            self.sock.settimeout(0.02)
             try:
                 while True:
                     kind, data, _ = self._frame()
@@ -134,7 +159,7 @@ class Wire:
                     if kind == PING:
                         self._put(PONG, data)
             except TimeoutError:
-                return True             # that was all
+                return True  # that was all
             finally:
                 self.sock.settimeout(usual)
         except (OSError, ValueError):
@@ -158,12 +183,12 @@ class Wire:
                         self._put(PONG, data)
             finally:
                 self.sock.settimeout(usual)
-        except (OSError, ValueError):       # also when no answer came in time
+        except (OSError, ValueError):  # also when no answer came in time
             return False
 
     def close(self):
         try:
-            self.sock.settimeout(.5)
+            self.sock.settimeout(0.5)
             self._put(BYE, struct.pack(">H", 1000))
         except (OSError, ValueError):
             pass
@@ -172,15 +197,16 @@ class Wire:
 
 class OpenLine(Kept):
     """`exchange` for the answers of a model (/responses) over the open line. Everything else, and every failure of that line, goes over HTTPS."""
-    LIFE = 50 * 60      # seconds. The other side ends a line after an hour
-    QUIET = 240         # seconds without a question, after which it is closed
+
+    LIFE = 50 * 60  # seconds. The other side ends a line after an hour
+    QUIET = 240  # seconds without a question, after which it is closed
 
     def __init__(self, connect=None, timeout=30, dial=Wire):
         super().__init__(connect)
         self.timeout, self.dial = timeout, dial
         self.wire, self.base, self.born = None, None, 0.0
-        self.able = True        # this address has such a line
-        self.hear = None        # is told the answer so far, whenever more of it has come
+        self.able = True  # this address has such a line
+        self.hear = None  # is told the answer so far, whenever more of it has come
         self.end = None
 
     def open(self, base, headers=None):
@@ -194,7 +220,7 @@ class OpenLine(Kept):
                     self.hang_up()
                     self._dial(base, headers)
         except (OSError, Refused):
-            pass                        # the question itself will report it
+            pass  # the question itself will report it
         finally:
             self._rest()
 
@@ -204,7 +230,9 @@ class OpenLine(Kept):
             return self.wire, False
         self.hang_up()
         url = urlsplit(base)
-        self.wire = self.dial(url.netloc, url.path + "/responses", {"User-Agent": "Freefall/1.0", **headers}, self.timeout)
+        self.wire = self.dial(
+            url.netloc, url.path + "/responses", {"User-Agent": "Freefall/1.0", **headers}, self.timeout
+        )
         self.base, self.born = base, time.monotonic()
         return self.wire, True
 
@@ -232,7 +260,7 @@ class OpenLine(Kept):
             try:
                 with self.lock:
                     return self._talk(base, headers, body)
-            except Refused as no:       # a wrong key, or a server that is too busy, may be over the next time
+            except Refused as no:  # a wrong key, or a server that is too busy, may be over the next time
                 self.able = no.status in (301, 302, 303, 307, 308, 401, 403, 408, 429) or no.status >= 500
             except Closed:
                 pass
@@ -245,14 +273,17 @@ class OpenLine(Kept):
             try:
                 wire, new = self._dial(base, headers)
             except OSError as problem:
-                raise Closed() from problem             # the normal way tells what is wrong
+                raise Closed() from problem  # the normal way tells what is wrong
             try:
                 wire.send({**body, "type": "response.create"})
                 return self._answer(wire)
             except TimeoutError as slow:
                 self.hang_up()
                 raise unreachable(slow) from None
-            except (OSError, ValueError) as problem:    # it hung up while it was resting: then the question goes over a new line
+            except (
+                OSError,
+                ValueError,
+            ) as problem:  # it hung up while it was resting: then the question goes over a new line
                 self.hang_up()
                 if new:
                     raise Closed() from problem
@@ -270,19 +301,29 @@ class OpenLine(Kept):
                     self.hear(text)
             elif kind == "response.output_text.done" and text:
                 if self.hear:
-                    self.hear(text + "\n")         # all of its lines are there. What is only bookkeeping follows up to a second later
+                    self.hear(
+                        text + "\n"
+                    )  # all of its lines are there. What is only bookkeeping follows up to a second later
             elif kind in ("response.completed", "response.incomplete"):
                 return event.get("response") or {}
             elif kind in ("response.failed", "error"):
-                self.hang_up()          # after an error the other side closes it as well
+                self.hang_up()  # after an error the other side closes it as well
                 raise self._problem(event)
 
     @staticmethod
     def _problem(event):
         error = event.get("error") or (event.get("response") or {}).get("error") or {}
-        code, status = f'{error.get("code") or ""} {error.get("type") or ""}', event.get("status")
+        code, status = f"{error.get('code') or ''} {error.get('type') or ''}", event.get("status")
         if "websocket" in code:
-            return Closed()             # it has lived for too long
+            return Closed()  # it has lived for too long
         if type(status) is not int or status < 400:
-            status = 429 if re.search(r"rate|quota|too_many", code, re.I) else 404 if re.search(r"not_?found", code, re.I) else 400 if "invalid" in code else 500
+            status = (
+                429
+                if re.search(r"rate|quota|too_many", code, re.I)
+                else 404
+                if re.search(r"not_?found", code, re.I)
+                else 400
+                if "invalid" in code
+                else 500
+            )
         return refusal(status, json.dumps({"error": error}).encode("utf-8"))

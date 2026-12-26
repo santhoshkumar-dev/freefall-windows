@@ -1,7 +1,8 @@
 """Going from one app or window to another: what is open and what it is called, which window is meant, and the way there without the taskbar. Pretended windows.
 
-  app/brain/python/python.exe -B tests/benchmark/test_switching.py
+app/brain/python/python.exe -B tests/benchmark/test_switching.py
 """
+
 import sys
 import time
 import unittest
@@ -33,7 +34,7 @@ class Pretended(unittest.TestCase):
         self.resolve = window(14, "resolve.exe", "Project Manager", "Qt652QWindowIcon", "DaVinci Resolve")
         self.tray = window(15, "twinkle tray.exe", "Twinkle Tray Panel", product="Twinkle Tray", tool=True)
         self.chat = window(16, "localsend_app.exe", "LocalSend", "FLUTTER_RUNNER_WIN32_WINDOW", "localsend")
-        self.open = [self.edge, self.setup, self.resolve, self.check, self.chat, self.tray]       # the one in front first
+        self.open = [self.edge, self.setup, self.resolve, self.check, self.chat, self.tray]  # the one in front first
         self.focused, self.away = [], []
 
         def put_away(hwnd):
@@ -41,13 +42,26 @@ class Pretended(unittest.TestCase):
             SMALL[hwnd] = True
             self.open.sort(key=lambda w: SMALL.get(w.hwnd, False))
             return True
+
         def focus(hwnd, timeout=2.0):
             self.focused.append(hwnd)
             self.open.sort(key=lambda w: w.hwnd != hwnd)
             return True
-        for where, name, new in ((winutil, "top_windows", lambda: list(self.open)), (winutil, "foreground", lambda: self.open[0]), (winutil, "focus", focus), (winutil, "put_away", put_away), (winutil, "product", lambda pid: PRODUCT.get(pid, "")),
-                                 (winutil, "is_tool", lambda hwnd: TOOL.get(hwnd, False)), (winutil, "is_float", lambda w: False), (winutil, "protected_reason", lambda w: None), (launcher, "start_apps", lambda refresh=False: {"davinci resolve": "x", "cloud drive": "y"}),
-                                 (launcher, "known_apps", lambda: {"davinci resolve": "x", "cloud drive": "y"}), (window_actions, "app_windows", lambda own=0: [w for w in self.open]), (winutil, "minimised", lambda hwnd: SMALL.get(hwnd, False))):
+
+        for where, name, new in (
+            (winutil, "top_windows", lambda: list(self.open)),
+            (winutil, "foreground", lambda: self.open[0]),
+            (winutil, "focus", focus),
+            (winutil, "put_away", put_away),
+            (winutil, "product", lambda pid: PRODUCT.get(pid, "")),
+            (winutil, "is_tool", lambda hwnd: TOOL.get(hwnd, False)),
+            (winutil, "is_float", lambda w: False),
+            (winutil, "protected_reason", lambda w: None),
+            (launcher, "start_apps", lambda refresh=False: {"davinci resolve": "x", "cloud drive": "y"}),
+            (launcher, "known_apps", lambda: {"davinci resolve": "x", "cloud drive": "y"}),
+            (window_actions, "app_windows", lambda own=0: [w for w in self.open]),
+            (winutil, "minimised", lambda hwnd: SMALL.get(hwnd, False)),
+        ):
             p = patch.object(where, name, new)
             p.start()
             self.addCleanup(p.stop)
@@ -66,20 +80,44 @@ class Nearly(Pretended):
         self.open.append(chatgpt)
         self.assertEqual(switching.nearly("Go to Charger PT"), ("Charger PT", "ChatGPT"))
         self.assertEqual(switching.nearly("open flawed code"), ("flawed code", "Claude"))
-        for said in ("go to chatgpt", "go to the first tab", "open the mail", "what is this", "go to weather", "scroll down on the chat"):
+        for said in (
+            "go to chatgpt",
+            "go to the first tab",
+            "open the mail",
+            "what is this",
+            "go to weather",
+            "scroll down on the chat",
+        ):
             self.assertIsNone(switching.nearly(said), said)
 
 
 class Known(Pretended):
     def test_an_app_that_nobody_has_listed_is_called_as_windows_calls_it(self):
-        self.assertEqual([window_actions.display_name(w) for w in self.open], ["Microsoft Edge", "Claude", "DaVinci Resolve", "Claude", "LocalSend", "Twinkle Tray"])
-        self.assertEqual(launcher.windows_called("davinci resolve"), [self.resolve], "it is open, and is not started a second time")
+        self.assertEqual(
+            [window_actions.display_name(w) for w in self.open],
+            ["Microsoft Edge", "Claude", "DaVinci Resolve", "Claude", "LocalSend", "Twinkle Tray"],
+        )
+        self.assertEqual(
+            launcher.windows_called("davinci resolve"), [self.resolve], "it is open, and is not started a second time"
+        )
 
     def test_what_the_model_is_told(self):
         told = switching.told(self.edge)
-        self.assertEqual(told, ['Claude with 2 windows: Claude 1 "Freefall Windows voice assistant setup", Claude 2 "Multi-account session check"', "DaVinci Resolve", "LocalSend"], "titles only where they are needed to choose")
+        self.assertEqual(
+            told,
+            [
+                'Claude with 2 windows: Claude 1 "Freefall Windows voice assistant setup", Claude 2 "Multi-account session check"',
+                "DaVinci Resolve",
+                "LocalSend",
+            ],
+            "titles only where they are needed to choose",
+        )
         self.open.sort(key=lambda w: w is not self.check)
-        self.assertIn('Claude 2 "Multi-account session check" in front', switching.told(self.check)[0], "the numbers stay, whichever was used last")
+        self.assertIn(
+            'Claude 2 "Multi-account session check" in front',
+            switching.told(self.check)[0],
+            "the numbers stay, whichever was used last",
+        )
 
 
 class Which(Pretended):
@@ -88,8 +126,25 @@ class Which(Pretended):
         return found.win.hwnd if found.win else [w.hwnd for w in found.several]
 
     def test_by_number_by_title_and_by_words(self):
-        for words, want in (("Claude 1", 12), ("Claude 2", 13), ("claude 2", 13), ('Claude: Multi-account session check', 13), ("Freefall Windows voice assistant setup", 12), ("freefall windows voice assistance setup", 12), ("the second Claude window", 13),
-                            ("1st cloud window", 12), ("DaVinci Resolve", 14), ("davinci resolve app", 14), ("resolve", 14), ("LocalSend", 16), ("local send", 16), ("Edge", 11), ("Blender", []), ("window of my dreams", []), ("Claude 7", [])):
+        for words, want in (
+            ("Claude 1", 12),
+            ("Claude 2", 13),
+            ("claude 2", 13),
+            ("Claude: Multi-account session check", 13),
+            ("Freefall Windows voice assistant setup", 12),
+            ("freefall windows voice assistance setup", 12),
+            ("the second Claude window", 13),
+            ("1st cloud window", 12),
+            ("DaVinci Resolve", 14),
+            ("davinci resolve app", 14),
+            ("resolve", 14),
+            ("LocalSend", 16),
+            ("local send", 16),
+            ("Edge", 11),
+            ("Blender", []),
+            ("window of my dreams", []),
+            ("Claude 7", []),
+        ):
             self.assertEqual(self.find(words), want, words)
 
     def test_the_other_one(self):
@@ -102,9 +157,28 @@ class Which(Pretended):
         self.assertEqual(self.find("the other Claude window"), 12)
 
     def test_what_is_so_clear_that_nobody_has_to_be_asked(self):
-        for said, want in (("Go to 1st cloud window.", 12), ("switch to the other Claude window", None), ("Go to this Freefall Windows voice assistant setup.", 12), ("Okay, go to DaVinci Resolve", 14), ("switch to LocalSend", 14 + 2),
-                           ("go to history", None), ("go to the first link", None), ("open the second post", None), ("go to google.com", None), ("Go to Clark", None), ("open Claude and write hello", None), ("open a new window", None), ("go home", None),
-                           ("go to youtube", None), ("go back to the app before", 12), ("Switch to the previous window.", 12), ("go back", None), ("go to the cloud drive app", None), ("close the other Claude window", None), ("go to cloud", None)):
+        for said, want in (
+            ("Go to 1st cloud window.", 12),
+            ("switch to the other Claude window", None),
+            ("Go to this Freefall Windows voice assistant setup.", 12),
+            ("Okay, go to DaVinci Resolve", 14),
+            ("switch to LocalSend", 14 + 2),
+            ("go to history", None),
+            ("go to the first link", None),
+            ("open the second post", None),
+            ("go to google.com", None),
+            ("Go to Clark", None),
+            ("open Claude and write hello", None),
+            ("open a new window", None),
+            ("go home", None),
+            ("go to youtube", None),
+            ("go back to the app before", 12),
+            ("Switch to the previous window.", 12),
+            ("go back", None),
+            ("go to the cloud drive app", None),
+            ("close the other Claude window", None),
+            ("go to cloud", None),
+        ):
             self.assertEqual(switching.clear(said), want, said)
         winutil.focus(12)
         self.assertEqual(switching.clear("switch to the other Claude window"), 13)
@@ -115,8 +189,23 @@ class Going(Pretended):
     """The lines of the model."""
 
     def eye(self, task="go to the other Claude window", win=None, rows=()):
-        one = eyes.Eyes(lambda *_, **more: None, lambda: False, ear=eyes.Quiet(), ask=None, confirm=None, apps=(), task=task)
-        one.t = NS(win=win or self.open[0], rows=list(rows), listing=list(rows), view=None, orders=[], moved=False, still=False, agreed="", sure=True, did=[], typed=[], whole=True)
+        one = eyes.Eyes(
+            lambda *_, **more: None, lambda: False, ear=eyes.Quiet(), ask=None, confirm=None, apps=(), task=task
+        )
+        one.t = NS(
+            win=win or self.open[0],
+            rows=list(rows),
+            listing=list(rows),
+            view=None,
+            orders=[],
+            moved=False,
+            still=False,
+            agreed="",
+            sure=True,
+            did=[],
+            typed=[],
+            whole=True,
+        )
         one.tapped = []
         one.tap = lambda win, point, how="click", still=None: one.tapped.append(point) or dict(ok=True)
         one.look = lambda first=False: (self.open[0], [])
@@ -141,8 +230,26 @@ class Going(Pretended):
     def test_the_taskbar_is_no_detour(self):
         bar = window(99, "explorer.exe", "Taskbar", "Shell_TrayWnd")
         names = "Task View", "Claude - 2 running windows", "LocalSend - 1 running window", "YouTube Music pinned"
-        rows = [dict(kind=BUTTON, title=name, rect=(100 * n, 760, 90, 40), selected=False, enabled=True, value="", above="", more=[], id="", help="") for n, name in enumerate(names)]
-        for line in ("click Claude - 2 running windows #2", "hover Claude - 2 running windows #2", "click Task View #1"):
+        rows = [
+            dict(
+                kind=BUTTON,
+                title=name,
+                rect=(100 * n, 760, 90, 40),
+                selected=False,
+                enabled=True,
+                value="",
+                above="",
+                more=[],
+                id="",
+                help="",
+            )
+            for n, name in enumerate(names)
+        ]
+        for line in (
+            "click Claude - 2 running windows #2",
+            "hover Claude - 2 running windows #2",
+            "click Task View #1",
+        ):
             one = self.eye(win=bar, rows=rows)
             out, story = self.carry(one, line)
             self.assertEqual((out, one.tapped, self.focused), ([AGAIN], [], []), line)
@@ -171,8 +278,20 @@ class Going(Pretended):
 
 class Away(Pretended):
     def test_what_is_to_be_put_away(self):
-        for said, want in (("minimize the cloud", 12), ("Minimize Claude.", 12), ("minimise the second Claude window", 13), ("hide LocalSend", 16), ("minimize DaVinci Resolve", 14), ("minimize the music to 10%", None), ("hide the chat list", None),
-                           ("minimize everything", None), ("minimize Blender", None), ("minimize Claude and open Edge", None), ("minimize this", None), ("hide my messages", None)):
+        for said, want in (
+            ("minimize the cloud", 12),
+            ("Minimize Claude.", 12),
+            ("minimise the second Claude window", 13),
+            ("hide LocalSend", 16),
+            ("minimize DaVinci Resolve", 14),
+            ("minimize the music to 10%", None),
+            ("hide the chat list", None),
+            ("minimize everything", None),
+            ("minimize Blender", None),
+            ("minimize Claude and open Edge", None),
+            ("minimize this", None),
+            ("hide my messages", None),
+        ):
             self.assertEqual(switching.away(said), want, said)
         winutil.put_away(12)
         self.assertEqual(switching.away("minimize the cloud"), 13, "the one that is still there")
@@ -215,9 +334,26 @@ class Front(unittest.TestCase):
             done.append(vk)
             if vk == 0x1B:
                 state["over"] = False
-        user = NS(MapVirtualKeyW=lambda *_: 0, IsIconic=lambda h: False, SetForegroundWindow=set_front, BringWindowToTop=lambda h: True, ShowWindow=lambda *_: True, GetForegroundWindow=lambda: state["front"], AttachThreadInput=lambda *_: True,
-                  GetWindowThreadProcessId=lambda *_: 0, SwitchToThisWindow=lambda h, _: set_front(h))
-        for name, new in (("user32", user), ("_is_front", lambda h: state["front"] == h), ("_send", lambda items: True), ("key_tap", tap), ("shell_over", lambda: state["over"]), ("cancelled", lambda: False)):
+
+        user = NS(
+            MapVirtualKeyW=lambda *_: 0,
+            IsIconic=lambda h: False,
+            SetForegroundWindow=set_front,
+            BringWindowToTop=lambda h: True,
+            ShowWindow=lambda *_: True,
+            GetForegroundWindow=lambda: state["front"],
+            AttachThreadInput=lambda *_: True,
+            GetWindowThreadProcessId=lambda *_: 0,
+            SwitchToThisWindow=lambda h, _: set_front(h),
+        )
+        for name, new in (
+            ("user32", user),
+            ("_is_front", lambda h: state["front"] == h),
+            ("_send", lambda items: True),
+            ("key_tap", tap),
+            ("shell_over", lambda: state["over"]),
+            ("cancelled", lambda: False),
+        ):
             p = patch.object(winutil, name, new)
             p.start()
             self.addCleanup(p.stop)
@@ -227,7 +363,7 @@ class Front(unittest.TestCase):
         self.pretend()
         began = time.monotonic()
         self.assertTrue(winutil.focus(7))
-        self.assertLess(time.monotonic() - began, .06)
+        self.assertLess(time.monotonic() - began, 0.06)
 
     def test_task_view_and_start_are_closed_first(self):
         done = self.pretend(over=True)

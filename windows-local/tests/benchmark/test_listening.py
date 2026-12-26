@@ -5,6 +5,7 @@ The window class is real. Microphone, speech worker, task process and model are 
 
   python -B tests/benchmark/test_listening.py
 """
+
 import ctypes
 import time
 import unittest
@@ -24,16 +25,24 @@ class Mic:
         if Mic.broken:
             raise OSError("no microphone")
 
-    def read(self, last=False): return Mic.data
-    def close(self): pass
+    def read(self, last=False):
+        return Mic.data
+
+    def close(self):
+        pass
 
 
 class Case(base.Case):
     def setUp(self):
         super().setUp()
-        self.more = [patch.object(continuous, "Microphone", Mic), patch.object(continuous.Continuous, "open", lambda s, proc: None),
-                     patch.object(continuous.Continuous, "prepare", lambda s: None), patch.object(runtime, "release_input", lambda: None),
-                     patch.object(continuous, "stay_awake", side_effect=lambda on: setattr(Mic, "awake", on)), patch.object(v, "back_after", 20)]
+        self.more = [
+            patch.object(continuous, "Microphone", Mic),
+            patch.object(continuous.Continuous, "open", lambda s, proc: None),
+            patch.object(continuous.Continuous, "prepare", lambda s: None),
+            patch.object(runtime, "release_input", lambda: None),
+            patch.object(continuous, "stay_awake", side_effect=lambda on: setattr(Mic, "awake", on)),
+            patch.object(v, "back_after", 20),
+        ]
         for one in self.more:
             one.start()
         Mic.data, Mic.broken = b"\0" * 3200, False
@@ -55,15 +64,61 @@ class Case(base.Case):
         v.handle(dict(event="final", text=text))
 
     def back(self):
-        pump(.4, lambda: v.active)
+        pump(0.4, lambda: v.active)
         v.handle(dict(event="ready"))
         return v.active
+
+
+class Ahead(Case):
+    """What is done while the user still speaks."""
+
+    def setUp(self):
+        super().setUp()
+        host, eyes = patch.object(d, "prepare_host", return_value=True), patch.dict(d.s, eyes=True)
+        self.host = host.start()
+        eyes.start()
+        self.addCleanup(host.stop)
+        self.addCleanup(eyes.stop)
+        p.model.warm.reset_mock()
+
+    def test_the_screen_is_read_once_and_not_twice(self):
+        v.handle(dict(event="hearing"))
+        self.host.assert_called_once_with()
+        p.model.warm.assert_called_once_with(look=False)
+        v.handle(dict(event="nothing"))
+        self.host.return_value = False  # a task is running
+        v.handle(dict(event="hearing"))
+        p.model.warm.assert_called_with(look=True)
+
+    def test_at_the_pause_the_look_is_brought_up_to_date(self):
+        v.handle(dict(event="hearing"))
+        v.handle(dict(event="partial", text="Click the", paused=False))
+        self.assertEqual(self.host.call_count, 1)
+        v.handle(dict(event="partial", text="Click the blue one", paused=True))
+        v.handle(dict(event="partial", text="Click the blue one.", paused=True))
+        self.assertEqual(
+            [call.kwargs for call in self.host.call_args_list], [{}, dict(again=True)], "once for each phrase"
+        )
+
+    def test_asleep_nothing_is_looked_at(self):
+        self.hear("Go to sleep.")
+        self.host.reset_mock()
+        v.handle(dict(event="hearing"))
+        v.handle(dict(event="partial", text="private talk", paused=True))
+        self.host.assert_not_called()
+
+    def test_the_log_tells_how_long_the_words_took(self):
+        with patch.object(d.journal, "write") as write:
+            v.handle(dict(event="hearing"))
+            v.handle(dict(event="final", text="Tidy the list please", ms=312))
+        line = next(call.args for call in write.call_args_list if call.args[0] == "HEARD")
+        self.assertIn("312 ms", line[2])
 
 
 class Heard(Case):
     def test_only_the_user_turns_it_off(self):
         v.toggle()
-        pump(.1)
+        pump(0.1)
         self.assertFalse(v.active)
 
     def test_it_comes_back_after_the_microphone_was_gone(self):
@@ -72,7 +127,7 @@ class Heard(Case):
         v.pump()
         self.assertFalse(v.active)
         self.assertEqual(len(self.spoken), 1, "said once, aloud")
-        pump(.15)
+        pump(0.15)
         self.assertEqual(len(self.spoken), 1, "not at every try")
         Mic.broken, Mic.data = False, b"\0" * 3200
         self.assertTrue(self.back())
@@ -96,7 +151,7 @@ class Heard(Case):
         v.again()
         v.watch.start(80)
         for _ in range(4):
-            pump(.05)
+            pump(0.05)
             v.handle(dict(event="loading"))
         self.assertTrue(v.watch.isActive())
         self.assertEqual(v.failures, 0)
@@ -139,17 +194,21 @@ class Heard(Case):
     def test_a_protected_window_can_be_left(self):
         with patch.object(winutil, "protected_reason", return_value="administrator"):
             self.hear("Type hello there.")
-            pump(.1)
+            pump(0.1)
             self.assertEqual(self.runs, [])
             self.assertIn("switch to", self.spoken[-1])
             self.hear("Show the desktop.")
-            pump(.1)
+            pump(0.1)
             self.assertEqual(len(self.runs), 1)
 
     def test_a_broken_settings_file(self):
         import tempfile
         from pathlib import Path
-        with tempfile.TemporaryDirectory() as folder, patch.object(runtime, "SETTINGS_FILE", Path(folder) / "desk-settings.json") as file:
+
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(runtime, "SETTINGS_FILE", Path(folder) / "desk-settings.json") as file,
+        ):
             for speed in (1, 2):
                 file.write_text('{"onboarded": true, "speed": %d}' % speed, "utf-8")
                 with patch.object(d, "preview", False), patch.dict(d.s, onboarded=True):
@@ -165,8 +224,17 @@ class TalkingOver(Case):
 
     def over(self, *partials, said=REPLY, echoes=0, clean=0):
         """After which of the looks at the words Freefall is quiet. None: it talks on."""
-        def hush(): v.voice.busy = False
-        with patch.object(v.voice, "busy", True), patch.object(v.voice, "hush", hush), patch.object(v.voice, "said", [(time.monotonic(), said)]), patch.object(v, "echoes", echoes), patch.object(v, "clean", clean):
+
+        def hush():
+            v.voice.busy = False
+
+        with (
+            patch.object(v.voice, "busy", True),
+            patch.object(v.voice, "hush", hush),
+            patch.object(v.voice, "said", [(time.monotonic(), said)]),
+            patch.object(v, "echoes", echoes),
+            patch.object(v, "clean", clean),
+        ):
             v.handle(dict(event="hearing"))
             if not v.voice.busy:
                 return 0
@@ -184,10 +252,27 @@ class TalkingOver(Case):
         self.assertEqual(self.over("Wait a"), 1)
 
     def test_its_own_voice_out_of_the_loudspeaker_does_not_stop_it(self):
-        self.assertIsNone(self.over("The", "The meeting with", "The meeting with Dana Fox is on", "The meeting with Dana Fox is on Thursday at two PM in the small room."))
-        self.assertIsNone(self.over("The meeting with Dan", "The meeting with Dana Fogs is", "The meeting with Dana Fogs is on Thursday at 2 PM in the"))
+        self.assertIsNone(
+            self.over(
+                "The",
+                "The meeting with",
+                "The meeting with Dana Fox is on",
+                "The meeting with Dana Fox is on Thursday at two PM in the small room.",
+            )
+        )
+        self.assertIsNone(
+            self.over(
+                "The meeting with Dan",
+                "The meeting with Dana Fogs is",
+                "The meeting with Dana Fogs is on Thursday at 2 PM in the",
+            )
+        )
         self.assertIsNone(self.over("meeting with Diana", echoes=3))
-        self.assertIsNone(self.over("Playing Viva la V", "Playing Viva La Vida by Cold Play", said="Playing Viva la Vida by Coldplay."))
+        self.assertIsNone(
+            self.over(
+                "Playing Viva la V", "Playing Viva La Vida by Cold Play", said="Playing Viva la Vida by Coldplay."
+            )
+        )
 
     def test_somebody_talks_into_its_voice(self):
         self.assertEqual(self.over("The meeting with Dana", "The meeting with Dana Fox stop"), 2)
@@ -266,7 +351,7 @@ class Sleep(Case):
     def test_stop_works_asleep(self):
         self.replies = ["do Tidy the list"]
         self.hear("Tidy the list, please, all of it.")
-        pump(.3, lambda: self.runs)
+        pump(0.3, lambda: self.runs)
         self.hear("Go to sleep.")
         self.hear("Stop.")
         self.assertIn("stop", [t["cmd"] for t in self.hosts[-1].told])
@@ -296,16 +381,15 @@ class Itself(Case):
         self.assertIn("nothing", self.spoken[-1].lower())
         self.replies = ["do Tidy the list"]
         self.hear("Tidy the list, please, all of it.")
-        pump(.3, lambda: self.runs)
+        pump(0.3, lambda: self.runs)
         self.hear("What are you doing?")
         self.assertIn("Tidy the list", self.spoken[-1])
 
     def test_a_warning_outside_a_task_is_spoken(self):
         with patch.object(d, "say_after", 5):
             d.note("The settings could not be saved.", "err")
-            pump(.05)
+            pump(0.05)
         self.assertIn("The settings could not be saved.", self.spoken)
-
 
     def test_modes(self):
         self.hear("View mode.")
@@ -332,7 +416,7 @@ class Itself(Case):
     def test_after_a_crash_it_says_what_was_interrupted(self):
         with patch.object(d, "say_after", 5):
             d.back_again("Write the letter")
-            pump(.05)
+            pump(0.05)
         self.assertIn("Write the letter", self.spoken[-1])
         self.assertEqual(self.runs, [])
 
@@ -341,7 +425,7 @@ class Confirm(Case):
     def ask(self, summary="Send “I will be late” to Asha", reason=""):
         self.replies = ["do Send it"]
         self.hear("Tell Asha that I will be late, please.")
-        pump(.3, lambda: self.runs)
+        pump(0.3, lambda: self.runs)
         d.ask_confirm(dict(id="1", summary=summary, reason=reason, app="Chat"))
         d.armed = 0
         self.spoken_question = self.spoken[-1]
@@ -413,9 +497,25 @@ class OnAServer(Case):
             d.s["ear_far"] = False
             with patch.object(continuous.indic_ear, "there", lambda: False):
                 told = v.how()
-                self.assertEqual(told[told.index("--server") + 1], "https://ear.example.com", "one without it asks the server")
+                self.assertEqual(
+                    told[told.index("--server") + 1], "https://ear.example.com", "one without it asks the server"
+                )
                 self.assertEqual(told[told.index("--here") + 1], v.stay)
                 self.assertFalse(v.use_processor())
+
+    def test_the_language_is_found_out_by_itself(self):
+        with (
+            patch.dict(d.s, ear_server="sarvam", ear_far=True, speech="ta", speech_auto=True),
+            patch.object(v, "again"),
+        ):
+            self.assertIn("--auto", v.how())
+            self.hear("Switch to Hindi")
+            self.assertEqual((d.s["speech"], d.s["speech_auto"]), ("hi", False))
+            self.assertNotIn("--auto", v.how())
+            self.hear("Detect my language automatically")
+            self.assertTrue(v.any_language())
+            d.s["ear_server"] = "https://ear.example.com"
+            self.assertFalse(v.any_language(), "the model on a server has to be told")
 
     def test_when_nothing_may_leave(self):
         self.assertEqual(self.flags(), (False, False))
@@ -446,11 +546,110 @@ class OnAServer(Case):
         self.assertEqual(self.spoken, [])
 
     def test_it_is_changed_by_voice(self):
-        with patch.dict(d.s, ear_server="https://ear.example.com", ear_far=False), patch.object(continuous.indic_ear, "there", lambda: True), patch.object(v, "again") as again:
-            for text, far in (("listen on the server", True), ("listen on this PC again", False), ("switch to the server", True), ("use the speech model on this computer", False)):
+        with (
+            patch.dict(d.s, ear_server="https://ear.example.com", ear_far=False),
+            patch.object(continuous.indic_ear, "there", lambda: True),
+            patch.object(v, "again") as again,
+        ):
+            for text, far in (
+                ("listen on the server", True),
+                ("listen on this PC again", False),
+                ("switch to the server", True),
+                ("use the speech model on this computer", False),
+            ):
                 self.hear(text)
                 self.assertEqual(d.s["ear_far"], far, text)
             self.assertEqual(again.call_count, 4)
+
+
+class Television(Case):
+    """What is sent to a server costs something. So the television is not listened to for long, and a request is never missed because of that."""
+
+    def setUp(self):
+        super().setUp()
+        self.kept = patch.dict(d.s, ear_server="sarvam", ear_far=True, rest_after=3, rest_told=9)
+        self.kept.start()
+        self.addCleanup(self.kept.stop)
+        self.clock = 0.0
+        real = time.monotonic
+        late = patch.object(continuous.time, "monotonic", lambda: real() + self.clock)
+        late.start()
+        self.addCleanup(late.stop)
+        v.meant()
+        v.resting = False
+        d.plan.clear()
+        self.heard = []
+        hear = patch.object(d.plan, "hear", lambda text, spoken=False: self.heard.append(text))
+        hear.start()
+        self.addCleanup(hear.stop)
+
+    def later(self, seconds):
+        self.clock += seconds
+        v.calm()
+
+    def test_after_three_minutes_only_the_name_counts(self):
+        self.later(170)
+        self.assertFalse(v.resting)
+        self.later(20)
+        self.assertTrue(v.resting)
+        v.spell()
+        self.assertEqual(ctypes.windll.kernel32.WaitForSingleObject(v.shut_in, 0), 0, "nothing leaves the PC now")
+        self.hear("And now the weather for tomorrow.")
+        self.assertEqual(self.heard, [])
+        self.hear("Hey Freefall, open Notepad")
+        self.assertEqual(self.heard, ["open Notepad"], "the wish that comes with the name is done at once")
+        self.assertFalse(v.resting)
+        self.hear("Close it")
+        self.assertEqual(self.heard[-1], "Close it")
+
+    def test_four_sentences_for_somebody_else_are_the_television(self):
+        self.later(25)
+        for n in range(4):
+            self.assertFalse(v.resting, n)
+            v.meant(False)
+            v.calm()
+        self.assertTrue(v.resting)
+
+    def test_a_request_in_between_starts_the_time_anew(self):
+        self.later(170)
+        v.meant()
+        self.later(170)
+        self.assertFalse(v.resting)
+
+    def test_a_sentence_is_not_cut_in_two(self):
+        self.clock += 175
+        v.handle(dict(event="hearing"))
+        self.later(10)
+        self.assertFalse(v.resting, "somebody talks right now")
+        v.handle(dict(event="quiet"))
+        v.handle(dict(event="final", text="Open my mail"))
+        self.assertEqual(self.heard, ["Open my mail"])
+
+    def test_while_something_goes_on_it_listens(self):
+        with patch.object(d, "pending_q", ("x", "Which one?")):
+            self.later(600)
+            self.assertFalse(v.resting, "it waits for an answer")
+        self.later(60)
+        self.assertFalse(v.resting, "the time counts from when that was over")
+        with patch.object(d.writer, "on", True):
+            self.later(600)
+            self.assertFalse(v.resting, "dictation")
+
+    def test_it_can_be_switched_off_and_costs_nothing_with_the_ear_of_this_pc(self):
+        with patch.dict(d.s, rest_after=0):
+            self.later(9000)
+            self.assertFalse(v.resting)
+        with patch.dict(d.s, ear_far=False), patch.object(continuous.indic_ear, "there", lambda: True):
+            self.later(9000)
+            self.assertFalse(v.resting)
+
+    def test_it_is_told_only_the_first_times(self):
+        d.s["rest_told"] = 0
+        for _ in range(4):
+            self.later(200)
+            self.assertTrue(v.resting)
+            v.attend()
+        self.assertEqual(sum("only listen for my name" in text for text in self.spoken), 2)
 
 
 if __name__ == "__main__":

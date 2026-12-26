@@ -4,6 +4,7 @@ The window class is real, the file lies in a temporary folder. Microphone, task 
 
   python -B tests/benchmark/test_memory.py
 """
+
 import json
 import tempfile
 import unittest
@@ -13,10 +14,10 @@ from unittest.mock import patch
 import test_hooks as H
 from ffdesk import continuous
 from ffdesk.remember import Remember, yours
-from ffdrive import memory, mind
+from ffdrive import memory
 
 d, p, v, pump = H.d, H.p, H.v, H.pump
-OPEN = continuous.Continuous.open       # the tests of the listener replace it
+OPEN = continuous.Continuous.open  # the tests of the listener replace it
 
 
 class Ways(unittest.TestCase):
@@ -24,16 +25,36 @@ class Ways(unittest.TestCase):
 
     def test_one_sentence_changes_nothing_for_good(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(memory, "FILE", Path(folder) / "memory.json"):
-            for text in ("They want replies written in English, not Tanglish.", "They want replies written in Tanglish (Tamil in Latin letters).", "The user prefers messages in Hinglish", "They want answers in Tamil"):
+            for text in (
+                "They want replies written in English, not Tanglish.",
+                "They want replies written in Tanglish (Tamil in Latin letters).",
+                "The user prefers messages in Hinglish",
+                "They want answers in Tamil",
+            ):
                 self.assertEqual(memory.add("fact", text), memory.SETTING, text)
                 self.assertEqual(memory.add("learned", text), memory.SETTING, text)
-            for text in ("Their name is Omar", "They speak Tamil", "Asha wants messages in English", "They like English films", "They teach English in a school"):
+            for text in (
+                "Their name is Omar",
+                "They speak Tamil",
+                "Asha wants messages in English",
+                "They like English films",
+                "They teach English in a school",
+            ):
                 self.assertEqual(memory.add("fact", text), "", text)
             self.assertEqual(len(memory.load()["facts"]), 5)
 
     def test_what_was_kept_before_goes_away(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(memory, "FILE", Path(folder) / "memory.json"):
-            memory._write(memory.FILE, json.dumps(dict(facts=["Their name is Omar", "They want replies written in English, not Tanglish"], commands={}, learned=[])))
+            memory._write(
+                memory.FILE,
+                json.dumps(
+                    dict(
+                        facts=["Their name is Omar", "They want replies written in English, not Tanglish"],
+                        commands={},
+                        learned=[],
+                    )
+                ),
+            )
             self.assertEqual(memory.tidy(), ["They want replies written in English, not Tanglish"])
             self.assertEqual(memory.load()["facts"], ["Their name is Omar"])
             self.assertEqual(memory.tidy(), [])
@@ -54,8 +75,17 @@ class Store(unittest.TestCase):
 class Kept(Store):
     def test_what_was_told_is_still_there_after_a_restart(self):
         self.assertEqual(memory.load(), {"facts": [], "commands": {}, "learned": []})
-        self.assertEqual([memory.add("fact", "my doctor is Dr. Rao"), memory.add("command", "Good morning!", "open mail"), memory.add("word", "Kaveen")], ["", "", ""])
-        self.assertEqual(memory.load(), {"facts": ["my doctor is Dr. Rao"], "commands": {"good morning": "open mail"}, "learned": []})
+        self.assertEqual(
+            [
+                memory.add("fact", "my doctor is Dr. Rao"),
+                memory.add("command", "Good morning!", "open mail"),
+                memory.add("word", "Kaveen"),
+            ],
+            ["", "", ""],
+        )
+        self.assertEqual(
+            memory.load(), {"facts": ["my doctor is Dr. Rao"], "commands": {"good morning": "open mail"}, "learned": []}
+        )
         self.assertEqual(memory.words(), ["Kaveen"])
         self.assertEqual(memory.WORDS.read_text("utf-8").split(), ["Kaveen"], "the ear reads this file")
 
@@ -106,7 +136,10 @@ class Kept(Store):
         self.assertEqual(memory.add("learned", "Listens to music on YouTube Music"), "")
         memory.add("fact", "my doctor is Dr. Rao")
         self.assertEqual(memory.add("learned", "My doctor is Dr Rao."), "", "the user has said so already")
-        self.assertEqual(memory.load(), {"facts": ["my doctor is Dr. Rao"], "commands": {}, "learned": ["Listens to music on YouTube Music"]})
+        self.assertEqual(
+            memory.load(),
+            {"facts": ["my doctor is Dr. Rao"], "commands": {}, "learned": ["Listens to music on YouTube Music"]},
+        )
         self.assertEqual(memory.known("play something"), ["my doctor is Dr. Rao", "Listens to music on YouTube Music"])
         self.assertTrue(memory.add("learned", "The PIN is 4 8 2 9 1 7"))
         for n in range(80):
@@ -118,8 +151,16 @@ class Kept(Store):
         self.assertNotIn("likes colour 79", memory.load()["learned"])
 
     def test_secrets_are_refused(self):
-        for text in ("my password is tango", "my PIN is 4471", "the door code is 4471", "the door code is four four seven one", "the code for the gate is 4 7 1",
-                     "my card is 4111 1111 1111 1111", "my card is four one one one one one one one", "my one-time code is 482 913"):
+        for text in (
+            "my password is tango",
+            "my PIN is 4471",
+            "the door code is 4471",
+            "the door code is four four seven one",
+            "the code for the gate is 4 7 1",
+            "my card is 4111 1111 1111 1111",
+            "my card is four one one one one one one one",
+            "my one-time code is 482 913",
+        ):
             self.assertTrue(memory.add("fact", text), text)
             self.assertTrue(memory.add("command", "good morning", "type " + text), text)
         self.assertTrue(memory.add("word", "482913"))
@@ -151,8 +192,15 @@ class Kept(Store):
         for text in ("my doctor is Dr. Rao", "my wife is Priya", "I like tea", "my doctor's office opens at nine"):
             memory.add("fact", text)
         self.assertEqual(memory.lines("Open my mail."), [])
-        self.assertEqual(memory.lines("Book a visit at the doctor's office"), ["my doctor's office opens at nine", "my doctor is Dr. Rao"])
-        self.assertEqual(memory.lines("Write to my doctors"), ["my doctor's office opens at nine", "my doctor is Dr. Rao"], "the newest first")
+        self.assertEqual(
+            memory.lines("Book a visit at the doctor's office"),
+            ["my doctor's office opens at nine", "my doctor is Dr. Rao"],
+        )
+        self.assertEqual(
+            memory.lines("Write to my doctors"),
+            ["my doctor's office opens at nine", "my doctor is Dr. Rao"],
+            "the newest first",
+        )
         for n in range(20):
             memory.add("fact", f"my doctor said thing {'x' * 90} {n}")
         found = memory.lines("doctor")
@@ -182,8 +230,17 @@ class Facts(Case):
 
     def test_other_sentences_with_remember_and_forget_go_to_the_plan(self):
         self.replies = ["none"] * 20
-        for text in ("Remember to buy milk tomorrow.", "I remember that evening.", "Do you remember the film?", "Remember this page.", "Remember that is important.", "Add the word milk to the list.", "Forget the wiki and open Paint instead.",
-                     "When I say something at home nobody ever listens to me.", "What do you know about black holes?"):
+        for text in (
+            "Remember to buy milk tomorrow.",
+            "I remember that evening.",
+            "Do you remember the film?",
+            "Remember this page.",
+            "Remember that is important.",
+            "Add the word milk to the list.",
+            "Forget the wiki and open Paint instead.",
+            "When I say something at home nobody ever listens to me.",
+            "What do you know about black holes?",
+        ):
             p.ignored, asked = 0, len(self.asked) + len(self.runs)
             self.say_all(text)
             self.assertEqual(len(self.asked) + len(self.runs), asked + 1, text)
@@ -191,8 +248,8 @@ class Facts(Case):
 
     def say_all(self, text):
         self.hear(text)
-        pump(.3, lambda: not p.thinking)
-        pump(.03)
+        pump(0.3, lambda: not p.thinking)
+        pump(0.03)
 
     def test_a_pause_in_the_middle_is_allowed(self):
         self.hear("Remember that.")
@@ -232,7 +289,7 @@ class Facts(Case):
             self.hear(end)
             self.replies = ["none"]
             self.hear("The kettle is on.")
-            pump(.3, lambda: not p.thinking)
+            pump(0.3, lambda: not p.thinking)
         self.assertEqual(memory.load()["facts"], [])
 
     def test_an_older_answer_to_the_same_is_named(self):
@@ -341,7 +398,11 @@ class Facts(Case):
 
 class Commands(Case):
     def test_an_own_command_does_what_was_saved(self):
-        for told in ("When I say good morning, open Paint.", "When I say “good morning”, please open Paint.", "Whenever I say good morning open Paint."):
+        for told in (
+            "When I say good morning, open Paint.",
+            "When I say “good morning”, please open Paint.",
+            "Whenever I say good morning open Paint.",
+        ):
             memory.drop("everything")
             self.hear(told)
             self.assertEqual(memory.load()["commands"].get("good morning"), "open Paint", told)
@@ -354,7 +415,7 @@ class Commands(Case):
         self.hear("When I say good night, send my report to Asha.")
         self.replies = ["do Send the report to Asha"]
         self.hear("Good night.")
-        pump(.3, lambda: self.runs)
+        pump(0.3, lambda: self.runs)
         self.assertIn("send my report to Asha", self.asked[0])
         self.assertEqual(len(self.runs), 1)
 
@@ -370,7 +431,18 @@ class Commands(Case):
         self.assertEqual((answers(), self.runs), ([], []))
 
     def test_phrases_with_a_meaning_are_refused(self):
-        for phrase in ("stop", "help", "go to sleep", "open Notepad", "show numbers", "start dictation", "seven", "click save", "forget everything", "wake up"):
+        for phrase in (
+            "stop",
+            "help",
+            "go to sleep",
+            "open Notepad",
+            "show numbers",
+            "start dictation",
+            "seven",
+            "click save",
+            "forget everything",
+            "wake up",
+        ):
             self.hear(f"When I say {phrase}, open Paint.")
             self.assertIn("already", self.spoken[-1], phrase)
         self.assertEqual(memory.load()["commands"], {})
@@ -401,8 +473,14 @@ class Commands(Case):
 
 class Words(Case):
     def test_a_word_as_it_is_heard_or_spelled(self):
-        for text, word in (("Add the word Kaveen.", "Kaveen"), ("Add the name Asha Rao.", "Asha Rao"), ("Add the word Kaveen to my vocabulary.", "Kaveen"), ("Add the word K-A-V-E-E-N.", "Kaveen"),
-                           ("Add the word kilo alpha victor double echo november.", "Kaveen"), ("Add the word Kavin, spelled K, A, V, double E, N.", "Kaveen")):
+        for text, word in (
+            ("Add the word Kaveen.", "Kaveen"),
+            ("Add the name Asha Rao.", "Asha Rao"),
+            ("Add the word Kaveen to my vocabulary.", "Kaveen"),
+            ("Add the word K-A-V-E-E-N.", "Kaveen"),
+            ("Add the word kilo alpha victor double echo november.", "Kaveen"),
+            ("Add the word Kavin, spelled K, A, V, double E, N.", "Kaveen"),
+        ):
             memory.drop("everything")
             self.hear(text)
             self.assertEqual(memory.words(), [word], text)
@@ -415,23 +493,31 @@ class Words(Case):
 
     def test_the_ear_gets_the_file_and_the_pause(self):
         class Proc:
-            def __getattr__(self, name): return self
-            def connect(self, slot): pass
-            def __call__(self, *a): return self
-            def start(self, exe, args): self.args = args
+            def __getattr__(self, name):
+                return self
+
+            def connect(self, slot):
+                pass
+
+            def __call__(self, *a):
+                return self
+
+            def start(self, exe, args):
+                self.args = args
+
         proc = Proc()
-        with patch.object(v, "engine", "local"):
-            d.s["pause"] = 1.5
-            OPEN(v, proc)
+        d.s["pause"] = 1.5
+        OPEN(v, proc)
         self.assertEqual(proc.args[proc.args.index("--words") + 1], str(memory.WORDS))
         self.assertEqual(proc.args[proc.args.index("--pause") + 1], "1.5")
 
-
     def test_another_pause_counts_at_once(self):
         made = []
+
         def opened(ear, proc):
             made.append(ear.pace())
             ear.paced = ear.pace()
+
         with patch.object(continuous.Continuous, "open", opened):
             v.pump()
             d.s["pause"] = 2.0
@@ -479,8 +565,12 @@ class Muted(Case):
 
 class Wording(unittest.TestCase):
     def test_said_back(self):
-        for told, back in (("my doctor is Dr. Rao", "your doctor is Dr. Rao"), ("I am 40 and I was born in Goa", "you are 40 and you were born in Goa"),
-                           ("Asha drives me to my office", "Asha drives you to your office"), ("the red car is mine", "the red car is yours")):
+        for told, back in (
+            ("my doctor is Dr. Rao", "your doctor is Dr. Rao"),
+            ("I am 40 and I was born in Goa", "you are 40 and you were born in Goa"),
+            ("Asha drives me to my office", "Asha drives you to your office"),
+            ("the red car is mine", "the red car is yours"),
+        ):
             self.assertEqual(yours(told), back)
 
 

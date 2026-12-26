@@ -4,6 +4,7 @@ Built with Indic-Transcribe-Flex from Bodhan AI / AI4Bharat. The model is under 
 
   python tools/get_languages.py
 """
+
 import hashlib
 import io
 import shutil
@@ -18,7 +19,10 @@ RUNTIME = "https://github.com/handy-computer/transcribe.cpp/releases/download/v0
 MODEL = "https://huggingface.co/paribompally/indic-transcribe-flex-gguf/resolve/main/"
 SHA = "1084edcfe3abc21c413ae956580d761f844baf4d687d385c94b09a54fe57e2ab"
 KEY = b"stt.canary.special.noitn_id"
-PARTS = {"transcribe-native-0.6.0-windows-x86_64-cpu-vulkan.tar.gz": "d30604227513b5b6545544940806379b5d4e2349efd47265d4db6611cdab453f", "transcribe_cpp-0.6.0-py3-none-any.whl": "ff3d52a1ae704163a5340ff19c92842b8a9906ca44e1d87e4c5c2178b596d85f"}
+PARTS = {
+    "transcribe-native-0.6.0-windows-x86_64-cpu-vulkan.tar.gz": "d30604227513b5b6545544940806379b5d4e2349efd47265d4db6611cdab453f",
+    "transcribe_cpp-0.6.0-py3-none-any.whl": "ff3d52a1ae704163a5340ff19c92842b8a9906ca44e1d87e4c5c2178b596d85f",
+}
 
 
 def small(url, sha=""):
@@ -36,7 +40,11 @@ def runtime(folder):
     with tarfile.open(fileobj=io.BytesIO(native)) as pack:
         for member in pack.getmembers():
             inside = Path(*Path(member.name).parts[1:])
-            if member.isfile() and ".." not in inside.parts and (inside.suffix == ".dll" or inside.parts[0] == "licenses"):
+            if (
+                member.isfile()
+                and ".." not in inside.parts
+                and (inside.suffix == ".dll" or inside.parts[0] == "licenses")
+            ):
                 (folder / inside).parent.mkdir(parents=True, exist_ok=True)
                 (folder / inside).write_bytes(pack.extractfile(member).read())
     with zipfile.ZipFile(io.BytesIO(wheel)) as pack:
@@ -52,7 +60,10 @@ def model(target):
     """The model, with the mark for “mixed” writing: English words in Latin letters, the others in their own. transcribe.cpp cannot ask for that by itself."""
     part, seen, done = target.with_suffix(".part"), hashlib.sha256(), 0
     target.parent.mkdir(exist_ok=True)
-    with urllib.request.urlopen(MODEL + "indic-transcribe-flex-Q8_0.gguf", timeout=60) as answer, open(part, "wb") as out:
+    with (
+        urllib.request.urlopen(MODEL + "indic-transcribe-flex-Q8_0.gguf", timeout=60) as answer,
+        open(part, "wb") as out,
+    ):
         size = int(answer.headers.get("Content-Length") or 0)
         while block := answer.read(1 << 20):
             out.write(block)
@@ -64,7 +75,7 @@ def model(target):
         part.unlink()
         sys.exit("The model did not arrive as it should. Please try again.")
     with open(part, "r+b") as file:
-        at = file.read(3_000_000).index(KEY) + len(KEY) + 4         # behind the name stands the type, then the number
+        at = file.read(3_000_000).index(KEY) + len(KEY) + 4  # behind the name stands the type, then the number
         file.seek(at)
         if file.read(4) != (9).to_bytes(4, "little"):
             sys.exit("The model has another form than expected.")

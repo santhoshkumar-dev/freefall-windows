@@ -1,16 +1,27 @@
 """Small programs that behave badly, for the voice benchmark. Each writes what really happened to a file, one line each time.
 
-  python -B tests/benchmark/stuck_app.py hang FILE 20      “Save” stops the window for 20 s, then it is saved
-  python -B tests/benchmark/stuck_app.py asks FILE         asks before it closes, because the text is not saved
-  python -B tests/benchmark/stuck_app.py blocks FILE       a message has to be closed before anything else works
-  python -B tests/benchmark/stuck_app.py pushy FILE        comes to the front by itself and wants something
+python -B tests/benchmark/stuck_app.py hang FILE 20      “Save” stops the window for 20 s, then it is saved
+python -B tests/benchmark/stuck_app.py asks FILE         asks before it closes, because the text is not saved
+python -B tests/benchmark/stuck_app.py blocks FILE       a message has to be closed before anything else works
+python -B tests/benchmark/stuck_app.py pushy FILE        comes to the front by itself and wants something
 """
+
 import json
 import sys
 import time
 from pathlib import Path
 
-from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QListWidget, QMessageBox, QPlainTextEdit, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QApplication,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QMessageBox,
+    QPlainTextEdit,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
 
 TITLES = dict(hang="Test window", asks="Test letter", blocks="Shelf", pushy="Update helper")
 LETTER = "Dear neighbours, the well is closed on Sunday."
@@ -55,9 +66,10 @@ class Stuck(QWidget):
 
         def save():
             self.wrote("pressed")
-            time.sleep(self.seconds)            # the window does not answer meanwhile, and clicks pile up
+            time.sleep(self.seconds)  # the window does not answer meanwhile, and clicks pile up
             self.wrote("saved")
             self.state.setText("Saved")
+
         self.put(QLabel("A list of things to keep"), self.button("Save", save), self.state)
 
     def asks(self):
@@ -74,6 +86,7 @@ class Stuck(QWidget):
                 self.things.addItem(name)
                 self.text.clear()
                 self.wrote("added", name=name)
+
         self.text.returnPressed.connect(add)
         self.put(self.things, self.text, self.button("Add", add))
 
@@ -99,8 +112,13 @@ class Stuck(QWidget):
             self.sure = True
             self.wrote(did)
             self.close()
-        self.ask("Do you want to save your changes to this letter?", ("Save", QMessageBox.AcceptRole, lambda: leave("saved")),
-                 ("Don't save", QMessageBox.DestructiveRole, lambda: leave("thrown away")), ("Cancel", QMessageBox.RejectRole, lambda: self.wrote("stayed")))
+
+        self.ask(
+            "Do you want to save your changes to this letter?",
+            ("Save", QMessageBox.AcceptRole, lambda: leave("saved")),
+            ("Don't save", QMessageBox.DestructiveRole, lambda: leave("thrown away")),
+            ("Cancel", QMessageBox.RejectRole, lambda: self.wrote("stayed")),
+        )
 
 
 if __name__ == "__main__":

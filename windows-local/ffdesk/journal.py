@@ -5,6 +5,7 @@ There is one file for each day, in logs/activity. It stays on this PC. Every lin
 somebody has said one by mistake. Sound, pictures, the text of pages and what is dictated are not in it either. The user can switch it off in the settings,
 and delete all of it there.
 """
+
 import re
 import threading
 import time
@@ -17,24 +18,31 @@ from ffdrive.cloud_drive import masked
 from .common import ROOT
 
 FOLDER = ROOT / "logs" / "activity"
-RUNS = ROOT / "logs" / "runs"           # what the task process notes for itself: places, times and kinds, no words
-DAYS = 45                               # so many files are kept
-MOST = 1600                             # characters of one line
-QUIET = 10.0                            # seconds between two notes that something was heard and not understood
+RUNS = ROOT / "logs" / "runs"  # what the task process notes for itself: places, times and kinds, no words
+DAYS = 45  # so many files are kept
+MOST = 1600  # characters of one line
+QUIET = 10.0  # seconds between two notes that something was heard and not understood
 
 
 HIDDEN = "[kept private]"
 # What speaks of a secret, also in the letters of another language. Here it is better to hide too much than too little.
-SECRET = re.compile(r"pass ?(?:word|code|phrase)|\bpwd\b|\bpin\b|\botp\b|one[- ]time|\bcodes?\b|\bcv[vc]\b|card number|security|\btoken\b|\bkey\b(?=\W+(?:is|:))", re.I)
-FIELD = re.compile(r"(\W*(?:type|add|pick|keep)\b(?=[^:]*(?:pass|pin\b|otp|code|cvv|card|secur|secret|token))[^:]*:\s*)\S.*", re.I)
+SECRET = re.compile(
+    r"pass ?(?:word|code|phrase)|\bpwd\b|\bpin\b|\botp\b|one[- ]time|\bcodes?\b|\bcv[vc]\b|card number|security|\btoken\b|\bkey\b(?=\W+(?:is|:))",
+    re.I,
+)
+FIELD = re.compile(
+    r"(\W*(?:type|add|pick|keep)\b(?=[^:]*(?:pass|pin\b|otp|code|cvv|card|secur|secret|token))[^:]*:\s*)\S.*", re.I
+)
 FIGURES = re.compile(r"(?<![#\w])[^\s\"“”'/:,;()#]*\d[^\s\"“”'/:,;()]*")
 
 
 # What the AI types: all of it is hidden after a question for a secret, and what looks like a password always
 TYPES = re.compile(r"(?m)^(\W*(?:type|add|pick|here)\b[^:\n]*:).*$", re.I)
 TYPED = re.compile(r'(\btype ")[^"]*("? where)')
-LOOKS = re.compile(r"(?<![\w@.#/])(?=[^\s\"“”]*[^\W_][@#$%^&*!][^\W_])(?![\w.+-]+@[\w-]+(?:\.[\w-]+)+(?![\w@]))(?!https?:)[^\s\"“”,;:/()]{5,}")
-HUSH = 180.0                            # seconds after such a question
+LOOKS = re.compile(
+    r"(?<![\w@.#/])(?=[^\s\"“”]*[^\W_][@#$%^&*!][^\W_])(?![\w.+-]+@[\w-]+(?:\.[\w-]+)+(?![\w@]))(?!https?:)[^\s\"“”,;:/()]{5,}"
+)
+HUSH = 180.0  # seconds after such a question
 
 
 def cover(line):
@@ -45,7 +53,7 @@ def cover(line):
         return HIDDEN
     if SECRET.search(line):
         if tongues.OTHER.search(line):
-            return HIDDEN                   # who says what about it in another language cannot be told for sure
+            return HIDDEN  # who says what about it in another language cannot be told for sure
         line = FIGURES.sub("••••", line)
     return masked(line)
 
@@ -53,7 +61,7 @@ def cover(line):
 def safe(text, most=MOST):
     """The text as one line, without what nobody may find in a file."""
     out = []
-    for line in str(text or "")[:4 * MOST].splitlines():
+    for line in str(text or "")[: 4 * MOST].splitlines():
         line = " ".join(line.split())[:MOST]
         if line:
             out.append(cover(line))
@@ -71,9 +79,9 @@ class Journal:
     def __init__(self, desk, folder=FOLDER, live=False):
         self.d, self.folder, self.live = desk, folder, live
         self.lock = threading.Lock()
-        self.story = []                 # what was noted of the running task already
-        self.last = "", 0.0             # the phrase that was noted last, and when
-        self.quiet = self.hush = 0.0    # the second: until when nothing that is typed is noted
+        self.story = []  # what was noted of the running task already
+        self.last = "", 0.0  # the phrase that was noted last, and when
+        self.quiet = self.hush = 0.0  # the second: until when nothing that is typed is noted
         self.day = ""
 
     @property
@@ -85,10 +93,22 @@ class Journal:
     def begin(self):
         """Freefall has started."""
         from ffdrive import memory
+
         s, gone = self.d.s, memory.tidy()
         self.live = True
+        listener = self.d.listener
+        ear = (
+            "Sarvam, any language"
+            if listener.any_language()
+            else tongues.LANGUAGES[tongues.code(s.get("speech"))][0]
+            + {"": "", "sarvam": ", Sarvam", "freefall": ", Freefall plan"}.get(listener.far(), ", server")
+        )
         provider = s.get("cloud_provider") or "local"
-        self.write("START", "", f"Freefall · {provider} · {(s.get('cloud_models') or {}).get(provider, '')} · ear: {tongues.LANGUAGES[tongues.code(s.get('speech'))][0]} · agent: {s.get('agent', 'codex')}")
+        self.write(
+            "START",
+            "",
+            f"Freefall · {provider} · {(s.get('cloud_models') or {}).get(provider, '')} · ear: {ear} · agent: {s.get('agent', 'codex')}",
+        )
         if gone:
             self.write("NOTED", "", "a note about the language of messages is out of the memory: that is a setting now")
 
@@ -99,7 +119,10 @@ class Journal:
         if time.monotonic() < self.hush and kind in ("MODEL", "DID"):
             text = TYPED.sub(rf"\1{HIDDEN}\2", TYPES.sub(rf"\1 {HIDDEN}", str(text or "")))
         now = time.time()
-        day, clock = time.strftime("%Y-%m-%d", time.localtime(now)), time.strftime("%H:%M:%S", time.localtime(now)) + f".{int(now * 10) % 10}"
+        day, clock = (
+            time.strftime("%Y-%m-%d", time.localtime(now)),
+            time.strftime("%H:%M:%S", time.localtime(now)) + f".{int(now * 10) % 10}",
+        )
         try:
             with self.lock:
                 self.folder.mkdir(parents=True, exist_ok=True)
@@ -111,19 +134,23 @@ class Journal:
                 with open(self.folder / f"{day}.log", "a", encoding="utf-8") as file:
                     file.write(f"{clock}  {kind:<7} {about}{safe(text)}\n")
         except (OSError, ValueError):
-            pass                        # no log is worth that something else stops
+            pass  # no log is worth that something else stops
 
     # ---- what happens
     def heard(self, text, spoken=True, by=""):
         """`by`: the part of Freefall that took it. Of what is dictated only the number of words is noted."""
+        took = getattr(getattr(self.d, "listener", None), "took", 0) if spoken else 0
+        late = f"({took} ms) " if isinstance(took, int) and took else ""  # from the last sound to the words
         kind, now = "HEARD" if spoken else "TYPED", time.monotonic()
         if by == "Dictation":
             return self.write(kind, "", f"({len(text.split())} words, for the text that is being written)")
         if text == self.last[0] and now - self.last[1] < 1:
-            return                      # one part of Freefall has passed it on to the next
+            return  # one part of Freefall has passed it on to the next
         self.last = text, now
-        music = spoken and getattr(getattr(getattr(self.d, "listener", None), "mic", None), "cleaning", False) is True      # what is heard then may come from the loudspeaker
-        self.write(kind, text, (f"({by}) " if by else "") + ("(with sound) " if music else ""))
+        music = (
+            spoken and getattr(getattr(getattr(self.d, "listener", None), "mic", None), "cleaning", False) is True
+        )  # what is heard then may come from the loudspeaker
+        self.write(kind, text, (f"({by}) " if by else "") + ("(with sound) " if music else "") + late)
 
     def noise(self, what):
         if time.monotonic() - self.quiet > QUIET:
@@ -145,7 +172,11 @@ class Journal:
         elif ev == "result":
             if e.get("status") == "asked" and spoken.wants(str(e.get("summary") or "")):
                 self.hush = time.monotonic() + HUSH
-            self.write("END", e.get("summary"), f"{e.get('status', '?')} after {(e.get('total_ms') or 0) / 1000:.1f} s, {e.get('calls') or 0} question{'s' * ((e.get('calls') or 0) != 1)}: ")
+            self.write(
+                "END",
+                e.get("summary"),
+                f"{e.get('status', '?')} after {(e.get('total_ms') or 0) / 1000:.1f} s, {e.get('calls') or 0} question{'s' * ((e.get('calls') or 0) != 1)}: ",
+            )
         elif ev == "failure":
             self.write("ERROR", f"{e.get('failure')} in {e.get('path')}")
         elif ev == "confirm":
@@ -158,11 +189,29 @@ class Journal:
     def answered(self, e, result, error, took):
         """One question to the model, and what came back."""
         use, how = e.get("use") or "act", e.get("effort") or "none"
-        self.write("LOOKS", "", f"{use} · {front(e.get('text')) + ' · ' if use == 'see' else ''}{'with' if e.get('image') else 'without'} a picture · may think: {how}")
+        self.write(
+            "LOOKS",
+            "",
+            f"{use} · {front(e.get('text')) + ' · ' if use == 'see' else ''}{'with' if e.get('image') else 'without'} a picture · may think: {how}",
+        )
         if error:
-            return self.write("ERROR", str(error)[:200], f"the model after {took:.1f} s: {type(error).__name__} {getattr(error, 'code', '')} ")
+            return self.write(
+                "ERROR",
+                str(error)[:200],
+                f"the model after {took:.1f} s: {type(error).__name__} {getattr(error, 'code', '')} ",
+            )
         text, used = result
-        told = ", ".join(f"{name} {used[key]}" for key, name in (("input", "in"), ("cached", "of it read again"), ("stored", "stored"), ("reasoning", "thought"), ("output", "out")) if used.get(key))
+        told = ", ".join(
+            f"{name} {used[key]}"
+            for key, name in (
+                ("input", "in"),
+                ("cached", "of it read again"),
+                ("stored", "stored"),
+                ("reasoning", "thought"),
+                ("output", "out"),
+            )
+            if used.get(key)
+        )
         self.write("MODEL", text if use not in ("read", "page") else f"{str(text)[:240]} …", f"{took:.1f} s ({told}): ")
 
     def step(self, step):

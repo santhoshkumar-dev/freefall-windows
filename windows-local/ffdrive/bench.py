@@ -4,6 +4,7 @@ Ordinary use never imports a limit from here: with the variable unset, load()
 returns None and no window filter, call counter or evidence capture exists.
 With it set, every problem fails closed (no config, no ledger, no budget = no call).
 """
+
 from __future__ import annotations
 
 import json
@@ -52,7 +53,7 @@ class Ledger:
                 except OSError:
                     if time.monotonic() > end:
                         raise BenchError("The benchmark call ledger is busy.") from None
-                    time.sleep(.01)
+                    time.sleep(0.01)
             try:
                 yield
             finally:
@@ -63,9 +64,13 @@ class Ledger:
         try:
             rows = [json.loads(line) for line in self.path.read_text("utf-8").splitlines()]
             head = rows[0]
-            if (head["kind"] != "open" or type(head["limit"]) is not int or type(head["prior"]) is not int
-                    or not 0 <= head["prior"] <= head["limit"] <= CEILING
-                    or any(r["kind"] not in ("attempt", "outcome") for r in rows[1:])):
+            if (
+                head["kind"] != "open"
+                or type(head["limit"]) is not int
+                or type(head["prior"]) is not int
+                or not 0 <= head["prior"] <= head["limit"] <= CEILING
+                or any(r["kind"] not in ("attempt", "outcome") for r in rows[1:])
+            ):
                 raise ValueError
             return rows
         except (OSError, ValueError, KeyError, IndexError, TypeError):
@@ -111,7 +116,7 @@ class Config:
         self.reserve_calls = raw.get("reserve_calls", 0)
         self.pids = set(raw["pids"])
         self.titles = tuple(raw["titles"])
-        self.hidden = set(raw.get("hidden", ()))        # the person's own windows, when the test uses several apps
+        self.hidden = set(raw.get("hidden", ()))  # the person's own windows, when the test uses several apps
         self.keyboard = raw.get("keyboard") is True
         # Where this run's log goes, and the isolated browser profile for shortcut launches.
         self.logs = Path(raw["logs"]) if raw.get("logs") else None
@@ -119,14 +124,21 @@ class Config:
         # Canned replies: real UI, guards and pointer, but no network and no model.
         self.script = raw.get("script")
         self.evidence = Path(raw["evidence"]) if raw.get("evidence") else None
-        if (self.lane not in LANES or type(self.max_calls) is not int or self.max_calls < 0
-                or not self.run or not self.titles or not all(self.titles)):
+        if (
+            self.lane not in LANES
+            or type(self.max_calls) is not int
+            or self.max_calls < 0
+            or not self.run
+            or not self.titles
+            or not all(self.titles)
+        ):
             raise ValueError
         self.turn = 0
 
     def play(self, *request):
         """The scripted stand-in for the provider. Used only when `script` is set."""
         from .cloud import CloudError
+
         step = self.script.pop(0) if self.script else dict(text='done "script finished"')
         time.sleep(step.get("delay", 0))
         if step.get("error"):
@@ -134,7 +146,9 @@ class Config:
         return dict(candidates=[dict(finishReason="STOP", content=dict(parts=[dict(text=step["text"])]))])
 
     def ids(self):
-        return dict(case=self.case, seed=self.seed, repeat=self.repeat, session=self.session, lane=self.lane, run=self.run)
+        return dict(
+            case=self.case, seed=self.seed, repeat=self.repeat, session=self.session, lane=self.lane, run=self.run
+        )
 
     def window_allowed(self, win):
         """The foreground must be the runner's own process and carry a fixture title, or be no window of the person's."""

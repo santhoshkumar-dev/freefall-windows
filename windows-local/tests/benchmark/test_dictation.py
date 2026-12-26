@@ -5,6 +5,7 @@ part too: the microphone, the task process and the model are stand-ins there.
 
   python -B tests/benchmark/test_dictation.py
 """
+
 import sys
 import time
 import types
@@ -16,7 +17,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 try:
     import test_listening as L
-except ImportError:         # the Python of the task process has no window library
+except ImportError:  # the Python of the task process has no window library
     L = None
 from ffdrive import dictate, winutil
 
@@ -33,7 +34,7 @@ WRITTEN = [  # what stands before the cursor, what the ear wrote, what is added
     ("I will come. ", "tomorrow is fine.", "Tomorrow is fine."),
     ("I will come ", "Tomorrow.", "tomorrow."),
     ("I met", "Asha Rao yesterday.", " Asha Rao yesterday."),
-    ("I met", "Meier.", " Meier."),                     # one of the user's own words
+    ("I met", "Meier.", " Meier."),  # one of the user's own words
     ("Then", "I went home.", " I went home."),
     ("Then", "I'm going.", " I'm going."),
     ("See you on", "Friday.", " Friday."),
@@ -85,8 +86,14 @@ WRITTEN = [  # what stands before the cursor, what the ear wrote, what is added
     ("x", "  spaces   between  words ", " spaces between words"),
     ("", "Hashtag freefall is nice", "#freefall is nice"),
 ]
-TYPED = [("", "open settings", "open settings"), ("", "berlin.", "berlin"), ("", "Are you coming?", "Are you coming?"), ("I am", "Late.", " Late"),
-         ("", "I am late. Start without me.", "I am late. Start without me."), ("Dear", "Asha comma", " Asha,")]
+TYPED = [
+    ("", "open settings", "open settings"),
+    ("", "berlin.", "berlin"),
+    ("", "Are you coming?", "Are you coming?"),
+    ("I am", "Late.", " Late"),
+    ("", "I am late. Start without me.", "I am late. Start without me."),
+    ("Dear", "Asha comma", " Asha,"),
+]
 FOUND = [  # the text, the words, the places as they stand there
     ("say hello to all", "hello", ["hello"]),
     ("Say Hello to all", "hello.", ["Hello"]),
@@ -139,6 +146,7 @@ class Text(unittest.TestCase):
 
 class Field:
     """A text field: what stands in it, where the cursor is, and what undo takes back."""
+
     def __init__(self, text="", at=None, chosen="", lines=True, kind="field"):
         self.text, self.lines, self.kind = text, lines, kind
         self.start = text.index(chosen) if chosen else len(text) if at is None else at
@@ -152,8 +160,13 @@ class Field:
             return None
         if self.kind == "unread":
             return SimpleNamespace(text=self.text, before=None, chosen="", after="", lines=self.lines)
-        return SimpleNamespace(text=self.text if whole else "", before=self.text[:self.start] if whole else self.text[max(0, self.start - size):self.start],
-                               chosen=self.text[self.start:self.end], after=self.text[self.end:self.end + 1], lines=self.lines)
+        return SimpleNamespace(
+            text=self.text if whole else "",
+            before=self.text[: self.start] if whole else self.text[max(0, self.start - size) : self.start],
+            chosen=self.text[self.start : self.end],
+            after=self.text[self.end : self.end + 1],
+            lines=self.lines,
+        )
 
     def choose(self, win, first, last):
         def spot(words, nth):
@@ -161,12 +174,13 @@ class Field:
             for _ in range(nth + 1):
                 at = self.text.index(words, at + 1)
             return at
+
         self.start, self.end = spot(*first), spot(*last) + len(last[0])
         return True
 
     def change(self, words):
         self.old.append((self.text, self.start))
-        self.text = self.text[:self.start] + words + self.text[self.end:]
+        self.text = self.text[: self.start] + words + self.text[self.end :]
         self.start = self.end = self.start + len(words)
 
     def put(self, win, text, newline=()):
@@ -200,17 +214,26 @@ class Hands(unittest.TestCase):
     def use(self, *args, **more):
         self.field, self.events = Field(*args, **more), []
         win = winutil.Window(42, "Test", "fixture", 218, self.exe, (0, 0, 900, 600))
-        for one in (patch.object(dictate, "place", self.field.place), patch.object(dictate, "choose", self.field.choose), patch.object(dictate, "PATIENCE", .02),
-                    patch.object(dictate.Hands, "front", lambda hands: win), patch.object(dictate.Hands, "put", lambda hands, *a: self.field.put(*a)),
-                    patch.object(dictate.Hands, "tap", lambda hands, *a, **k: self.field.tap(*a, **k)), patch.object(winutil, "input_desktop", return_value="Default"),
-                    patch.object(dictate, "own_words", lambda: ["Meier"])):
+        for one in (
+            patch.object(dictate, "place", self.field.place),
+            patch.object(dictate, "choose", self.field.choose),
+            patch.object(dictate, "PATIENCE", 0.02),
+            patch.object(dictate.Hands, "front", lambda hands: win),
+            patch.object(dictate.Hands, "put", lambda hands, *a: self.field.put(*a)),
+            patch.object(dictate.Hands, "tap", lambda hands, *a, **k: self.field.tap(*a, **k)),
+            patch.object(winutil, "input_desktop", return_value="Default"),
+            patch.object(dictate, "own_words", lambda: ["Meier"]),
+        ):
             one.start()
             self.addCleanup(one.stop)
         self.hands = dictate.Hands(lambda ev, **kw: self.events.append((ev, kw)), lambda: False)
         self.hands.word = lambda name: None
 
-    def write(self, *text, **more): return self.hands.run("dictate", "", text=list(text), **more)
-    def edit(self, act, *words, **more): return self.hands.run("edit", "", act=act, **dict(zip("ab", words)), **more)
+    def write(self, *text, **more):
+        return self.hands.run("dictate", "", text=list(text), **more)
+
+    def edit(self, act, *words, **more):
+        return self.hands.run("edit", "", act=act, **dict(zip("ab", words)), **more)
 
     def test_several_phrases_become_one_text(self):
         self.use("Dear Asha,\n")
@@ -219,19 +242,41 @@ class Hands(unittest.TestCase):
 
     def live(self, *told, **more):
         """Words that come while they are being said: texts, the last one is all of the phrase. "|" at the end: they pause. -> what stood there after each"""
-        seen, left = [], [*(dict(text=t.rstrip("|"), paused=t.endswith("|")) for t in told[:-1]), dict(text=told[-1], final=True)]
+        seen, left = (
+            [],
+            [*(dict(text=t.rstrip("|"), paused=t.endswith("|")) for t in told[:-1]), dict(text=told[-1], final=True)],
+        )
 
         def word(name):
             seen.append(self.field.text)
             return left.pop(0) if left else None
+
         self.hands.word = word
         return self.hands.run("dictate", "", text=[], live=True, **more), seen[1:]
 
     def test_words_appear_while_they_are_said(self):
         self.use("Dear Asha,\n")
-        out, seen = self.live("I will.", "I will come to.", "I will come to Morrow at.", "I will come tomorrow at nine.|", "I will come tomorrow at nine because.", "I will come tomorrow at nine because I can.")
-        self.assertEqual([one.split("\n")[1] for one in seen], ["I", "I will come", "I will come to Morrow", "I will come tomorrow at nine", "I will come tomorrow at nine"])
-        self.assertEqual((self.field.text, out["status"]), ("Dear Asha,\nI will come tomorrow at nine because I can.", "done"))
+        out, seen = self.live(
+            "I will.",
+            "I will come to.",
+            "I will come to Morrow at.",
+            "I will come tomorrow at nine.|",
+            "I will come tomorrow at nine because.",
+            "I will come tomorrow at nine because I can.",
+        )
+        self.assertEqual(
+            [one.split("\n")[1] for one in seen],
+            [
+                "I",
+                "I will come",
+                "I will come to Morrow",
+                "I will come tomorrow at nine",
+                "I will come tomorrow at nine",
+            ],
+        )
+        self.assertEqual(
+            (self.field.text, out["status"]), ("Dear Asha,\nI will come tomorrow at nine because I can.", "done")
+        )
         self.assertEqual(self.edit("scratch", n=out["n"], sum=out["sum"])["status"], "done")
         self.assertEqual(self.field.text, "Dear Asha,\n")
 
@@ -245,13 +290,21 @@ class Hands(unittest.TestCase):
 
     def test_marks_and_commands_do_not_flash_up(self):
         self.use()
-        _, seen = self.live("Dear Asha new.", "Dear Asha new line.", "Dear Asha new line how are.", "Dear Asha new line how are you stop.|", "Dear Asha, new line, how are you?")
+        _, seen = self.live(
+            "Dear Asha new.",
+            "Dear Asha new line.",
+            "Dear Asha new line how are.",
+            "Dear Asha new line how are you stop.|",
+            "Dear Asha, new line, how are you?",
+        )
         self.assertEqual(seen, ["Dear Asha", "Dear Asha", "Dear Asha\nHow", "Dear Asha\nHow are you"])
 
     def test_what_was_no_text_after_all_is_taken_back(self):
         self.use("Hello.")
         out, seen = self.live("send it to.", "")
-        self.assertEqual((seen, self.field.text, out["status"], out["empty"]), (["Hello. Send it"], "Hello.", "done", True))
+        self.assertEqual(
+            (seen, self.field.text, out["status"], out["empty"]), (["Hello. Send it"], "Hello.", "done", True)
+        )
 
     def test_what_the_app_has_changed_is_not_erased(self):
         self.use("")
@@ -259,8 +312,9 @@ class Hands(unittest.TestCase):
 
         def word(name):
             if left[0] is None:
-                self.field.text, self.field.start, self.field.end = "The cat", 7, 7         # its own correction
+                self.field.text, self.field.start, self.field.end = "The cat", 7, 7  # its own correction
             return left.pop(0)
+
         self.hands.word = word
         out = self.hands.run("dictate", "", text=[], live=True)
         self.assertEqual((self.field.text, out["status"]), ("The cat", "unverified"))
@@ -277,13 +331,21 @@ class Hands(unittest.TestCase):
 
     def test_an_ear_that_falls_silent(self):
         self.use()
-        with patch.object(dictate, "SILENT", .05):
+        with patch.object(dictate, "SILENT", 0.05):
             self.hands.word = lambda name, left=[dict(text="good morning to")]: left.pop() if left else None
-            self.assertEqual((self.hands.run("dictate", "", text=[], live=True)["status"], self.field.text), ("done", "Good morning to"))
+            self.assertEqual(
+                (self.hands.run("dictate", "", text=[], live=True)["status"], self.field.text),
+                ("done", "Good morning to"),
+            )
 
     def test_nothing_that_was_written_is_in_a_report(self):
         self.use("Marker words stand here")
-        out = [self.write("Secret marker"), self.edit("replace", "marker", "beacon"), self.edit("select", "beacon"), self.edit("replace", "nowhere", "marker")]
+        out = [
+            self.write("Secret marker"),
+            self.edit("replace", "marker", "beacon"),
+            self.edit("select", "beacon"),
+            self.edit("replace", "nowhere", "marker"),
+        ]
         self.assertNotRegex(repr(out + self.events).lower(), "marker|beacon|nowhere")
 
     def test_only_into_a_text_field(self):
@@ -293,10 +355,17 @@ class Hands(unittest.TestCase):
         self.assertIn("not in a text field", out["summary"])
 
     def test_into_the_field_that_was_named(self):
-        def box(title, y, kind=50004): return dict(title=title, kind=kind, enabled=True, rect=(100, y, 300, 30), selected=False)
+        def box(title, y, kind=50004):
+            return dict(title=title, kind=kind, enabled=True, rect=(100, y, 300, 30), selected=False)
+
         rows = [box("Address and search bar", 10), box("Title", 100), box("My note", 200), box("Save", 300, 50000)]
-        for place, there, lands in (("my note", rows, "My note"), ("the title", rows, "Title"), ("the note", rows[:1] + rows[2:3], "My note"), ("my diary", rows, None),
-                                    ("my document", [box("Text editor", 100)], "Text editor")):
+        for place, there, lands in (
+            ("my note", rows, "My note"),
+            ("the title", rows, "Title"),
+            ("the note", rows[:1] + rows[2:3], "My note"),
+            ("my diary", rows, None),
+            ("my document", [box("Text editor", 100)], "Text editor"),
+        ):
             self.use("", kind="none")
             got = []
 
@@ -305,10 +374,14 @@ class Hands(unittest.TestCase):
                 hit = pick(there, (0, 0, 900, 600))
                 got.append(hit and hit["title"])
                 return hit and dict(status="done", summary="")
+
             with patch("ffdrive.names.click", click):
                 out = self.hands.run("dictate", "", text=[], place=place)
             self.assertEqual((got, out["status"]), ([lands], "done" if lands else "failed"), place)
-        self.assertIn("“my diary”", out["summary"] if not lands else self.hands.run("dictate", "", text=[], place="my diary")["summary"])
+        self.assertIn(
+            "“my diary”",
+            out["summary"] if not lands else self.hands.run("dictate", "", text=[], place="my diary")["summary"],
+        )
 
     def test_the_field_with_the_cursor_is_the_note(self):
         self.use("Tea")
@@ -318,12 +391,20 @@ class Hands(unittest.TestCase):
     def test_the_cursor_in_a_search_field_is_not_in_the_note(self):
         self.use("")
         there = self.field.place
-        with patch.object(dictate, "place", lambda *a, **k: SimpleNamespace(**vars(there(*a, **k)), name="Search notes")), patch("ffdrive.names.click", lambda *a, **k: None):
+        with (
+            patch.object(
+                dictate, "place", lambda *a, **k: SimpleNamespace(**vars(there(*a, **k)), name="Search notes")
+            ),
+            patch("ffdrive.names.click", lambda *a, **k: None),
+        ):
             self.assertEqual(self.hands.run("dictate", "", text=["Buy milk"], place="my note")["status"], "failed")
         self.assertEqual(self.field.text, "")
 
     def test_a_search_field_is_no_note(self):
-        rows = [dict(title=title, kind=50004, enabled=True, rect=(100, y, 300, 30), selected=False) for title, y in (("Search notes", 10), ("Body", 100))]
+        rows = [
+            dict(title=title, kind=50004, enabled=True, rect=(100, y, 300, 30), selected=False)
+            for title, y in (("Search notes", 10), ("Body", 100))
+        ]
         self.use("", kind="none")
         got = []
 
@@ -331,13 +412,19 @@ class Hands(unittest.TestCase):
             self.field.kind = "field"
             got.append(pick(rows, (0, 0, 900, 600)))
             return dict(status="done", summary="")
+
         with patch("ffdrive.names.click", click):
             self.hands.run("dictate", "", text=[], place="my notes")
         self.assertEqual(got[0]["title"], "Body")
 
     def test_never_into_a_password_field(self):
         self.use(kind="secret")
-        for out in (self.write("Hello"), self.edit("undo"), self.edit("replace", "a", "b"), self.write("tango", how="spelled")):
+        for out in (
+            self.write("Hello"),
+            self.edit("undo"),
+            self.edit("replace", "a", "b"),
+            self.write("tango", how="spelled"),
+        ):
             self.assertEqual((out["status"], out["reason"], self.field.text), ("failed", "secret", ""))
             self.assertIn("“my password is”", out["summary"])
 
@@ -345,7 +432,7 @@ class Hands(unittest.TestCase):
         self.use("Hello")
         self.write("new line")
         self.assertEqual((self.field.text, self.field.newline), ("Hello\n", (0x10, 0x0D)))
-        self.use("Hello", lines=False)              # Enter in a field with one line sends a form
+        self.use("Hello", lines=False)  # Enter in a field with one line sends a form
         self.assertEqual((self.write("new line")["reason"], self.field.text), ("one_line", "Hello"))
         self.write("Dear Asha, new line, how are you?")
         self.assertNotIn("\n", self.field.text)
@@ -485,28 +572,49 @@ class Hands(unittest.TestCase):
 
     def test_another_window_in_front_ends_it(self):
         self.use("Hello")
-        def away(*_): raise dictate._Unexpected("the window in front changed while I was typing, so I stopped")
+
+        def away(*_):
+            raise dictate._Unexpected("the window in front changed while I was typing, so I stopped")
+
         with patch.object(dictate.Hands, "put", away):
             self.assertEqual(self.write("my friend")["status"], "failed")
 
     def test_a_sign_in_page_may_be_written_on_but_no_protected_window(self):
         self.use()
         page = winutil.Window(42, "Sign in to your account", "fixture", 218, "msedge.exe", (0, 0, 900, 600))
-        with patch.object(winutil, "foreground", return_value=page), patch.object(winutil, "protected_reason", return_value=None) as why:
+        with (
+            patch.object(winutil, "foreground", return_value=page),
+            patch.object(winutil, "protected_reason", return_value=None) as why,
+        ):
             self.hands._guard_fg(42)
             why.return_value = "administrator"
             with self.assertRaises(dictate._Unexpected):
                 self.hands._guard_fg(42)
             why.return_value = None
-            with patch.object(winutil, "input_desktop", return_value="Winlogon"), self.assertRaises(dictate._Unexpected):
+            with (
+                patch.object(winutil, "input_desktop", return_value="Winlogon"),
+                self.assertRaises(dictate._Unexpected),
+            ):
                 self.hands._guard_fg(42)
 
 
 class Automation:
     """Text ranges as Windows UI Automation has them: (method number, arguments), every pointer to be given back once."""
+
     def __init__(self, text, start, end, secret=False, kind=50004, about="multiline=true"):
         self.text, self.kept, self.open = text, {}, set()
-        self.props = {30019: secret, 30005: "", 30003: kind, 30010: True, 30043: True, 30046: False, 30002: 1, 30020: 0, 30102: about, 30045: text}
+        self.props = {
+            30019: secret,
+            30005: "",
+            30003: kind,
+            30010: True,
+            30043: True,
+            30046: False,
+            30002: 1,
+            30020: 0,
+            30102: about,
+            30045: text,
+        }
         self.cursor = [start, end]
 
     def new(self, what):
@@ -514,7 +622,8 @@ class Automation:
         self.open.add(len(self.kept))
         return len(self.kept)
 
-    def get(self, ptr): return self.kept[getattr(ptr, "value", ptr)]
+    def get(self, ptr):
+        return self.kept[getattr(ptr, "value", ptr)]
 
     def interface(self, ptr, number, types=(), *args):
         what = self.get(ptr)
@@ -552,20 +661,32 @@ class Automation:
 
 def raw_words(raw):
     import ctypes
+
     return ctypes.wstring_at(raw.value)
 
 
 class Reading(unittest.TestCase):
     """The calls to Windows, against a stand-in with the same numbers and the same rules."""
+
     def use(self, *args, **more):
         from contextlib import contextmanager
         from ffdrive import uia
+
         one = Automation(*args, **more)
 
         @contextmanager
-        def session(hwnd): yield 0, 0, one.new("engine")
-        for name, stand_in in (("session", session), ("interface", one.interface), ("call", one.call), ("release", one.release), ("within", lambda *_: True),
-                               ("prop", lambda el, number, cached=False: one.props[number]), ("_text_pattern", lambda el: one.new("pattern"))):
+        def session(hwnd):
+            yield 0, 0, one.new("engine")
+
+        for name, stand_in in (
+            ("session", session),
+            ("interface", one.interface),
+            ("call", one.call),
+            ("release", one.release),
+            ("within", lambda *_: True),
+            ("prop", lambda el, number, cached=False: one.props[number]),
+            ("_text_pattern", lambda el: one.new("pattern")),
+        ):
             place = patch.object(uia, name, stand_in)
             place.start()
             self.addCleanup(place.stop)
@@ -605,17 +726,21 @@ class Reading(unittest.TestCase):
 
 
 if L:
-    from ffdesk import dictation, own, runtime
+    from ffdesk import dictation
     from ffdrive import mind
+
     d, p, v, pump = L.d, L.p, L.v, L.pump
 
     class Case(L.Case, Hands):
         """The whole way: a phrase is heard, the step runs in the stand-in field, its report comes back."""
+
         def setUp(self):
             super().setUp()
             self.use("")
             self.ears, self.settings = list(d.ears), dict(d.s)
-            self.ear = next((ear for ear in d.ears if isinstance(ear, dictation.Dictation)), None) or dictation.Dictation(d)
+            self.ear = next(
+                (ear for ear in d.ears if isinstance(ear, dictation.Dictation)), None
+            ) or dictation.Dictation(d)
             d.ears[:] = [d.own, self.ear]
             d.private = None
             self.ear.__init__(d)
@@ -626,7 +751,11 @@ if L:
             self.memory.add = lambda kind, *values: self.memory.kept.append(values[0]) or ""
             # Not patch.dict: at its end it would also forget every module that was imported meanwhile.
             before, sys.modules["ffdrive.memory"] = sys.modules.get("ffdrive.memory"), self.memory
-            self.addCleanup(lambda: sys.modules.__setitem__("ffdrive.memory", before) if before else sys.modules.pop("ffdrive.memory"))
+            self.addCleanup(
+                lambda: (
+                    sys.modules.__setitem__("ffdrive.memory", before) if before else sys.modules.pop("ffdrive.memory")
+                )
+            )
             one = patch.object(sys.modules["ffdrive"], "memory", self.memory, create=True)
             one.start()
             self.addCleanup(one.stop)
@@ -671,18 +800,30 @@ if L:
 
         def test_write_this_into_a_field_is_dictation_there(self):
             """A pause after it must not send half of the text away."""
-            for text, place in (("Write this into my note.", "my note"), ("Please write this down.", ""), ("Take this down in the message box", "the message box")):
+            for text, place in (
+                ("Write this into my note.", "my note"),
+                ("Please write this down.", ""),
+                ("Take this down in the message box", "the message box"),
+            ):
                 self.assertTrue(self.ear.hear(text), text)
                 self.assertEqual((self.ear.on, self.steps.get("place", "")), (True, place), text)
                 self.ear.stop()
                 d.stop_task()
                 d.plan.stop()
-                pump(.05)
-            for text in ("Write this into my note: buy milk.", "Write a letter to Asha.", "Write this week's plan into my note"):
+                pump(0.05)
+            for text in (
+                "Write this into my note: buy milk.",
+                "Write a letter to Asha.",
+                "Write this week's plan into my note",
+            ):
                 self.assertFalse(self.ear.hear(text), text)
 
         def test_type_a_letter_is_a_task(self):
-            for text in ("Type a letter to my landlord about the heating.", "Type hello and press enter.", "Type my password."):
+            for text in (
+                "Type a letter to my landlord about the heating.",
+                "Type hello and press enter.",
+                "Type my password.",
+            ):
                 self.assertFalse(self.ear.hear(text), text)
 
         def test_type_tells_when_there_is_no_field(self):
@@ -693,7 +834,17 @@ if L:
             self.assertEqual((self.asked, len(self.spoken)), ([], 1))
 
         def test_everyday_words_are_left_to_the_others(self):
-            for text in ("Open Paint.", "Undo that.", "Delete that.", "Correct that.", "Scroll down.", "Write a poem.", "Seven.", "Yes.", "Dictate"):
+            for text in (
+                "Open Paint.",
+                "Undo that.",
+                "Delete that.",
+                "Correct that.",
+                "Scroll down.",
+                "Write a poem.",
+                "Seven.",
+                "Yes.",
+                "Dictate",
+            ):
                 self.assertFalse(self.ear.hear(text), text)
 
         def test_select_something_that_is_no_text(self):
@@ -727,8 +878,12 @@ if L:
         def test_everything_is_written(self):
             self.start()
             self.assertIn("“stop dictation”", self.spoken[-1])
-            self.tell("Dear Asha comma new line", "Open the settings and send it.", "What are you doing?", "Help.", "Yes.")
-            self.assertEqual(self.field.text, "Dear Asha,\nOpen the settings and send it. What are you doing? Help. Yes.")
+            self.tell(
+                "Dear Asha comma new line", "Open the settings and send it.", "What are you doing?", "Help.", "Yes."
+            )
+            self.assertEqual(
+                self.field.text, "Dear Asha,\nOpen the settings and send it. What are you doing? Help. Yes."
+            )
             self.assertEqual((self.asked, self.spoken), ([], []))
             self.tell("Stop dictation.")
             self.assertFalse(self.ear.on)
@@ -736,11 +891,27 @@ if L:
 
         def test_dictated_words_reach_no_model_and_no_history(self):
             self.start()
-            self.tell("My marker is four seven one one.", "Replace marker with beacon.", "Correct nowhere marker.", "Stop dictation.")
+            self.tell(
+                "My marker is four seven one one.",
+                "Replace marker with beacon.",
+                "Correct nowhere marker.",
+                "Stop dictation.",
+            )
             self.replies = ["say Hello."]
             self.say("How are you today my friend?")
             self.assertEqual(len(self.asked), 1)
-            kept = repr([self.asked, list(p.before), p.title, p.rows(), d.result, d.last_task, d.plan.doing(), [s.note for s in p.steps]]).lower()
+            kept = repr(
+                [
+                    self.asked,
+                    list(p.before),
+                    p.title,
+                    p.rows(),
+                    d.result,
+                    d.last_task,
+                    d.plan.doing(),
+                    [s.note for s in p.steps],
+                ]
+            ).lower()
             self.assertNotRegex(kept, "marker|beacon|4711")
             self.assertLessEqual(kept.count("dictation"), 3, "the history has room for more than this")
 
@@ -766,7 +937,7 @@ if L:
                 self.tell(word)
                 self.assertFalse(self.ear.on)
                 self.assertEqual(self.ear.waiting, [])
-                pump(.1)
+                pump(0.1)
 
         def test_sleep_ends_it_too(self):
             self.start()
@@ -785,13 +956,13 @@ if L:
             self.assertIn("For example", self.spoken[-1])
 
         def test_the_pill_says_so(self):
-            v.poll.stop()               # the stand-in for the microphone has no worker
+            v.poll.stop()  # the stand-in for the microphone has no worker
             self.start()
             self.tell("Hello my dear friend.")
-            pump(.1)
+            pump(0.1)
             self.assertIn("Dictation", d.pill.text.text())
             self.tell("Stop dictation.")
-            pump(.1)
+            pump(0.1)
             self.assertNotIn("Dictation", d.pill.text.text())
 
         def test_without_a_field_it_does_not_begin(self):
@@ -841,7 +1012,7 @@ if L:
             self.start()
             self.hear("One two three.")
             p.skip()
-            pump(.1)
+            pump(0.1)
             self.tell("Hello my dear friend.")
             self.assertIn("Hello my dear friend.", self.field.text)
 
@@ -912,7 +1083,13 @@ if L:
                 self.assertEqual(self.spoken, ["Replaced."])
 
         def test_which_one(self):
-            for answer, want in (("The last one.", "tea and milk"), ("First.", "milk and tea"), ("All.", "milk and milk"), ("Two.", "tea and milk"), ("Neither.", "tea and tea")):
+            for answer, want in (
+                ("The last one.", "tea and milk"),
+                ("First.", "milk and tea"),
+                ("All.", "milk and milk"),
+                ("Two.", "tea and milk"),
+                ("Neither.", "tea and tea"),
+            ):
                 self.field.__init__("tea and tea")
                 self.tell("Replace tea with milk.")
                 self.assertIn("2 times. First, last or all?", self.spoken[-1])
@@ -926,15 +1103,23 @@ if L:
 
         def test_a_sentence_that_only_begins_like_a_command(self):
             self.tell("Start dictation.")
-            for text in ("Select the best of them and tell me which one you would take for the summer.", "Correct me if I am wrong about all of this.",
-                         "Delete that file when you are at home please."):
+            for text in (
+                "Select the best of them and tell me which one you would take for the summer.",
+                "Correct me if I am wrong about all of this.",
+                "Delete that file when you are at home please.",
+            ):
                 self.field.__init__("")
                 self.tell(text)
                 self.assertEqual(self.field.text, text)
 
         def test_correct_heard_with_a_comma(self):
             self.assertEqual(dictation.wish("Correct, Meyer.", "correct meyer")[:2], ("correct", "Meyer"))
-            for text in ("Correct, go on.", "Correct, that is right.", "Correct, the second one is meant.", "Correct, send it."):
+            for text in (
+                "Correct, go on.",
+                "Correct, that is right.",
+                "Correct, the second one is meant.",
+                "Correct, send it.",
+            ):
                 self.assertIsNone(dictation.wish(text, text.lower().strip(".")), text)
 
         def test_correct_as_an_answer_is_no_edit(self):

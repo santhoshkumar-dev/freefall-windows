@@ -9,7 +9,7 @@
 | `pointer` | Gemini picks a point and the real mouse goes there | Yes |
 | `pointer --script` | Canned replies through the real window, guards and mouse. Says nothing about Gemini | None |
 
-Voice cases 091 to 100 run in `voice_offline.py` with synthetic events: no microphone and no network.
+Voice cases 091 to 100 are covered by `test_listening.py` with synthetic events: no microphone and no network.
 
 ## Run it
 
@@ -19,7 +19,6 @@ Run from the install folder. `python` is the desktop Python 3.15 that has PySide
 python -B tests/benchmark/run.py --lane pointer --script
 python -B tests/benchmark/run.py --lane product
 python -B tests/benchmark/run.py --lane pointer --cases 012 --budget 4
-python -B tests/benchmark/voice_offline.py
 python -B tests/benchmark/report.py
 ```
 

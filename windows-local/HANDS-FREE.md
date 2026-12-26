@@ -52,7 +52,11 @@ A PC without the speech model, or without a strong graphics card, can use one on
 When Freefall asks for a password or a code, and while it sleeps, your PC listens by itself with the speech recognition that Windows has built in: for a password use words like Alpha for A,
 and say “capital” before a big letter. If the PC has the speech model as well, say “listen on the server” or “listen on this PC”, or choose it in Settings → Voice.
 Instead of an own server it can be Sarvam AI, a paid service: set `ear_server` to `sarvam` and keep its key as `SARVAM_API_KEY` in `.env.local`. The same things stay on your PC then. What they keep of
-your voice is up to their terms.
+your voice is up to their terms. With it Freefall finds out by itself which of these languages you speak, in every sentence anew. Say “detect my language automatically”, or choose one language only.
+
+A speech service costs something for every second that somebody talks, also when it is the television. So after three minutes without a request, or after four sentences in a row that were not meant for
+Freefall, only its name counts: the pill shows “Say “Hey Leo””, and your PC listens for that alone. Say the name and what you want in one sentence. Voices that are much quieter than yours are not sent at
+all. Say “always listen” or “only listen to your name”, or choose the time in Settings → Voice.
 
 Speak as you like. A few things go at once, without the AI, in the larger ones of these languages. In all others say these in English. In Tamil, for example:
 
@@ -176,6 +180,22 @@ Tell it who you are and how you like things: "call me Omar", "I prefer dark page
 | forget my doctor / forget everything | Deletes it. |
 | when I say crunch time, open the calculator | Your own command. |
 | add the word Kaveen | A name it should recognise. |
+
+## Credits, plans and promo codes
+
+With keys of your own there is no limit: what you use is only counted, in Settings → Plan. With the Freefall plan you have an account with credits instead.
+
+| Say | What happens |
+|---|---|
+| how many credits do I have? / how much have I used? | What is left, and what you used today and in this month. |
+| connect my account | A page opens in your browser. Sign in there, check the code, and say “click connect this PC”. New accounts begin with free credits. |
+| redeem code DIWALI50 / I have a promo code | Adds the credits of the code to your account, once. You can also spell it. |
+| buy credits / upgrade to the Plus plan / buy 600 credits | Opens the payment page in your browser. Nothing is paid before you agree there. |
+| cancel my plan | Asks first. You keep your credits until the end of the month that is paid. |
+| disconnect this PC | Asks first. The credits stay in your account. |
+
+Settings → Plan also has “Most for one day”: when that is used up, Freefall only reacts to its name until midnight, so that nothing is used by mistake. A call always works.
+When the last credit is gone, you can go on for a moment, so that you can buy some with your voice.
 
 ## Changing how it behaves
 

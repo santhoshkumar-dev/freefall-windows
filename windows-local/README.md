@@ -15,19 +15,19 @@ every action goes through the same checks.
 [PRIVACY.md](PRIVACY.md) says what leaves the PC, and
 [TEST-RESULTS.md](TEST-RESULTS.md) says what works and what does not yet.
 
-This source snapshot contains the Windows tray panel, local services launcher,
-desktop automation engine and hands-free speech client. The upstream Windows
-client and Python brain are runtime dependencies of this port.
+This source snapshot contains the window and voice (ffdesk), what works on the
+screen (ffdrive), a speech server for PCs without a speech model (server), and
+the gateway of the paid plan (server/gate). The Python brain of the upstream
+Windows client is a runtime dependency of this port.
 
-Use an existing Freefall Local installation to run the source. Keep the runtime
-directories beside FreefallDesk.pyw and install PySide6 in the desktop Python
-environment. PanelHost.ps1 expects the Windows Freefall client and its Python
-brain under app/, llama.cpp under llama/, Whisper under whisper/ and the model
-files named in the launcher under models/. Hands-free listening uses Qwen3-ASR on
-this PC: a llama.cpp build with Vulkan under llama/, and Qwen3-ASR-1.7B-Q8_0.gguf
-and mmproj-Qwen3-ASR-1.7B-BF16.gguf from ggml-org/Qwen3-ASR-1.7B-GGUF under models/. The optional whisper-vulkan/
-runtime enables GPU transcription. The launcher falls back to Whisper Base
-when Turbo fails to start or exits. Launch FreefallDesk.pyw with pythonw.exe.
+Use an existing Freefall installation to run the source. Keep the runtime
+directories beside FreefallDesk.pyw, and install PySide6 in the desktop Python
+environment. The Windows Freefall client and its Python brain are expected under
+app/, and the voice detection under whisper/ (tools/setup_vad.py). The speech
+model is fetched with tools/get_languages.py. Start FreefallDesk.pyw with
+pythonw.exe, or Start.bat.
+
+The code is formatted with `ruff format` (ruff.toml).
 
 The fork contains source only. Runtime binaries, model weights, local settings,
 captured audio, screenshots and live run logs are excluded.

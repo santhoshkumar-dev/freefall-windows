@@ -1,0 +1,37 @@
+# The gateway of the Freefall plans behind Traefik, on a server that Coolify has set up. Beside this file: .env (see gate.env.example)
+name: freefall-gate
+services:
+  gate:
+    build: .
+    image: freefall-gate
+    container_name: freefall-gate
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 64
+    mem_limit: 512m
+    stop_grace_period: 20s      # it tells the office what was used before it ends
+    environment:
+      GATE_OFFICE: ${GATE_OFFICE:?}
+      FREEFALL_GATEWAY_SECRET: ${FREEFALL_GATEWAY_SECRET:?}
+      FIREWORKS_API_KEY: ${FIREWORKS_API_KEY:?}
+      SARVAM_API_KEY: ${SARVAM_API_KEY:?}
+    networks: [coolify]
+    logging: {driver: json-file, options: {max-size: 1m, max-file: "2"}}
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: coolify
+      traefik.http.routers.freefall-gate.entrypoints: https
+      traefik.http.routers.freefall-gate.rule: Host(`${GATE_NAME:?}`)
+      traefik.http.routers.freefall-gate.service: freefall-gate
+      traefik.http.routers.freefall-gate.tls: "true"
+      traefik.http.routers.freefall-gate.tls.certresolver: letsencrypt
+      traefik.http.services.freefall-gate.loadbalancer.server.port: "8091"
+      traefik.http.routers.freefall-gate-http.entrypoints: http
+      traefik.http.routers.freefall-gate-http.rule: Host(`${GATE_NAME:?}`)
+      traefik.http.routers.freefall-gate-http.middlewares: freefall-gate-https
+      traefik.http.middlewares.freefall-gate-https.redirectscheme.scheme: https
+networks:
+  coolify:
+    external: true

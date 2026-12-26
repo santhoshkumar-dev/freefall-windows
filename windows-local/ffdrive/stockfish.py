@@ -3,6 +3,7 @@
 It runs as a program of its own beside Freefall and is asked by the usual protocol (UCI). It gets positions and nothing else, and has no use for the
 internet. Without it, or when it fails, chess.py thinks by itself. tools/get_stockfish.py fetches it.
 """
+
 from __future__ import annotations
 
 import atexit
@@ -16,7 +17,7 @@ from pathlib import Path
 from . import chess
 
 FOLDER = Path(__file__).resolve().parents[1] / "stockfish"
-SIGNS = " nbrq"         # what a pawn becomes, by the number of the piece less one
+SIGNS = " nbrq"  # what a pawn becomes, by the number of the piece less one
 _engine = None
 _broken = False
 
@@ -45,11 +46,20 @@ def position(game):
 class Engine:
     def __init__(self, command=None):
         command = command or [str(find())]
-        self.p = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace",
-                                  creationflags=0x08000000 | 0x00004000)         # no window, and behind everything that the user does
+        self.p = subprocess.Popen(
+            command,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            creationflags=0x08000000 | 0x00004000,
+        )  # no window, and behind everything that the user does
         try:
             from ffdesk.service_group import ServiceGroup
-            self.group = ServiceGroup(self.p)           # Windows ends it with this process
+
+            self.group = ServiceGroup(self.p)  # Windows ends it with this process
         except (OSError, ImportError):
             self.group = None
         self.lines = queue.SimpleQueue()
@@ -74,7 +84,7 @@ class Engine:
         end = time.monotonic() + seconds
         while True:
             try:
-                line = self.lines.get(timeout=max(.01, end - time.monotonic()))
+                line = self.lines.get(timeout=max(0.01, end - time.monotonic()))
             except queue.Empty:
                 raise OSError("Stockfish does not answer") from None
             if line is None:
@@ -91,19 +101,27 @@ class Engine:
 
         def hear(line):
             words = line.split()
-            if words[:1] != ["info"] or "score" not in words or "pv" not in words or "lowerbound" in words or "upperbound" in words:
+            if (
+                words[:1] != ["info"]
+                or "score" not in words
+                or "pv" not in words
+                or "lowerbound" in words
+                or "upperbound" in words
+            ):
                 return
             kind, value = words[words.index("score") + 1], int(words[words.index("score") + 2])
             worth = value if kind == "cp" else chess.MATE - (2 * value - 1) if value > 0 else -chess.MATE - 2 * value
-            found.update(worth=worth, depth=int(words[words.index("depth") + 1]), line=words[words.index("pv") + 1:])
+            found.update(worth=worth, depth=int(words[words.index("depth") + 1]), line=words[words.index("pv") + 1 :])
+
         self.tell(position(game))
         self.tell(f"go movetime {round(seconds * 1000)} searchmoves {' '.join(legal)}")
         done = threading.Event()
 
         def watch():
-            while not done.wait(.03):
+            while not done.wait(0.03):
                 if stop():
                     return self.tell("stop")
+
         threading.Thread(target=watch, daemon=True).start()
         try:
             best = self.until("bestmove", seconds + 10, hear).split()[1]
@@ -131,7 +149,7 @@ class Engine:
             self.group.close()
 
 
-def think(game, seconds=1.5, stop=lambda: False, own=.8, **more):
+def think(game, seconds=1.5, stop=lambda: False, own=0.8, **more):
     """The best move: by Stockfish in `seconds`, else by our own program in `own`."""
     global _engine, _broken
     if not _broken and (_engine or find()):

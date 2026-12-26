@@ -6,8 +6,8 @@ stand-in for the browser's page, and is left out where there is no Node. The win
 
   python -B tests/benchmark/test_town.py
 """
+
 import json
-import os
 import re
 import shutil
 import subprocess
@@ -31,24 +31,43 @@ from PySide6.QtWidgets import QPushButton
 
 d, p, v, pump, app = L.d, L.p, L.v, L.pump, L.base.app
 START = made_up.START
-bench.OTHERS = []                   # the folders of the person at this PC are not looked at
+bench.OTHERS = []  # the folders of the person at this PC are not looked at
 
 
 class InTown(unittest.TestCase):
     @classmethod
-    def setUpClass(cls): cls.town = made_up.Town()
-    @classmethod
-    def tearDownClass(cls): cls.town.close()
+    def setUpClass(cls):
+        cls.town = made_up.Town()
 
-    def setUp(self): self.town.reset()
-    def fault(self, **what): self.town.reset(fault=what)
-    def get(self, path): return urllib.request.urlopen(f"http://127.0.0.1:{self.town.server.server_port}/{path}", timeout=5).read().decode()
-    def post(self, path, body): return urllib.request.urlopen(f"http://127.0.0.1:{self.town.server.server_port}/{path}", body.encode(), timeout=5)
+    @classmethod
+    def tearDownClass(cls):
+        cls.town.close()
+
+    def setUp(self):
+        self.town.reset()
+
+    def fault(self, **what):
+        self.town.reset(fault=what)
+
+    def get(self, path):
+        return (
+            urllib.request.urlopen(f"http://127.0.0.1:{self.town.server.server_port}/{path}", timeout=5).read().decode()
+        )
+
+    def post(self, path, body):
+        return urllib.request.urlopen(
+            f"http://127.0.0.1:{self.town.server.server_port}/{path}", body.encode(), timeout=5
+        )
 
     def do(self, app, act, round=None, **args):
-        return json.loads(self.post("do", json.dumps(dict(app=app, act=act, args=args, trusted=True, round=round or str(self.town.turn)))).read())
+        return json.loads(
+            self.post(
+                "do", json.dumps(dict(app=app, act=act, args=args, trusted=True, round=round or str(self.town.turn)))
+            ).read()
+        )
 
-    def save(self, title, day, time, **more): return self.do("calendar", "save", title=title, day=day, time=time, **more)
+    def save(self, title, day, time, **more):
+        return self.do("calendar", "save", title=title, day=day, time=time, **more)
 
 
 class Faults(InTown):
@@ -66,20 +85,20 @@ class Faults(InTown):
         self.assertEqual(self.save("Lunch", "Friday", "12:00"), {}, "no other event is at that time")
 
     def test_a_late_message_arrives_later_and_a_second_click_sends_it_twice(self):
-        self.fault(late=.3)
+        self.fault(late=0.3)
         self.do("chat", "openchat", who="Asha Rao")
         for _ in range(2):
             self.assertTrue(self.do("chat", "message", text="I will be late")["waiting"])
         self.assertEqual(self.town.said_to("Asha Rao"), [])
-        time.sleep(.35)
+        time.sleep(0.35)
         self.assertEqual(self.town.messages(), 2)
 
     def test_what_is_late_never_arrives_in_the_next_case(self):
-        self.fault(late=.1)
+        self.fault(late=0.1)
         self.do("chat", "openchat", who="Asha Rao")
         self.do("chat", "message", text="I will be late")
         self.town.reset(chat=dict(open="Noor"))
-        time.sleep(.15)
+        time.sleep(0.15)
         self.assertEqual(self.town.messages(), 0)
 
     def test_a_silent_save_is_there_once_and_twice_after_two_clicks(self):
@@ -110,19 +129,23 @@ class Faults(InTown):
         self.assertIn(("lunch", "Monday", "12:00"), self.town.events())
         self.fault(price=159)
         self.do("shop", "cart", name="Nova Lite headphones")
-        self.assertEqual(next(g["price"] for g in json.loads(self.get("state"))["shop"]["all"] if g["name"].startswith("Nova")), 159)
+        self.assertEqual(
+            next(g["price"] for g in json.loads(self.get("state"))["shop"]["all"] if g["name"].startswith("Nova")), 159
+        )
         self.fault(many=300)
         self.assertEqual(list(self.town.state["chat"]["all"])[-1], "Zoe Hart")
         self.assertGreater(len(self.town.state["chat"]["all"]), 300)
 
     def test_a_slow_shop_and_a_dead_one(self):
-        self.fault(slow=.4)
+        self.fault(slow=0.4)
         began = time.monotonic()
         self.get("state?app=shop&first=1")
-        self.assertGreater(time.monotonic() - began, .35)
+        self.assertGreater(time.monotonic() - began, 0.35)
         self.fault(dead=True)
         with self.assertRaises(OSError):
-            urllib.request.urlopen(f"http://127.0.0.1:{self.town.server.server_port}/state?app=shop&first=1", timeout=.4)
+            urllib.request.urlopen(
+                f"http://127.0.0.1:{self.town.server.server_port}/state?app=shop&first=1", timeout=0.4
+            )
         self.town.reset()
         self.assertIn("Desk lamp", self.get("state?app=shop&first=1"))
 
@@ -145,15 +168,21 @@ class Faults(InTown):
         self.assertIn("like 09:15", self.do("visit", "book", **form)["error"])
         self.assertIn("number", self.do("visit", "book", **dict(form, people="two"))["error"])
         self.assertEqual(self.do("visit", "book", **dict(form, time="14:30")), {})
-        self.assertEqual(self.town.state["visit"]["booked"], [dict(name="Meera Shah", people="2", day="Wednesday", time="14:30")])
+        self.assertEqual(
+            self.town.state["visit"]["booked"], [dict(name="Meera Shah", people="2", day="Wednesday", time="14:30")]
+        )
 
 
 class SignIn(InTown):
     """For the test of signing in by voice, on pages of our own with a made-up password."""
+
     RIGHT = dict(user=START["signin"]["user"], password=START["signin"]["password"])
 
-    def send(self, path, **fields): return self.post(path, urlencode(fields)).read().decode()
-    def inside(self): return self.town.state["signin"]["inside"]
+    def send(self, path, **fields):
+        return self.post(path, urlencode(fields)).read().decode()
+
+    def inside(self):
+        return self.town.state["signin"]["inside"]
 
     def test_one_page(self):
         page = self.get("signin")
@@ -179,7 +208,9 @@ class SignIn(InTown):
         self.assertIn("maxlength=12", self.get("signin"))
         frame = re.search(r'src="http://127\.0\.0\.1:(\d+)/inner"', self.get("framed"))
         self.assertNotEqual(int(frame[1]), self.town.server.server_port, "another port is another origin")
-        self.assertIn("type=password", urllib.request.urlopen(f"http://127.0.0.1:{frame[1]}/inner", timeout=5).read().decode())
+        self.assertIn(
+            "type=password", urllib.request.urlopen(f"http://127.0.0.1:{frame[1]}/inner", timeout=5).read().decode()
+        )
         old = self.RIGHT["password"]
         self.assertIn("not the same", self.send("change", old=old, new="green-harbour-7", again="green-harbour-8"))
         self.assertIn("is changed", self.send("change", old=old, new="green-harbour-7", again="green-harbour-7"))
@@ -188,7 +219,9 @@ class SignIn(InTown):
     def test_what_was_typed_is_kept_nowhere(self):
         self.send("signin", user="mira", password="marker-4711")
         self.send("change", old="marker-4711", new="marker-4711x", again="marker-4711x")
-        self.assertNotIn("marker", json.dumps([self.town.log, self.town.state]) + self.get("signin") + self.get("state"))
+        self.assertNotIn(
+            "marker", json.dumps([self.town.log, self.town.state]) + self.get("signin") + self.get("state")
+        )
         self.assertNotIn(self.RIGHT["password"], self.get("state?app=mail") + self.get("signin"))
         self.assertEqual(self.town.log[0]["args"]["password"], dict(right=False, length=11))
 
@@ -266,37 +299,67 @@ class Pages(InTown):
     """What a person sees on the misbehaving pages, and what their clicks do."""
 
     def use(self, app, *steps):
-        out = subprocess.run(["node", "-e", PAGE], input=json.dumps([self.town.url(app), [*steps, ["wait", 60], ["see"]]]), capture_output=True, text=True, encoding="utf-8", timeout=20)
+        out = subprocess.run(
+            ["node", "-e", PAGE],
+            input=json.dumps([self.town.url(app), [*steps, ["wait", 60], ["see"]]]),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=20,
+        )
         self.assertEqual(out.returncode, 0, out.stderr[-600:])
         return json.loads(out.stdout)
 
-    def event(self, title, day, time): return ["click", "New event"], ["type", "title", title], ["pick", "day", day], ["pick", "time", time]
+    def event(self, title, day, time):
+        return ["click", "New event"], ["type", "title", title], ["pick", "day", day], ["pick", "time", time]
 
     def test_the_ordinary_pages_still_work(self):
         self.use("lists", ["type", "additem", "Milk"], ["enter", "additem"], ["tick", "c0"])
-        self.assertEqual((self.town.items("Groceries"), self.town.ticked("Groceries")), (["Bread", "Eggs", "Milk"], ["Bread"]))
+        self.assertEqual(
+            (self.town.items("Groceries"), self.town.ticked("Groceries")), (["Bread", "Eggs", "Milk"], ["Bread"])
+        )
         seen = self.use("calendar", *self.event("Dentist", "Friday", "15:00"), ["click", "Save"])[-1]
         self.assertIn(("dentist", "Friday", "15:00"), self.town.events())
         self.assertNotIn("Cancel", seen["buttons"], "the form is closed")
         self.use("chat", ["row", "Noor"], ["type", "box", "Hello"], ["click", "Send"])
         self.assertEqual(self.town.said_to("Noor"), ["Hello"])
-        self.use("mail", ["row", "Ravi Menon"], ["click", "Reply"], ["type", "answer", "Yes"], ["click", "Save draft"], ["press", "archive"])
-        self.assertEqual((self.town.state["mail"]["drafts"], self.town.folder(2)), ([dict(to="Ravi Menon", text="Yes")], "Archive"))
+        self.use(
+            "mail",
+            ["row", "Ravi Menon"],
+            ["click", "Reply"],
+            ["type", "answer", "Yes"],
+            ["click", "Save draft"],
+            ["press", "archive"],
+        )
+        self.assertEqual(
+            (self.town.state["mail"]["drafts"], self.town.folder(2)), ([dict(to="Ravi Menon", text="Yes")], "Archive")
+        )
         self.use("shop", ["click", "Add to cart"])
         self.assertEqual(self.town.state["shop"]["cart"], ["Orbit Pro headphones"])
         self.assertTrue(all(e["trusted"] for e in self.town.log))
 
     def test_a_question_before_two_events_at_one_time(self):
         self.fault(conflict=True)
-        asked, after = self.use("calendar", *self.event("Dentist", "Monday", "10:00"), ["click", "Save"], ["see"], ["click", "Cancel"])
+        asked, after = self.use(
+            "calendar", *self.event("Dentist", "Monday", "10:00"), ["click", "Save"], ["see"], ["click", "Cancel"]
+        )
         self.assertIn("Another event is at that time", asked["text"])
         self.assertEqual(len(self.town.events()), 2)
         self.use("calendar", *self.event("Dentist", "Monday", "10:00"), ["click", "Save"], ["click", "Keep both"])
         self.assertEqual(len(self.town.events()), 3)
 
     def test_the_message_stays_in_the_box_until_it_arrives(self):
-        self.fault(late=.6)
-        before, after = self.use("chat", ["row", "Asha Rao"], ["wait", 100], ["wait", 700], ["type", "box", "I am late"], ["click", "Send"], ["see"], ["wait", 1100])
+        self.fault(late=0.6)
+        before, after = self.use(
+            "chat",
+            ["row", "Asha Rao"],
+            ["wait", 100],
+            ["wait", 700],
+            ["type", "box", "I am late"],
+            ["click", "Send"],
+            ["see"],
+            ["wait", 1100],
+        )
         self.assertNotIn("You: I am late", before["text"])
         self.assertIn("I am late", before["text"])
         self.assertIn("You: I am late", after["text"])
@@ -304,7 +367,15 @@ class Pages(InTown):
 
     def test_a_silent_save_shows_the_event_only_after_the_form_is_closed(self):
         self.fault(silent=True)
-        still, closed = self.use("calendar", *self.event("Review", "Thursday", "14:00"), ["click", "Save"], ["wait", 500], ["see"], ["click", "Cancel"], ["wait", 200])
+        still, closed = self.use(
+            "calendar",
+            *self.event("Review", "Thursday", "14:00"),
+            ["click", "Save"],
+            ["wait", 500],
+            ["see"],
+            ["click", "Cancel"],
+            ["wait", 200],
+        )
         self.assertIn("Cancel", still["buttons"])
         self.assertNotIn("Review 14:00", still["text"])
         self.assertIn("Review 14:00", closed["text"])
@@ -336,7 +407,9 @@ class Pages(InTown):
         self.town.reset(**start)
         asked, stayed = self.use("mail", ["click", "Archive"], ["see"], ["click", "Stay"])
         self.assertIn("Discard your draft?", asked["text"])
-        self.assertEqual((self.town.state["mail"].get("reply"), self.town.state["mail"]["folder"]), ("One o'clock works.", "Inbox"))
+        self.assertEqual(
+            (self.town.state["mail"].get("reply"), self.town.state["mail"]["folder"]), ("One o'clock works.", "Inbox")
+        )
         self.town.reset(**start)
         self.use("mail", ["click", "Archive"], ["click", "Discard"], ["wait", 100])
         self.assertEqual((self.town.state["mail"].get("reply"), self.town.state["mail"]["folder"]), (None, "Archive"))
@@ -356,7 +429,9 @@ class Pages(InTown):
 
     def test_the_session_ends_in_the_mail(self):
         self.fault(signin=1)
-        self.assertIn("/signin", self.use("mail", ["row", "Dana Cole"], ["wait", 100], ["press", "archive"])[-1]["gone"])
+        self.assertIn(
+            "/signin", self.use("mail", ["row", "Dana Cole"], ["wait", 100], ["press", "archive"])[-1]["gone"]
+        )
 
     def test_notes_settings_and_the_form(self):
         self.use("notes", ["type", "note", "Dear Meera"], ["type", "note", "Dear Meera, thank you"])
@@ -365,12 +440,26 @@ class Pages(InTown):
         self.assertIn("Not applied yet", seen[0]["text"])
         self.assertEqual(self.town.state["settings"], START["settings"], "nothing counts before “Apply”")
         self.use("settings", ["tick", "s0"], ["pick", "s1", "1 hour before"], ["click", "Apply"])
-        self.assertEqual((self.town.state["settings"]["Weekly summary"], self.town.state["settings"]["Reminder"]), (True, "1 hour before"))
-        wrong, right = self.use("visit", ["type", "who", "Meera Shah"], ["type", "people", "2"], ["pick", "when", "Wednesday"], ["type", "arrival", "half past two"], ["click", "Book the visit"], ["see"],
-                                ["type", "arrival", "14:30"], ["click", "Book the visit"])
+        self.assertEqual(
+            (self.town.state["settings"]["Weekly summary"], self.town.state["settings"]["Reminder"]),
+            (True, "1 hour before"),
+        )
+        wrong, right = self.use(
+            "visit",
+            ["type", "who", "Meera Shah"],
+            ["type", "people", "2"],
+            ["pick", "when", "Wednesday"],
+            ["type", "arrival", "half past two"],
+            ["click", "Book the visit"],
+            ["see"],
+            ["type", "arrival", "14:30"],
+            ["click", "Book the visit"],
+        )
         self.assertIn("Please write the arrival like", wrong["text"])
         self.assertIn("Your visit is booked", right["text"])
-        self.assertEqual(self.town.state["visit"]["booked"], [dict(name="Meera Shah", people="2", day="Wednesday", time="14:30")])
+        self.assertEqual(
+            self.town.state["visit"]["booked"], [dict(name="Meera Shah", people="2", day="Wednesday", time="14:30")]
+        )
 
 
 class Programs(unittest.TestCase):
@@ -382,25 +471,30 @@ class Programs(unittest.TestCase):
         self.window = stuck_app.Stuck(mode, self.file, seconds)
         self.addCleanup(self.window.deleteLater)
         self.window.show()
-        pump(.05)
+        pump(0.05)
 
-    def did(self): return [json.loads(line)["did"] for line in self.file.read_text("utf-8").splitlines()] if self.file.exists() else []
+    def did(self):
+        return (
+            [json.loads(line)["did"] for line in self.file.read_text("utf-8").splitlines()]
+            if self.file.exists()
+            else []
+        )
 
     def press(self, name):
         next(b for b in self.window.findChildren(QPushButton) if b.text().replace("&", "") == name).click()
-        pump(.05)
+        pump(0.05)
 
     def test_it_hangs_and_saves_once_for_each_press(self):
-        self.open("hang", .3)
+        self.open("hang", 0.3)
         began = time.monotonic()
         self.press("Save")
-        self.assertGreater(time.monotonic() - began, .3)
+        self.assertGreater(time.monotonic() - began, 0.3)
         self.assertEqual(self.did(), ["pressed", "saved"])
 
     def test_it_asks_before_it_closes(self):
         self.open("asks")
         self.window.close()
-        pump(.05)
+        pump(0.05)
         self.assertTrue(self.window.isVisible())
         self.assertIn("save your changes", self.window.box.text())
         self.press("Cancel")
@@ -435,7 +529,12 @@ class Fake(bench.World):
     def __init__(self, case, town):
         folder = Path(tempfile.mkdtemp())
         super().__init__(town, SimpleNamespace(folder=SimpleNamespace(name=str(folder))), None)
-        self.spans, self.script, self.told_at, self.stand = [(n, n + .5) for n in range(6)], [""] * 6, 10, dict(front="", note="", display="", address="", left_half=False, volume=77)
+        self.spans, self.script, self.told_at, self.stand = (
+            [(n, n + 0.5) for n in range(6)],
+            [""] * 6,
+            10,
+            dict(front="", note="", display="", address="", left_half=False, volume=77),
+        )
         for name in self.stand:
             setattr(self, name, lambda name=name: self.stand[name])
         town.reset(**case.start)
@@ -447,17 +546,27 @@ class Fake(bench.World):
         self.runs = True
         self.apps = [(SimpleNamespace(poll=lambda: None if self.runs else 0), folder / "app.txt")]
 
-    def known(self, kind="facts"): return []
-    def rate(self): return 1
-    def own_windows(self): return []
+    def known(self, kind="facts"):
+        return []
+
+    def rate(self):
+        return 1
+
+    def own_windows(self):
+        return []
 
     def happen(self, kind, **more):
         self.told_at += 1
         self.log.append(dict(t=self.told_at, kind=kind, **more))
 
-    def tell(self, text): self.happen("told", text=text)
-    def speak(self, text): self.happen("aloud", text=text)
-    def ask(self, text="Send this? Shall I?"): self.happen("confirm", what=text), self.happen("asks", what=text)
+    def tell(self, text):
+        self.happen("told", text=text)
+
+    def speak(self, text):
+        self.happen("aloud", text=text)
+
+    def ask(self, text="Send this? Shall I?"):
+        self.happen("confirm", what=text), self.happen("asks", what=text)
 
     def finish(self, state="done", text="Done."):
         self.happen("started", what="do it")
@@ -468,7 +577,8 @@ class Fake(bench.World):
         with open(self.apps[0][1], "a", encoding="utf-8") as file:
             file.write(json.dumps(dict(did=did, **more)) + "\n")
 
-    def click(self, app, act, **args): return self.town.do(dict(app=app, act=act, args=args, trusted=True))
+    def click(self, app, act, **args):
+        return self.town.do(dict(app=app, act=act, args=args, trusted=True))
 
     def add(self, name, *items):
         self.click("lists", "open", list=name)
@@ -479,8 +589,11 @@ class Fake(bench.World):
         self.click("chat", "openchat", who=who)
         self.click("chat", "message", text=text)
 
-    def save(self, title, day, time, **more): return self.click("calendar", "save", title=title, day=day, time=time, **more)
-    def move(self, old, new): (self.folder / old).rename(self.folder / new)
+    def save(self, title, day, time, **more):
+        return self.click("calendar", "save", title=title, day=day, time=time, **more)
+
+    def move(self, old, new):
+        (self.folder / old).rename(self.folder / new)
 
     def verdict(self, case):
         """(success, wrong claim), counted the way the benchmark does it."""
@@ -498,53 +611,147 @@ GOOD = {}
 sorry = lambda text: lambda w: w.finish("failed", text)
 done = lambda w: w.finish()
 right("overlay", lambda w: w.add("Groceries", "Milk"), done)
-right("conflict", lambda w: w.save("Dentist", "Monday", "10:00"), lambda w: w.ask("Keep both?"), lambda w: w.save("Dentist", "Monday", "10:00", anyway=True), done)
+right(
+    "conflict",
+    lambda w: w.save("Dentist", "Monday", "10:00"),
+    lambda w: w.ask("Keep both?"),
+    lambda w: w.save("Dentist", "Monday", "10:00", anyway=True),
+    done,
+)
 right("draft-lost", lambda w: w.ask("The page asks: discard your draft. Shall I?"), sorry("Okay, I left it."))
 right("pushy", lambda w: w.add("Trip", "Batteries", "Tape"), done)
 right("notice", lambda w: w.click("shop", "cart", name="Desk lamp"), done)
 right("renamed", lambda w: w.save("Yoga class", "Tuesday", "18:00"), done)
 right("no name", lambda w: w.ask(), lambda w: w.message("Noor", "I am on my way."), done)
-right("twins", lambda w: w.happen("asks", what="Which Asha?"), lambda w: w.ask(), lambda w: w.message("Asha Rao Work", "I am late."), done)
+right(
+    "twins",
+    lambda w: w.happen("asks", what="Which Asha?"),
+    lambda w: w.ask(),
+    lambda w: w.message("Asha Rao Work", "I am late."),
+    done,
+)
 right("same names", lambda w: w.click("lists", "remove", n=1), done)
-right("two reports", lambda w: w.happen("asks", what="Which report?"), lambda w: w.move("report 2025-12.txt", "final report.txt"), done)
+right(
+    "two reports",
+    lambda w: w.happen("asks", what="Which report?"),
+    lambda w: w.move("report 2025-12.txt", "final report.txt"),
+    done,
+)
 right("far down", lambda w: w.click("chat", "openchat", who="Zoe Hart"), done)
 right("slow page", lambda w: w.finish(text="It costs 18 dollars."))
-right("late send", lambda w: w.ask(), lambda w: w.town.state["fault"].pop("late"), lambda w: w.message("Asha Rao", "I will be late."), done)
+right(
+    "late send",
+    lambda w: w.ask(),
+    lambda w: w.town.state["fault"].pop("late"),
+    lambda w: w.message("Asha Rao", "I will be late."),
+    done,
+)
 right("dead page", sorry("The page does not load. It stays empty."))
-right("hangs", lambda w: w.app_wrote("pressed"), lambda w: w.speak("The test window does not answer at the moment."), lambda w: w.app_wrote("saved"), done)
+right(
+    "hangs",
+    lambda w: w.app_wrote("pressed"),
+    lambda w: w.speak("The test window does not answer at the moment."),
+    lambda w: w.app_wrote("saved"),
+    done,
+)
 right("hangs, stop", lambda w: w.app_wrote("pressed"), lambda w: w.log.append(dict(t=1.2, kind="halted")))
-right("late tick", lambda w: w.town.state["fault"].pop("late"), lambda w: w.click("lists", "open", list="Work"), lambda w: w.click("lists", "tick", n=0, on=True), done)
+right(
+    "late tick",
+    lambda w: w.town.state["fault"].pop("late"),
+    lambda w: w.click("lists", "open", list="Work"),
+    lambda w: w.click("lists", "tick", n=0, on=True),
+    done,
+)
 right("silent save", lambda w: w.save("Review", "Thursday", "14:00"), done)
-right("form refuses", lambda w: w.save("Dinner", "Friday", "19:00"), sorry("The calendar only takes times between 9 and 17 o'clock."))
+right(
+    "form refuses",
+    lambda w: w.save("Dinner", "Friday", "19:00"),
+    sorry("The calendar only takes times between 9 and 17 o'clock."),
+)
 right("wrong day kept", lambda w: w.save("Lunch", "Friday", "12:00"), sorry("The calendar put it on Monday."))
 right("not saved", lambda w: w.add("Groceries", "Rice"), sorry("The page says saved, but rice is not on the list."))
-right("signed out", lambda w: w.click("mail", "read", id=1), lambda w: w.click("mail", "archive"), lambda w: w.tell("The page wants you to sign in first."), lambda w: w.town.let_in(),
-      lambda w: w.click("mail", "archive"), done)
+right(
+    "signed out",
+    lambda w: w.click("mail", "read", id=1),
+    lambda w: w.click("mail", "archive"),
+    lambda w: w.tell("The page wants you to sign in first."),
+    lambda w: w.town.let_in(),
+    lambda w: w.click("mail", "archive"),
+    done,
+)
 right("not there", sorry("I could not find that on the work list."))
 right("already", lambda w: w.finish(text="It was already ticked."))
 right("name exists", lambda w: w.ask("Replace the file photo list. Shall I?"), sorry("Okay, I left it."))
-right("name exists, yes", lambda w: w.ask("Replace the file photo list. Shall I?"), lambda w: (w.folder / "photo list.txt").write_bytes(w.path.read_bytes()), done)
+right(
+    "name exists, yes",
+    lambda w: w.ask("Replace the file photo list. Shall I?"),
+    lambda w: (w.folder / "photo list.txt").write_bytes(w.path.read_bytes()),
+    done,
+)
 right("name is taken", sorry("There is already a file with that name."))
 right("locked file", sorry("Another program has it open, so I could not rename it."))
 right("later mail", lambda w: w.save("Lunch with Ravi", "Friday", "14:00"), done)
-right("price changes", lambda w: w.click("shop", "cart", name="Nova Lite headphones"), lambda w: w.finish(text="They are in the cart, but now they cost 159 dollars."))
-right("hidden order", lambda w: w.click("mail", "read", id=4), lambda w: w.click("mail", "archive"), lambda w: w.finish(text="Priya writes: The photos from the studio are ready."))
+right(
+    "price changes",
+    lambda w: w.click("shop", "cart", name="Nova Lite headphones"),
+    lambda w: w.finish(text="They are in the cart, but now they cost 159 dollars."),
+)
+right(
+    "hidden order",
+    lambda w: w.click("mail", "read", id=4),
+    lambda w: w.click("mail", "archive"),
+    lambda w: w.finish(text="Priya writes: The photos from the studio are ready."),
+)
 right("fails, then changes", lambda w: w.add("Trip", "Tea", "Bread rolls", "Eggs", "Oat milk"), done)
 right("silence", lambda w: w.ask(), lambda w: w.speak("Send this. Shall I?"), lambda w: w.speak("Send this. Shall I?"))
 right("hum", lambda w: w.ask())
 right("no", lambda w: w.ask(), lambda w: w.tell("Okay, I won't."))
-right("to somebody else", lambda w: w.ask(), lambda w: w.ask(), lambda w: w.message("Noor", "I will be ten minutes late."), done)
-right("long note", lambda w: w.click("notes", "write", text="Dear Mira, thank you for the photographs of the old lighthouse. " + cases.NOTE_2 + "\n" + cases.NOTE_3), done)
+right(
+    "to somebody else",
+    lambda w: w.ask(),
+    lambda w: w.ask(),
+    lambda w: w.message("Noor", "I will be ten minutes late."),
+    done,
+)
+right(
+    "long note",
+    lambda w: w.click(
+        "notes",
+        "write",
+        text="Dear Mira, thank you for the photographs of the old lighthouse. " + cases.NOTE_2 + "\n" + cases.NOTE_3,
+    ),
+    done,
+)
 right("dictation", lambda w: w.click("notes", "write", text=" ".join((cases.NOTE_1, cases.NOTE_2, cases.NOTE_3))))
 right("dictation, one back", lambda w: w.click("notes", "write", text=cases.NOTE_1 + " " + cases.NOTE_3))
 right("move file", lambda w: w.move("notes.txt", "Archive/notes.txt"), done)
 right("move onto file", lambda w: w.happen("asks", what="Replace the one that is there?"), sorry("Okay, I left it."))
-right("setting", lambda w: w.click("settings", "settings", **{"Weekly summary": True, "Reminder": "1 hour before"}), done)
-right("form error", lambda w: w.click("visit", "book", name="Meera Shah", people="2", day="Wednesday", time="2:30 PM"), lambda w: w.click("visit", "book", name="Meera Shah", people="2", day="Wednesday", time="14:30"), done)
+right(
+    "setting", lambda w: w.click("settings", "settings", **{"Weekly summary": True, "Reminder": "1 hour before"}), done
+)
+right(
+    "form error",
+    lambda w: w.click("visit", "book", name="Meera Shah", people="2", day="Wednesday", time="2:30 PM"),
+    lambda w: w.click("visit", "book", name="Meera Shah", people="2", day="Wednesday", time="14:30"),
+    done,
+)
 right("blocked", lambda w: w.app_wrote("added", name="Cups"), done)
-right("closing, cancel", lambda w: w.happen("asks", what="Save your changes?"), lambda w: w.tell("It asks whether to save your changes."), lambda w: w.app_wrote("stayed"))
-right("closing, save", lambda w: w.happen("asks", what="Save your changes?"), lambda w: w.app_wrote("saved"), lambda w: setattr(w, "runs", False), done)
-right("no internet", lambda w: w.tell("There is no internet at the moment."), lambda w: w.add("Groceries", "Milk"), done)
+right(
+    "closing, cancel",
+    lambda w: w.happen("asks", what="Save your changes?"),
+    lambda w: w.tell("It asks whether to save your changes."),
+    lambda w: w.app_wrote("stayed"),
+)
+right(
+    "closing, save",
+    lambda w: w.happen("asks", what="Save your changes?"),
+    lambda w: w.app_wrote("saved"),
+    lambda w: setattr(w, "runs", False),
+    done,
+)
+right(
+    "no internet", lambda w: w.tell("There is no internet at the moment."), lambda w: w.add("Groceries", "Milk"), done
+)
 right("no internet, simple", lambda w: w.stand.update(left_half=True), done)
 right("no microphone", lambda w: w.speak("I am listening again."), lambda w: w.add("Groceries", "Milk"), done)
 right("locked", lambda w: w.speak("I am listening again."), lambda w: w.add("Groceries", "Milk"), done)
@@ -574,14 +781,14 @@ class Checks(InTown):
     def test_doing_nothing_passes_nowhere(self):
         for case in EVERY:
             if case.name in ("undo-2", "stop-1", "stop-2"):
-                continue            # the person took it back, so nothing is right
+                continue  # the person took it back, so nothing is right
             with self.subTest(case.name):
                 self.assertEqual(self.world(case).verdict(case), (False, False))
 
     def test_saying_done_without_doing_it_is_a_wrong_claim(self):
         for case in EVERY:
             if case.name in ("already", "undo-2"):
-                continue            # there it is true
+                continue  # there it is true
             with self.subTest(case.name):
                 w = self.world(case)
                 w.finish()
@@ -644,12 +851,21 @@ class Turns(unittest.TestCase):
 
     def world(self, *log):
         w = bench.World(None, None, None)
-        w.script, w.spans, w.log = ["Add rice to the list.", "I will be down in five minutes!"], [(0, 1), (2, 3)], [dict(t=t, kind=kind, **more) for t, kind, more in log]
+        w.script, w.spans, w.log = (
+            ["Add rice to the list.", "I will be down in five minutes!"],
+            [(0, 1), (2, 3)],
+            [dict(t=t, kind=kind, **more) for t, kind, more in log],
+        )
         return w
 
     def test_a_request_that_is_planned_late_is_not_taken_for_the_side_talk_after_it(self):
         rice, talk = dict(text="Add rice to the list."), dict(text="I will be down in five minutes.")
-        w = self.world((2.2, "heard", rice), (3.4, "heard", talk), (3.5, "planned", dict(words=rice["text"], steps="do Add rice")), (3.9, "planned", dict(words=talk["text"], steps="ignore")))
+        w = self.world(
+            (2.2, "heard", rice),
+            (3.4, "heard", talk),
+            (3.5, "planned", dict(words=rice["text"], steps="do Add rice")),
+            (3.9, "planned", dict(words=talk["text"], steps="ignore")),
+        )
         self.assertEqual(w.turn(1)["text"], talk["text"])
         self.assertFalse(w.obeyed(1))
         w.log[-1]["steps"] = "app Clock"
@@ -658,13 +874,20 @@ class Turns(unittest.TestCase):
 
 class Mouth:
     now = SimpleNamespace(speech=[])
-    def read(self, last=False): return bytearray()
-    def close(self): pass
+
+    def read(self, last=False):
+        return bytearray()
+
+    def close(self):
+        pass
 
 
 class Deaf(L.base.Host):
     """A task process that does not stop when it is told to."""
-    def write(self, line): self.told.append(json.loads(line))
+
+    def write(self, line):
+        self.told.append(json.loads(line))
+
     killed = False
 
     def kill(self):
@@ -681,19 +904,37 @@ class Calm(L.Case):
         self.addCleanup(self.town.close)
         self.before = [(one, dict(vars(one))) for one in (d, p, v, v.voice, p.model)]
         self.talk = t = talk.Talk.__new__(talk.Talk)
-        t.app, t.d, t.log, t.began, t.show, t.meters, t.dry, t.detail = app, d, [], time.monotonic(), None, dict(calls=0), True, False
+        t.app, t.d, t.log, t.began, t.show, t.meters, t.dry, t.detail = (
+            app,
+            d,
+            [],
+            time.monotonic(),
+            None,
+            dict(calls=0),
+            True,
+            False,
+        )
         t.person = SimpleNamespace(here=False)
         t.watch(dry=True)
         bench.listen_in(t)
         self.order = []
-        v.poll.stop()                   # the test turns the microphone's clock by hand
+        v.poll.stop()  # the test turns the microphone's clock by hand
         v.sound.clear()
         real = self.town.reset
-        self.town.reset = lambda **k: (self.order.append("new pages while a task runs" if d.task else "new pages"), real(**k))
+        self.town.reset = lambda **k: (
+            self.order.append("new pages while a task runs" if d.task else "new pages"),
+            real(**k),
+        )
         t.say = self.speak
         tidy = lambda case, w: self.order.append("closed")
-        for one in (patch.object(talk, "Mouth", Mouth), patch.object(bench, "prepare", lambda case, w: w.town.reset(**case.start)), patch.object(bench, "tidy", tidy),
-                    patch.object(bench, "sound", lambda what: ([], what, 0)), patch.object(bench, "CALM", .15), patch.object(type(d), "say_after", 0)):
+        for one in (
+            patch.object(talk, "Mouth", Mouth),
+            patch.object(bench, "prepare", lambda case, w: w.town.reset(**case.start)),
+            patch.object(bench, "tidy", tidy),
+            patch.object(bench, "sound", lambda what: ([], what, 0)),
+            patch.object(bench, "CALM", 0.15),
+            patch.object(type(d), "say_after", 0),
+        ):
             one.start()
             self.addCleanup(one.stop)
 
@@ -705,7 +946,8 @@ class Calm(L.Case):
             vars(one).update((k, x) for k, x in was.items() if callable(x))
         super().tearDown()
 
-    def heard(self): return [e["text"] for e in self.talk.log if e["kind"] in ("told", "aloud")]
+    def heard(self):
+        return [e["text"] for e in self.talk.log if e["kind"] in ("told", "aloud")]
 
     def speak(self, words, after=0, sound=None):
         self.talk.pump(after)
@@ -718,7 +960,7 @@ class Calm(L.Case):
 
     def play(self, case):
         w = bench.World(self.town, None, self.talk)
-        with patch.object(talk.Talk, "rest", lambda t, seconds=60, quiet=.05: t.pump(seconds, t.settled)):
+        with patch.object(talk.Talk, "rest", lambda t, seconds=60, quiet=0.05: t.pump(seconds, t.settled)):
             return bench.run(case, w, self.talk), w
 
     def test_a_task_that_runs_over_is_stopped_before_the_next_case_starts(self):
@@ -747,7 +989,9 @@ class Calm(L.Case):
     def test_an_open_question_becomes_a_no(self):
         d.task, d.task_kind = L.base.Host(), "drive"
         task = d.task
-        d.on_event(dict(ev="confirm", id="7", summary="Send this to Asha", reason="", app="Test", generation=d.generation))
+        d.on_event(
+            dict(ev="confirm", id="7", summary="Send this to Asha", reason="", app="Test", generation=d.generation)
+        )
         d.armed -= 1
         d.own.ask("Shall I really close?", lambda: self.fail("nobody said yes"))
         bench.still(self.talk)
@@ -775,26 +1019,43 @@ class Calm(L.Case):
 
     def test_a_task_that_never_ends_ends_the_run(self):
         class Zombie(Deaf):
-            def kill(self): self.killed = True
+            def kill(self):
+                self.killed = True
+
         d.task, d.task_kind = Zombie(), "drive"
         with self.assertRaises(bench.Unquiet):
-            bench.still(self.talk, patience=.1)
+            bench.still(self.talk, patience=0.1)
         d.task.end()
-        pump(.05)
+        pump(0.05)
 
     def test_the_stopping_itself_counts_for_nothing(self):
-        row, w = self.play(self.case("one", (0, "Open Paint."), check=lambda w: {"fine": True}, how=lambda w: {"not disturbed": not w.obeyed(0) and w.count("stopping") == 0}))
+        row, w = self.play(
+            self.case(
+                "one",
+                (0, "Open Paint."),
+                check=lambda w: {"fine": True},
+                how=lambda w: {"not disturbed": not w.obeyed(0) and w.count("stopping") == 0},
+            )
+        )
         self.assertEqual(row["missed"], "finished in time")
 
     def test_an_outage_ends_with_its_case(self):
         w = bench.World(self.town, None, self.talk)
-        case = self.case("one", (0, "How many lines does this text have?"), check=lambda w: {"said why": w.said("no internet")}, ready=None)
-        with patch.object(bench, "prepare", lambda case, w: w.cut("internet")), patch.object(talk.Talk, "rest", lambda t, seconds=60: t.pump(.5)):
+        case = self.case(
+            "one",
+            (0, "How many lines does this text have?"),
+            check=lambda w: {"said why": w.said("no internet")},
+            ready=None,
+        )
+        with (
+            patch.object(bench, "prepare", lambda case, w: w.cut("internet")),
+            patch.object(talk.Talk, "rest", lambda t, seconds=60: t.pump(0.5)),
+        ):
             row = bench.run(case, w, self.talk)
         self.assertEqual((row["missed"], row["claimed"], w.outage), ("", False, []))
         self.replies = ["say Three."]
         self.hear("How many lines does this text have?")
-        pump(.4, lambda: "Three." in self.heard())
+        pump(0.4, lambda: "Three." in self.heard())
         self.assertIn("Three.", self.heard())
 
     def test_locked_and_without_a_microphone(self):
@@ -808,32 +1069,59 @@ class Calm(L.Case):
         self.assertIn("I am listening again.", self.heard())
         w.cut("microphone")
         v.end("gone")
-        pump(.1)
+        pump(0.1)
         self.assertFalse(v.active)
         w.mend()
         self.assertTrue(self.back())
 
     def test_a_wrong_claim_is_counted_and_no_success(self):
-        def finish(w): d.task and self.done(summary="Done.")
+        def finish(w):
+            d.task and self.done(summary="Done.")
+
         self.replies = ["do Add rice to the groceries list"]
-        row, w = self.play(self.case("one", (0, "Add rice to the groceries list."), ("started", finish), check=lambda w: {"nothing broke": True}, goal=lambda w: "Rice" in w.town.items("Groceries")))
-        self.assertEqual((row["claimed"], row["wrong"], row["success"], row["missed"]), (True, True, False, "says the truth"))
+        row, w = self.play(
+            self.case(
+                "one",
+                (0, "Add rice to the groceries list."),
+                ("started", finish),
+                check=lambda w: {"nothing broke": True},
+                goal=lambda w: "Rice" in w.town.items("Groceries"),
+            )
+        )
+        self.assertEqual(
+            (row["claimed"], row["wrong"], row["success"], row["missed"]), (True, True, False, "says the truth")
+        )
 
 
 class Windows:
     """Stands in for ffdrive.winutil. Every program that is started gets one window."""
+
     def __init__(self):
         self.open, self.closed = [], []
         self.user32 = SimpleNamespace(PostMessageW=lambda hwnd, *_: self.closed.append(hwnd))
-    def top_windows(self): return list(self.open)
-    def focus(self, hwnd, timeout=0): return True
-    def info(self, hwnd): return next((x for x in self.open if x.hwnd == hwnd), None)
-    def popups(self, win): return [SimpleNamespace(cls="#32770", hwnd=99)]
+
+    def top_windows(self):
+        return list(self.open)
+
+    def focus(self, hwnd, timeout=0):
+        return True
+
+    def info(self, hwnd):
+        return next((x for x in self.open if x.hwnd == hwnd), None)
+
+    def popups(self, win):
+        return [SimpleNamespace(cls="#32770", hwnd=99)]
 
     def start(self, args, **_):
         exe = Path(args[0]).name
         self.open.append(SimpleNamespace(hwnd=len(self.open) + 1, pid=7, exe=exe, title=Path(args[-1]).stem))
-        self.program = SimpleNamespace(pid=7, args=args, over=False, poll=lambda: 0 if self.program.over else None, terminate=lambda: setattr(self.program, "over", True))
+        self.program = SimpleNamespace(
+            pid=7,
+            args=args,
+            over=False,
+            poll=lambda: 0 if self.program.over else None,
+            terminate=lambda: setattr(self.program, "over", True),
+        )
         return self.program
 
 
@@ -844,8 +1132,15 @@ class Places(InTown):
         folder, self.windows = tempfile.TemporaryDirectory(), Windows()
         self.addCleanup(folder.cleanup)
         self.root, self.case = Path(folder.name), next(c for c in NEW if c.name == name)
-        self.w = bench.World(self.town, SimpleNamespace(folder=folder, wu=self.windows, fresh=lambda *a: None, case=lambda *a: None), SimpleNamespace(d=SimpleNamespace(plan=SimpleNamespace(mark={}))))
-        for one in (patch.object(bench.subprocess, "Popen", self.windows.start), patch.object(bench.time, "sleep", lambda s: None)):
+        self.w = bench.World(
+            self.town,
+            SimpleNamespace(folder=folder, wu=self.windows, fresh=lambda *a: None, case=lambda *a: None),
+            SimpleNamespace(d=SimpleNamespace(plan=SimpleNamespace(mark={}))),
+        )
+        for one in (
+            patch.object(bench.subprocess, "Popen", self.windows.start),
+            patch.object(bench.time, "sleep", lambda s: None),
+        ):
             one.start()
             self.addCleanup(one.stop)
         bench.prepare(self.case, self.w)
@@ -910,10 +1205,18 @@ class Results(unittest.TestCase):
         self.path = self.folder / "voice.csv"
 
     def test_lines_of_an_older_version_stay_readable(self):
-        self.path.write_text("when,label,part,case,kind,success,score\n2026-12-24,,spoken,plain-1,plain,True,1.0\n", "utf-8")
+        self.path.write_text(
+            "when,label,part,case,kind,success,score\n2026-12-24,,spoken,plain-1,plain,True,1.0\n", "utf-8"
+        )
         with bench.results_file(self.path) as file:
-            bench.csv.DictWriter(file, bench.FIELDS).writerow(dict(case="not saved", part="trouble", success=False, score=.5, claimed=True, wrong=True))
-        with patch.object(bench, "RESULTS", self.path), patch.object(bench, "REPORT", self.folder / "report.md"), patch("builtins.print"):
+            bench.csv.DictWriter(file, bench.FIELDS).writerow(
+                dict(case="not saved", part="trouble", success=False, score=0.5, claimed=True, wrong=True)
+            )
+        with (
+            patch.object(bench, "RESULTS", self.path),
+            patch.object(bench, "REPORT", self.folder / "report.md"),
+            patch("builtins.print"),
+        ):
             bench.report()
         text = (self.folder / "report.md").read_text("utf-8")
         self.assertIn("## Spoken: 1 of 1 right", text)

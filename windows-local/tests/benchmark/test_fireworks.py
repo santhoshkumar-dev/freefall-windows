@@ -1,4 +1,5 @@
 """A provider that writes its answer word by word over HTTPS (Fireworks AI). The server is pretended, on this PC: nothing is sent anywhere."""
+
 import json
 import sys
 import tempfile
@@ -31,11 +32,14 @@ class Server(ThreadingHTTPServer):
         super().__init__(("127.0.0.1", 0), Answer)
         self.asked, self.lines, self.pieces, self.pause = [], set(), [], 0
         self.status, self.done = 200, True
-        self.stalls, self.late = [], []         # seconds that a question waits before its answer begins, and behind the greeting
+        self.stalls, self.late = (
+            [],
+            [],
+        )  # seconds that a question waits before its answer begins, and behind the greeting
         threading.Thread(target=self.serve_forever, daemon=True).start()
 
     def handle_error(self, *_):
-        pass                        # after an error the other side hangs up, and that is right
+        pass  # after an error the other side hangs up, and that is right
 
 
 class Answer(BaseHTTPRequestHandler):
@@ -62,6 +66,7 @@ class Answer(BaseHTTPRequestHandler):
         def put(data):
             self.wfile.write(b"%x\r\n%s\r\n" % (len(data), data))
             self.wfile.flush()
+
         put(b": they may greet first\n\n")
         time.sleep(s.late.pop(0) if s.late else 0)
         for one in s.pieces:
@@ -83,15 +88,29 @@ class Words(unittest.TestCase):
         self.line.hear = self.heard.append
 
     def ask(self, **how):
-        return Client("fireworks", transport=self.line, vault=lambda *_: "a-pretended-key").generate(MODEL, "the guide", "the screen", **how)
+        return Client("fireworks", transport=self.line, vault=lambda *_: "a-pretended-key").generate(
+            MODEL, "the guide", "the screen", **how
+        )
 
     def test_the_answer_is_heard_while_it_is_written(self):
-        self.server.pieces = [piece(thought="hm"), piece("now: Opening\n"), piece("click #3"), piece(end="stop"),
-                              dict(choices=[], usage=dict(prompt_tokens=900, completion_tokens=7, prompt_tokens_details=dict(cached_tokens=800)))]
+        self.server.pieces = [
+            piece(thought="hm"),
+            piece("now: Opening\n"),
+            piece("click #3"),
+            piece(end="stop"),
+            dict(
+                choices=[],
+                usage=dict(prompt_tokens=900, completion_tokens=7, prompt_tokens_details=dict(cached_tokens=800)),
+            ),
+        ]
         answer, used = self.ask()
         self.assertEqual(answer, "now: Opening\nclick #3")
         self.assertEqual(used, dict(input=900, output=7, cached=800))
-        self.assertEqual(self.heard, ["", "now: Opening\n", "now: Opening\nclick #3", "now: Opening\nclick #3\n"], "a thought is a sign of life, and the last line is over as soon as the answer is")
+        self.assertEqual(
+            self.heard,
+            ["", "now: Opening\n", "now: Opening\nclick #3", "now: Opening\nclick #3\n"],
+            "a thought is a sign of life, and the last line is over as soon as the answer is",
+        )
 
     def test_the_usage_may_come_with_the_last_piece(self):
         self.server.pieces = [piece("done: ok"), piece(end="stop", usage=dict(prompt_tokens=5, completion_tokens=2))]
@@ -102,10 +121,16 @@ class Words(unittest.TestCase):
         for effort, sent in ((None, "none"), ("none", "none"), ("low", "none"), ("medium", "low"), ("high", "high")):
             self.ask(effort=effort, history=[("user", "before"), ("assistant", "click #1")])
             path, body = self.server.asked[-1]
-            self.assertEqual((path, body["reasoning_effort"], body["stream"]), ("/inference/v1/chat/completions", sent, True))
+            self.assertEqual(
+                (path, body["reasoning_effort"], body["stream"]), ("/inference/v1/chat/completions", sent, True)
+            )
             self.assertEqual([one["role"] for one in body["messages"]], ["system", "user", "assistant", "user"])
         self.assertGreaterEqual(body["max_tokens"], 32000, "thinking counts too, and this one thinks at length")
-        self.assertEqual(len({body["prompt_cache_key"] for _, body in self.server.asked}), 1, "the same guide goes where it is known already")
+        self.assertEqual(
+            len({body["prompt_cache_key"] for _, body in self.server.asked}),
+            1,
+            "the same guide goes where it is known already",
+        )
         self.assertEqual(len(self.server.lines), 1, "one line for all questions")
 
     def test_without_a_listener_it_is_the_same_answer(self):
@@ -115,7 +140,7 @@ class Words(unittest.TestCase):
 
     def test_a_question_that_got_stuck_is_asked_again(self):
         """26 December 2026: three of 939 never got an answer, and the user waited for up to thirteen seconds."""
-        self.line.SILENT = .3
+        self.line.SILENT = 0.3
         self.server.pieces = [piece("click #3", end="stop")]
         for stuck in ("stalls", "late"):
             self.server.asked.clear()
@@ -126,14 +151,14 @@ class Words(unittest.TestCase):
             self.assertEqual(len(self.server.asked), 2)
 
     def test_who_thinks_at_length_is_not_disturbed(self):
-        self.line.SILENT = .3
-        self.server.pieces, self.server.pause = [piece(thought="hm"), piece("done: ok", end="stop")], .6
+        self.line.SILENT = 0.3
+        self.server.pieces, self.server.pause = [piece(thought="hm"), piece("done: ok", end="stop")], 0.6
         self.assertEqual(self.ask()[0], "done: ok")
         self.assertEqual(len(self.server.asked), 1)
 
     def test_twice_stuck_is_told(self):
-        self.line.SILENT = .2
-        self.line.connect = lambda host: HTTPConnection("127.0.0.1", self.server.server_port, timeout=.5)
+        self.line.SILENT = 0.2
+        self.line.connect = lambda host: HTTPConnection("127.0.0.1", self.server.server_port, timeout=0.5)
         self.server.stalls = [1.2, 1.2]
         with self.assertRaises(CloudError) as caught:
             self.ask()
@@ -169,14 +194,31 @@ class Words(unittest.TestCase):
 
     def test_the_whole_way_from_the_desk(self):
         """A slow answer is not asked for a second time while it is being written, and a model of another provider does not read the pages."""
-        desk = NS(s=dict(cloud_provider="fireworks", cloud_models=dict(fireworks=MODEL), cloud_endpoints={}, reader="a-model-elsewhere"), plan=NS(eyes=True))
+        desk = NS(
+            s=dict(
+                cloud_provider="fireworks",
+                cloud_models=dict(fireworks=MODEL),
+                cloud_endpoints={},
+                reader="a-model-elsewhere",
+            ),
+            plan=NS(eyes=True),
+        )
         model, parts = plan.Model(desk), []
-        self.server.pause, self.server.pieces = .15, [piece(thought="hm"), piece(thought="hm"), piece(thought="hm"), piece("click #3\n"), piece("click #4", end="stop")]
+        self.server.pause, self.server.pieces = (
+            0.15,
+            [
+                piece(thought="hm"),
+                piece(thought="hm"),
+                piece(thought="hm"),
+                piece("click #3\n"),
+                piece("click #4", end="stop"),
+            ],
+        )
         for use in ("act", "read"):
             model.lines[use].append(Kept(lambda host: HTTPConnection("127.0.0.1", self.server.server_port, timeout=5)))
         hangs, vault = dict(plan.HANGS), Client.__init__.__kwdefaults__["vault"]
         self.addCleanup(lambda: (plan.HANGS.update(hangs), Client.__init__.__kwdefaults__.update(vault=vault)))
-        plan.HANGS.update(low=.3)
+        plan.HANGS.update(low=0.3)
         Client.__init__.__kwdefaults__.update(vault=lambda *_: "a-pretended-key")
         answer, used = model.ask("guide", "screen", "act", effort="low", hands=True, part=parts.append)
         self.assertEqual((answer, used["requests"], len(self.server.asked)), ("click #3\nclick #4", 1, 1))
@@ -191,7 +233,11 @@ class Key(unittest.TestCase):
             file = Path(place) / ".env.local"
             with patch.object(cloud, "KEYS", file):
                 self.assertIsNone(cloud.key_in_file("fireworks"), "there is no such file")
-                for line in ("FIREWORKS_API: fw_abc123", 'export FIREWORKS_API_KEY="fw_abc123"', "OTHER_KEY=x\nfireworks_api_key = fw_abc123\n"):
+                for line in (
+                    "FIREWORKS_API: fw_abc123",
+                    'export FIREWORKS_API_KEY="fw_abc123"',
+                    "OTHER_KEY=x\nfireworks_api_key = fw_abc123\n",
+                ):
                     file.write_text(line, "utf-8")
                     self.assertEqual(cloud.key_in_file("fireworks"), "fw_abc123")
                     self.assertIsNone(cloud.key_in_file("groq"), "each provider gets its own key only")
@@ -203,7 +249,13 @@ class Key(unittest.TestCase):
                 self.assertIsNone(cloud.credential("mistral", base, "saved"), "it is not saved in Windows")
 
     def test_a_line_of_an_env_file_is_a_key_too(self):
-        for text in ("fw_abc123", "FIREWORKS_API_KEY=fw_abc123", ' export FIREWORKS_API_KEY = "fw_abc123" ', "FIREWORKS_API_KEY='fw_abc123'\n", "FIREWORKS_API: fw_abc123"):
+        for text in (
+            "fw_abc123",
+            "FIREWORKS_API_KEY=fw_abc123",
+            ' export FIREWORKS_API_KEY = "fw_abc123" ',
+            "FIREWORKS_API_KEY='fw_abc123'\n",
+            "FIREWORKS_API: fw_abc123",
+        ):
             self.assertEqual(brain.only_key(text), "fw_abc123")
         for key in ("sk-Ab=cd==", "QUJDRA==", "ABC=DEF"):
             self.assertEqual(brain.only_key(key), key, "a key may have such a sign itself")

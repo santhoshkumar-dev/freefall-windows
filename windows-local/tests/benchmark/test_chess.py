@@ -1,4 +1,5 @@
 """Chess: the rules, moves in words, thinking, and following a game by what is seen. No screen and no model."""
+
 import sys
 import unittest
 from pathlib import Path
@@ -25,21 +26,47 @@ def signs(game):
 
 class Rules(unittest.TestCase):
     def test_as_many_positions_as_everybody_counts(self):
-        for fen, *numbers in ((chess.START, 20, 400, 8902), ("r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq -", 48, 2039), ("8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - -", 14, 191, 2812),
-                              ("r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq -", 6, 264, 9467), ("rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ -", 44, 1486)):
+        for fen, *numbers in (
+            (chess.START, 20, 400, 8902),
+            ("r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq -", 48, 2039),
+            ("8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - -", 14, 191, 2812),
+            ("r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq -", 6, 264, 9467),
+            ("rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ -", 44, 1486),
+        ):
             game = chess.Game(fen)
             before = game.key, list(game.b), game.mg, game.eg, game.phase, game.pawns
             self.assertEqual([count(game, n + 1) for n in range(len(numbers))], numbers, fen)
-            self.assertEqual((game.key, game.b, game.mg, game.eg, game.phase, game.pawns), before, "everything was taken back")
+            self.assertEqual(
+                (game.key, game.b, game.mg, game.eg, game.phase, game.pawns), before, "everything was taken back"
+            )
 
     def test_the_end_of_a_game(self):
-        for fen, end in (("rnb1kbnr/pppp1ppp/8/4p3/6Pq/5P2/PPPPP2P/RNBQKBNR w KQkq -", "checkmate"), ("7k/5Q2/6K1/8/8/8/8/8 b - -", "stalemate"), ("7k/8/6K1/8/8/8/8/8 b - -", "draw"), (chess.START, "")):
+        for fen, end in (
+            ("rnb1kbnr/pppp1ppp/8/4p3/6Pq/5P2/PPPPP2P/RNBQKBNR w KQkq -", "checkmate"),
+            ("7k/5Q2/6K1/8/8/8/8/8 b - -", "stalemate"),
+            ("7k/8/6K1/8/8/8/8/8 b - -", "draw"),
+            (chess.START, ""),
+        ):
             self.assertEqual(chess.Game(fen).over(), end)
 
     def test_moves_as_people_say_them(self):
-        def meant(fen, text): return [chess.called(m & 63) + chess.called(m >> 6 & 63) for m in chess.Game(fen).meant(text)]
-        for text, moves in (("Bd6", "b4d6"), ("castle", "e8g8"), ("O-O", "e8g8"), ("dxe4", "d5e4"), ("knight takes e4", "f6e4"), ("f6-e4", "f6e4"), ("bishop takes knight", "b4c3"), ("pawn to h5", "h7h5"), ("a6", "a7a6"),
-                            ("knight c6 to e7", "c6e7"), ("queen to h4", ""), ("Ke4", "")):
+        def meant(fen, text):
+            return [chess.called(m & 63) + chess.called(m >> 6 & 63) for m in chess.Game(fen).meant(text)]
+
+        for text, moves in (
+            ("Bd6", "b4d6"),
+            ("castle", "e8g8"),
+            ("O-O", "e8g8"),
+            ("dxe4", "d5e4"),
+            ("knight takes e4", "f6e4"),
+            ("f6-e4", "f6e4"),
+            ("bishop takes knight", "b4c3"),
+            ("pawn to h5", "h7h5"),
+            ("a6", "a7a6"),
+            ("knight c6 to e7", "c6e7"),
+            ("queen to h4", ""),
+            ("Ke4", ""),
+        ):
             self.assertEqual(meant(MIDDLE, text), moves.split(), text)
         self.assertEqual(meant("4k3/8/8/8/8/2N3N1/8/4K3 w - -", "knight to e4"), ["c3e4", "g3e4"])
         game = chess.Game(MIDDLE)
@@ -57,8 +84,13 @@ class Rules(unittest.TestCase):
 
 class Thinking(unittest.TestCase):
     def test_it_finds_what_wins(self):
-        for fen, best in (("6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - -", "Rd8#"), ("r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq -", "Qxf7#"), ("5rk1/1ppb3p/p1pb4/6q1/3P1p1r/2P1R2P/PP1BQ1P1/5RKN w - -", "Rg3"),
-                          ("rnbqkb1r/pppp1ppp/8/4P3/6n1/7P/PPPNPPP1/R1BQKBNR b KQkq -", "Ne3"), ("7k/p7/1R5K/6r1/6p1/6P1/8/8 w - -", "Rb7")):
+        for fen, best in (
+            ("6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - -", "Rd8#"),
+            ("r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq -", "Qxf7#"),
+            ("5rk1/1ppb3p/p1pb4/6q1/3P1p1r/2P1R2P/PP1BQ1P1/5RKN w - -", "Rg3"),
+            ("rnbqkb1r/pppp1ppp/8/4P3/6n1/7P/PPPNPPP1/R1BQKBNR b KQkq -", "Ne3"),
+            ("7k/p7/1R5K/6r1/6p1/6P1/8/8 w - -", "Rb7"),
+        ):
             game = chess.Game(fen)
             before = game.fen()
             self.assertEqual(game.short(chess.think(game, 1.5, book=False).move), best)
@@ -69,13 +101,18 @@ class Thinking(unittest.TestCase):
         thought = chess.think(game, 5, stop=lambda: True, book=False)
         self.assertIn(thought.move, game.legal())
         only = game.legal()[0]
-        self.assertEqual(chess.think(game, .1, avoid=set(game.legal()) - {only}).move, only)
+        self.assertEqual(chess.think(game, 0.1, avoid=set(game.legal()) - {only}).move, only)
         self.assertEqual(chess.think(chess.Game("7k/5Q2/6K1/8/8/8/8/8 b - -")).move, 0)
 
 
 class Following(unittest.TestCase):
     def test_the_move_that_was_made(self):
-        for fen, text in ((MIDDLE, "O-O"), (MIDDLE, "dxe4"), ("4k3/8/8/3pP3/8/8/8/4K3 w - d6", "exd6"), ("8/P6k/8/8/8/8/6pp/K7 w - -", "a8=Q")):
+        for fen, text in (
+            (MIDDLE, "O-O"),
+            (MIDDLE, "dxe4"),
+            ("4k3/8/8/3pP3/8/8/8/4K3 w - d6", "exd6"),
+            ("8/P6k/8/8/8/8/6pp/K7 w - -", "a8=Q"),
+        ):
             game = chess.Game(fen)
             move = game.meant(text)[0]
             after = game.copy()
@@ -127,7 +164,9 @@ class Strong(unittest.TestCase):
 
     def test_the_moves_since_the_beginning_are_told(self):
         game = chess.Game()
-        self.assertEqual(stockfish.position(game), "position fen rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1")
+        self.assertEqual(
+            stockfish.position(game), "position fen rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+        )
         for text in ("e4", "e5", "Nf3"):
             game.make(game.meant(text)[0])
         self.assertTrue(stockfish.position(game).endswith("w KQkq - 0 1 moves e2e4 e7e5 g1f3"))
@@ -135,28 +174,31 @@ class Strong(unittest.TestCase):
 
     def test_its_answer(self):
         game = chess.Game()
-        first = self.engine("cp", "35").think(game, .1)
-        self.assertEqual((first.worth, first.depth, first.move in game.legal(), first.line), (35, 9, True, [first.move]))
-        self.assertEqual([self.engine("mate", n).think(game, .1).mate() for n in ("1", "3", "-2")], [1, 3, -2])
+        first = self.engine("cp", "35").think(game, 0.1)
+        self.assertEqual(
+            (first.worth, first.depth, first.move in game.legal(), first.line), (35, 9, True, [first.move])
+        )
+        self.assertEqual([self.engine("mate", n).think(game, 0.1).mate() for n in ("1", "3", "-2")], [1, 3, -2])
         only = game.legal()[5]
-        self.assertEqual(self.engine("cp", "1").think(game, .1, avoid=set(game.legal()) - {only}).move, only)
+        self.assertEqual(self.engine("cp", "1").think(game, 0.1, avoid=set(game.legal()) - {only}).move, only)
 
     def test_stop(self):
         self.assertTrue(self.engine("endless").think(chess.Game(), 30, stop=lambda: True).move)
 
     def test_when_it_fails_our_own_program_thinks(self):
         with self.assertRaises(OSError):
-            self.engine("cp", "1", "a1a9").think(chess.Game(), .1)
+            self.engine("cp", "1", "a1a9").think(chess.Game(), 0.1)
         old = stockfish._engine, stockfish._broken
         self.addCleanup(lambda: (setattr(stockfish, "_engine", old[0]), setattr(stockfish, "_broken", old[1])))
         stockfish._engine, stockfish._broken = self.engine("cp", "1", "a1a9"), False
-        self.assertTrue(stockfish.think(chess.Game(), .1, own=.1).move)
+        self.assertTrue(stockfish.think(chess.Game(), 0.1, own=0.1).move)
         self.assertTrue(stockfish._broken)
 
 
 def drawn(signs, last=(), more=()):
     """The squares of a board from above, `signs` from a1 to h8: a blot for each piece, another ground for `last`."""
     from PIL import Image, ImageDraw
+
     image = Image.new("RGB", (640, 640))
     draw = ImageDraw.Draw(image)
     for sq in range(64):
@@ -182,7 +224,12 @@ class Turn(unittest.TestCase):
 
     def test_the_last_move_that_the_board_shows_tells_whose_turn_it_is(self):
         board = chessboard.Board(0, 0, 640)
-        for moves, side in ((("e4",), -1), (("e4", "d5", "exd5"), -1), (("e4", "d5", "exd5", "c6"), 1), (("e4", "e5", "Nf3", "Nc6", "Bc4", "Nf6", "O-O"), -1)):
+        for moves, side in (
+            (("e4",), -1),
+            (("e4", "d5", "exd5"), -1),
+            (("e4", "d5", "exd5", "c6"), 1),
+            (("e4", "e5", "Nf3", "Nc6", "Bc4", "Nf6", "O-O"), -1),
+        ):
             game = played(*moves)
             move = game.past[-1] if isinstance(game.past[-1], int) else game.past[-1][0]
             self.assertEqual(board.turn(drawn(signs(game), (move & 63, move >> 6 & 63)), signs(game)), side, moves)
@@ -190,22 +237,48 @@ class Turn(unittest.TestCase):
         at = [chess.square(name) for name in ("d7", "d5", "e4", "a2")]
         self.assertEqual(board.turn(drawn(signs(game)), signs(game)), 0, "nothing is marked")
         self.assertEqual(board.turn(drawn(signs(game), at[:2], at[2:]), signs(game)), 0, "too much is marked")
-        self.assertEqual(board.turn(drawn(signs(game), (at[2], chess.square("a5"))), signs(game)), 0, "no pawn goes like that")
+        self.assertEqual(
+            board.turn(drawn(signs(game), (at[2], chess.square("a5"))), signs(game)), 0, "no pawn goes like that"
+        )
         turned = chessboard.Board(0, 0, 640)
         turned.turned = True
         self.assertEqual(turned.turn(drawn(signs(game)[::-1], [63 - sq for sq in at[:2]]), signs(game)), 1)
 
     def test_which_side_is_theirs(self):
-        for text, side in (("No no I am playing white so you just mark white.", 1), ("I am playing white, you are marking black mouse.", 1), ("You want to mark only the white moves.", 1), ("I'm black, what should I play", -1),
-                           ("play against black", 1), ("my opponent is white", -1), ("Next move", 0), ("black or white?", 0), ("Can you mark me what move should I make?", 0), ("he plays black, I have white", 1)):
+        for text, side in (
+            ("No no I am playing white so you just mark white.", 1),
+            ("I am playing white, you are marking black mouse.", 1),
+            ("You want to mark only the white moves.", 1),
+            ("I'm black, what should I play", -1),
+            ("play against black", 1),
+            ("my opponent is white", -1),
+            ("Next move", 0),
+            ("black or white?", 0),
+            ("Can you mark me what move should I make?", 0),
+            ("he plays black, I have white", 1),
+        ):
             self.assertEqual(chesstable.side_of(text), side, text)
 
     def table(self, game, mine=1, sure=True, coming=()):
         """A table whose board is not looked at. `coming`: the moves that the other side makes while it waits."""
         coming, arrows = list(coming), []
-        me = NS(_check=lambda: None, saying="", progress=lambda: None, ear=NS(talking=False, words=[]), real=lambda: False, ink={}, emit=lambda *_, **k: None)
+        me = NS(
+            _check=lambda: None,
+            saying="",
+            progress=lambda: None,
+            ear=NS(talking=False, words=[]),
+            real=lambda: False,
+            ink={},
+            emit=lambda *_, **k: None,
+        )
         one = chesstable.Table(me)
-        one.board, one.window, one.game, one.mine, one.sure = chessboard.Board(0, 0, 640), (0, 0, 640, 640), game, mine, sure
+        one.board, one.window, one.game, one.mine, one.sure = (
+            chessboard.Board(0, 0, 640),
+            (0, 0, 640, 640),
+            game,
+            mine,
+            sure,
+        )
         one.sit, one.arrows = lambda: None, arrows
         one.arrow = lambda move: arrows.append((one.game.side, one.game.short(move)))
 
@@ -214,13 +287,20 @@ class Turn(unittest.TestCase):
                 one.game.make(one.game.meant(coming.pop(0))[0], True)
                 return True
             return False
+
         one.wait = wait
         return one
 
     def setUp(self):
         old = stockfish._broken, chesstable.THINK, chesstable.LATER
-        stockfish._broken, chesstable.THINK, chesstable.LATER = True, .05, .2
-        self.addCleanup(lambda: (setattr(stockfish, "_broken", old[0]), setattr(chesstable, "THINK", old[1]), setattr(chesstable, "LATER", old[2])))
+        stockfish._broken, chesstable.THINK, chesstable.LATER = True, 0.05, 0.2
+        self.addCleanup(
+            lambda: (
+                setattr(stockfish, "_broken", old[0]),
+                setattr(chesstable, "THINK", old[1]),
+                setattr(chesstable, "LATER", old[2]),
+            )
+        )
 
     def test_the_arrow_is_for_their_side(self):
         one = self.table(played("e4", "d5"))
@@ -242,7 +322,9 @@ class Turn(unittest.TestCase):
         one.show()
         self.assertEqual([side for side, _ in one.arrows], [1])
         one = self.table(chess.Game(game.fen()), sure=False)
-        self.assertTrue(one.take_in(signs(played("e4", "d5", "exd5", "c6", "dxc6"))), "the next move shows that the guess was wrong")
+        self.assertTrue(
+            one.take_in(signs(played("e4", "d5", "exd5", "c6", "dxc6"))), "the next move shows that the guess was wrong"
+        )
         self.assertEqual((one.game.side, one.sure), (-1, True))
 
     def test_what_they_say_counts(self):
@@ -253,11 +335,19 @@ class Turn(unittest.TestCase):
 
 class Lines(unittest.TestCase):
     def test_what_the_model_can_ask_for(self):
-        for line, kind, side, always, move in (("chess play", "play", 0, False, ""), ("chess play black", "play", -1, False, ""), ("chess show always", "show", 0, True, ""), ("chess move Nf3", "move", 0, False, "Nf3"),
-                                               ("chess move pawn takes d5", "move", 0, False, "pawn takes d5"), ("chess look", "look", 0, False, "")):
+        for line, kind, side, always, move in (
+            ("chess play", "play", 0, False, ""),
+            ("chess play black", "play", -1, False, ""),
+            ("chess show always", "show", 0, True, ""),
+            ("chess move Nf3", "move", 0, False, "Nf3"),
+            ("chess move pawn takes d5", "move", 0, False, "pawn takes d5"),
+            ("chess look", "look", 0, False, ""),
+        ):
             order = listed.parse(line, True)[0]
             want = chesstable.wanted(order.text)
-            self.assertEqual((order.verb, want.kind, want.side, want.always, want.move), ("chess", kind, side, always, move))
+            self.assertEqual(
+                (order.verb, want.kind, want.side, want.always, want.move), ("chess", kind, side, always, move)
+            )
         self.assertIsNone(chesstable.wanted("dance"))
 
 

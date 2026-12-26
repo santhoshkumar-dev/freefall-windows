@@ -38,8 +38,14 @@ user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
 user32.GetAncestor.restype = wintypes.HWND
 user32.GetWindow.restype = wintypes.HWND
 user32.SendMessageTimeoutW.argtypes = [
-    wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM, wintypes.UINT, wintypes.UINT,
-    ctypes.POINTER(ctypes.c_size_t)]
+    wintypes.HWND,
+    wintypes.UINT,
+    wintypes.WPARAM,
+    wintypes.LPARAM,
+    wintypes.UINT,
+    wintypes.UINT,
+    ctypes.POINTER(ctypes.c_size_t),
+]
 user32.SendMessageTimeoutW.restype = LRESULT
 user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
 user32.MonitorFromWindow.restype = wintypes.HMONITOR
@@ -48,13 +54,28 @@ user32.MonitorFromPoint.restype = wintypes.HMONITOR
 user32.WindowFromPoint.argtypes = [wintypes.POINT]
 user32.WindowFromPoint.restype = wintypes.HWND
 user32.OpenInputDesktop.restype = wintypes.HANDLE
-user32.GetUserObjectInformationW.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD,
-                                            ctypes.POINTER(wintypes.DWORD)]
+user32.GetUserObjectInformationW.argtypes = [
+    wintypes.HANDLE,
+    ctypes.c_int,
+    ctypes.c_void_p,
+    wintypes.DWORD,
+    ctypes.POINTER(wintypes.DWORD),
+]
 kernel32.OpenProcess.restype = wintypes.HANDLE
-kernel32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
-                                                ctypes.POINTER(wintypes.DWORD)]
-shell32.ShellExecuteW.argtypes = [wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.LPCWSTR,
-                                  wintypes.LPCWSTR, ctypes.c_int]
+kernel32.QueryFullProcessImageNameW.argtypes = [
+    wintypes.HANDLE,
+    wintypes.DWORD,
+    wintypes.LPWSTR,
+    ctypes.POINTER(wintypes.DWORD),
+]
+shell32.ShellExecuteW.argtypes = [
+    wintypes.HWND,
+    wintypes.LPCWSTR,
+    wintypes.LPCWSTR,
+    wintypes.LPCWSTR,
+    wintypes.LPCWSTR,
+    ctypes.c_int,
+]
 shell32.ShellExecuteW.restype = wintypes.HINSTANCE
 
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
@@ -143,8 +164,12 @@ def _cloaked(hwnd) -> bool:
 
 def window_rect(hwnd) -> tuple[int, int, int, int]:
     r = wintypes.RECT()
-    if dwmapi.DwmGetWindowAttribute(wintypes.HWND(hwnd), DWMWA_EXTENDED_FRAME_BOUNDS, ctypes.byref(r),
-                                    ctypes.sizeof(r)) != 0:
+    if (
+        dwmapi.DwmGetWindowAttribute(
+            wintypes.HWND(hwnd), DWMWA_EXTENDED_FRAME_BOUNDS, ctypes.byref(r), ctypes.sizeof(r)
+        )
+        != 0
+    ):
         user32.GetWindowRect(hwnd, ctypes.byref(r))
     return r.left, r.top, r.right, r.bottom
 
@@ -156,7 +181,7 @@ def info(hwnd) -> Window | None:
     return Window(int(hwnd), _text(hwnd), _class(hwnd), pid, exe_of(pid), window_rect(hwnd))
 
 
-HIDDEN: set[int] = set()     # windows a benchmark must not see or touch. Always empty in ordinary use
+HIDDEN: set[int] = set()  # windows a benchmark must not see or touch. Always empty in ordinary use
 
 
 def top_windows() -> list[Window]:
@@ -197,8 +222,11 @@ def last_used(wins: list[Window]) -> Window | None:
     """The window a person means by an app's name: the one in front, else the one used last.
     `wins` is in Z order (front first). Minimised and sign-in windows are the last choice."""
     front = user32.GetForegroundWindow()
-    return min(wins, key=lambda w: (w.hwnd != front, bool(AUTH_TITLE.search(w.title)), bool(user32.IsIconic(w.hwnd))),
-               default=None)
+    return min(
+        wins,
+        key=lambda w: (w.hwnd != front, bool(AUTH_TITLE.search(w.title)), bool(user32.IsIconic(w.hwnd))),
+        default=None,
+    )
 
 
 # --- input (tagged so the Esc/takeover hook knows it is ours) -----------------
@@ -209,13 +237,24 @@ KEYEVENTF_KEYUP, KEYEVENTF_EXTENDEDKEY = 0x0002, 0x0001
 
 
 class _MI(ctypes.Structure):
-    _fields_ = [("dx", wintypes.LONG), ("dy", wintypes.LONG), ("mouseData", wintypes.DWORD),
-                ("dwFlags", wintypes.DWORD), ("time", wintypes.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
+    _fields_ = [
+        ("dx", wintypes.LONG),
+        ("dy", wintypes.LONG),
+        ("mouseData", wintypes.DWORD),
+        ("dwFlags", wintypes.DWORD),
+        ("time", wintypes.DWORD),
+        ("dwExtraInfo", ctypes.c_size_t),
+    ]
 
 
 class _KI(ctypes.Structure):
-    _fields_ = [("wVk", wintypes.WORD), ("wScan", wintypes.WORD), ("dwFlags", wintypes.DWORD),
-                ("time", wintypes.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
+    _fields_ = [
+        ("wVk", wintypes.WORD),
+        ("wScan", wintypes.WORD),
+        ("dwFlags", wintypes.DWORD),
+        ("time", wintypes.DWORD),
+        ("dwExtraInfo", ctypes.c_size_t),
+    ]
 
 
 class _HI(ctypes.Structure):
@@ -235,12 +274,15 @@ user32.SendInput.argtypes = [wintypes.UINT, ctypes.POINTER(_INPUT), ctypes.c_int
 
 
 # One task per host process. Never suppress an input release on cancellation.
-cancelled=lambda:False
+cancelled = lambda: False
 
 
 def _send(items: list[_INPUT]) -> bool:
-    if cancelled() and not all((i.type==INPUT_KEYBOARD and i.ki.dwFlags & KEYEVENTF_KEYUP) or
-                               (i.type==INPUT_MOUSE and i.mi.dwFlags in (4,16,64)) for i in items):
+    if cancelled() and not all(
+        (i.type == INPUT_KEYBOARD and i.ki.dwFlags & KEYEVENTF_KEYUP)
+        or (i.type == INPUT_MOUSE and i.mi.dwFlags in (4, 16, 64))
+        for i in items
+    ):
         raise RuntimeError("Stopped before input")
     arr = (_INPUT * len(items))(*items)
     return user32.SendInput(len(items), arr, ctypes.sizeof(_INPUT)) == len(items)
@@ -270,8 +312,9 @@ def _move_input(x: float, y: float) -> _INPUT:
 last_glide = None
 
 
-def glide(x: float, y: float, *, speed_px_s: float = 2600.0, min_s: float = 0.12, max_s: float = 0.45,
-          should_stop=None) -> bool:
+def glide(
+    x: float, y: float, *, speed_px_s: float = 2600.0, min_s: float = 0.12, max_s: float = 0.45, should_stop=None
+) -> bool:
     """Move the real cursor visibly to (x, y) along an eased path.
 
     Returns False if stopped, if Windows refused the input, or if the cursor is not
@@ -283,14 +326,14 @@ def glide(x: float, y: float, *, speed_px_s: float = 2600.0, min_s: float = 0.12
 
     def arrive():
         # SendInput is asynchronous: give the cursor a moment to reach the last point.
-        end = time.perf_counter() + .1
+        end = time.perf_counter() + 0.1
         while True:
             at = trace["landed"] = cursor()
             if math.hypot(at[0] - x, at[1] - y) <= 3:
                 return True
             if time.perf_counter() > end:
                 return False
-            time.sleep(.005)
+            time.sleep(0.005)
 
     if dist < 2:
         trace["sent"] = _send([_move_input(x, y)])
@@ -359,10 +402,12 @@ def drag(start, end, should_stop=None) -> bool:
         return False
     _button(0x0002)
     try:
-        time.sleep(.12)
+        time.sleep(0.12)
         near = start[0] + (8 if end[0] >= start[0] else -8), start[1] + (8 if end[1] >= start[1] else -8)
-        moved = glide(*near, should_stop=should_stop) and glide(*end, speed_px_s=1200, min_s=.35, max_s=1.2, should_stop=should_stop)
-        time.sleep(.15)             # a list needs a moment to show where it would drop
+        moved = glide(*near, should_stop=should_stop) and glide(
+            *end, speed_px_s=1200, min_s=0.35, max_s=1.2, should_stop=should_stop
+        )
+        time.sleep(0.15)  # a list needs a moment to show where it would drop
         return moved
     finally:
         _button(0x0004)
@@ -374,15 +419,24 @@ def trace(points, should_stop=None) -> bool:
         return False
     _button(0x0002)
     try:
-        time.sleep(.06)
-        return all(glide(*point, speed_px_s=1500, min_s=.02, max_s=.5, should_stop=should_stop) for point in points[1:])
+        time.sleep(0.06)
+        return all(
+            glide(*point, speed_px_s=1500, min_s=0.02, max_s=0.5, should_stop=should_stop) for point in points[1:]
+        )
     finally:
-        time.sleep(.05)
+        time.sleep(0.05)
         _button(0x0004)
 
 
 class _Bar(ctypes.Structure):
-    _fields_ = [("size", wintypes.DWORD), ("hwnd", wintypes.HWND), ("message", wintypes.UINT), ("edge", wintypes.UINT), ("rect", wintypes.RECT), ("param", wintypes.LPARAM)]
+    _fields_ = [
+        ("size", wintypes.DWORD),
+        ("hwnd", wintypes.HWND),
+        ("message", wintypes.UINT),
+        ("edge", wintypes.UINT),
+        ("rect", wintypes.RECT),
+        ("param", wintypes.LPARAM),
+    ]
 
 
 def taskbar() -> tuple[Window | None, int, bool]:
@@ -391,8 +445,8 @@ def taskbar() -> tuple[Window | None, int, bool]:
     one.size = ctypes.sizeof(one)
     ask = ctypes.windll.shell32.SHAppBarMessage
     ask.restype = ctypes.c_size_t
-    hides = bool(ask(4, ctypes.byref(one)) & 1)         # ABM_GETSTATE
-    edge = one.edge if ask(5, ctypes.byref(one)) else 3      # ABM_GETTASKBARPOS
+    hides = bool(ask(4, ctypes.byref(one)) & 1)  # ABM_GETSTATE
+    edge = one.edge if ask(5, ctypes.byref(one)) else 3  # ABM_GETTASKBARPOS
     return info(user32.FindWindowW("Shell_TrayWnd", None)), edge, hides
 
 
@@ -404,6 +458,7 @@ def dialog_folder(front: Window) -> str:
         if _class(hwnd) == "ToolbarWindow32" and ": " in (text := _text(hwnd)):
             found.append(text.split(": ", 1)[1])
         return True
+
     for box in [w for w in (front, *popups(front)) if w.cls == "#32770"]:
         user32.EnumChildWindows(box.hwnd, WNDENUMPROC(cb), 0)
     return found[0].rstrip("\\").rsplit("\\", 1)[-1] if found else ""
@@ -414,9 +469,20 @@ def popups(front: Window) -> list[Window]:
     found: list[Window] = []
 
     def cb(hwnd, _):
-        if hwnd != front.hwnd and user32.IsWindowVisible(hwnd) and pid_of(hwnd) == front.pid and not _cloaked(hwnd) and hwnd not in HIDDEN:
+        if (
+            hwnd != front.hwnd
+            and user32.IsWindowVisible(hwnd)
+            and pid_of(hwnd) == front.pid
+            and not _cloaked(hwnd)
+            and hwnd not in HIDDEN
+        ):
             w = Window(int(hwnd), _text(hwnd), _class(hwnd), front.pid, front.exe, window_rect(hwnd))
-            if w.rect[2] - w.rect[0] > 20 and w.rect[3] - w.rect[1] > 12 and "tooltip" not in w.cls.lower() and part_of(w, front):
+            if (
+                w.rect[2] - w.rect[0] > 20
+                and w.rect[3] - w.rect[1] > 12
+                and "tooltip" not in w.cls.lower()
+                and part_of(w, front)
+            ):
                 found.append(w)
         return True
 
@@ -426,7 +492,8 @@ def popups(front: Window) -> list[Window]:
 
 def _key(vk: int, up: bool) -> _INPUT:
     ext = KEYEVENTF_EXTENDEDKEY if vk in (0x25, 0x26, 0x27, 0x28, 0x2E, 0x24, 0x23, 0x21, 0x22, 0x5B, 0x5C) else 0
-    item = _INPUT(); item.type = INPUT_KEYBOARD
+    item = _INPUT()
+    item.type = INPUT_KEYBOARD
     item.ki = _KI(vk, user32.MapVirtualKeyW(vk, 0) & 0xFF, ext | (KEYEVENTF_KEYUP if up else 0), 0, OUR_TAG)
     return item
 
@@ -442,7 +509,9 @@ def release_modifiers() -> None:
             key_tap(vk, up_only=True)
     for vk, flag in ((0x01, 0x0004), (0x02, 0x0010), (0x04, 0x0040)):  # L/R/M button up
         if user32.GetAsyncKeyState(vk) & 0x8000:
-            i = _INPUT(); i.type = INPUT_MOUSE; i.mi = _MI(0, 0, 0, flag, 0, OUR_TAG)
+            i = _INPUT()
+            i.type = INPUT_MOUSE
+            i.mi = _MI(0, 0, 0, flag, 0, OUR_TAG)
             _send([i])
 
 
@@ -476,11 +545,21 @@ def _told_by(path: str) -> str:
     size = ver.GetFileVersionInfoSizeW(path, None)
     data = ctypes.create_string_buffer(size or 1)
     at, length = ctypes.c_void_p(), ctypes.c_uint()
-    if not size or not ver.GetFileVersionInfoW(path, 0, size, data) or not ver.VerQueryValueW(data, "\\VarFileInfo\\Translation", ctypes.byref(at), ctypes.byref(length)) or length.value < 4:
+    if (
+        not size
+        or not ver.GetFileVersionInfoW(path, 0, size, data)
+        or not ver.VerQueryValueW(data, "\\VarFileInfo\\Translation", ctypes.byref(at), ctypes.byref(length))
+        or length.value < 4
+    ):
         return ""
     lang, code = (ctypes.c_uint16 * 2).from_address(at.value)
     for field in ("FileDescription", "ProductName"):
-        if ver.VerQueryValueW(data, f"\\StringFileInfo\\{lang:04x}{code:04x}\\{field}", ctypes.byref(at), ctypes.byref(length)) and length.value:
+        if (
+            ver.VerQueryValueW(
+                data, f"\\StringFileInfo\\{lang:04x}{code:04x}\\{field}", ctypes.byref(at), ctypes.byref(length)
+            )
+            and length.value
+        ):
             name = re.sub(r"\s*(?:[®™©]|\((?:R|TM|C)\)|\.exe$)", "", ctypes.wstring_at(at.value), flags=re.I).strip()
             if 1 < len(name) < 40 and not HOST.search(name):
                 return name
@@ -488,7 +567,10 @@ def _told_by(path: str) -> str:
 
 
 # Such a program shows the apps of others, and its own name says nothing about them
-HOST = re.compile(r"^(?:electron|java\b.*|openjdk.*|python.*|application frame host|microsoft windows.*|windows explorer|setup.*|installer|.* host(?: process)?)$", re.I)
+HOST = re.compile(
+    r"^(?:electron|java\b.*|openjdk.*|python.*|application frame host|microsoft windows.*|windows explorer|setup.*|installer|.* host(?: process)?)$",
+    re.I,
+)
 
 
 def is_tool(hwnd: int) -> bool:
@@ -531,7 +613,7 @@ def focus(hwnd: int, timeout: float = 2.0) -> bool:
     """Bring a top-level window to the foreground (restoring it if minimised)."""
     if cancelled():
         return False
-    if shell_over():                    # nothing comes forward as long as that is there
+    if shell_over():  # nothing comes forward as long as that is there
         key_tap(0x1B)
         end = time.monotonic() + 0.4
         while shell_over() and time.monotonic() < end:
@@ -565,7 +647,7 @@ def focus(hwnd: int, timeout: float = 2.0) -> bool:
             if other and other != me:
                 user32.AttachThreadInput(me, other, False)
             if attempt > 2 and not _is_front(hwnd):
-                user32.SwitchToThisWindow(hwnd, True)       # what alt+tab itself uses
+                user32.SwitchToThisWindow(hwnd, True)  # what alt+tab itself uses
         else:
             user32.SetForegroundWindow(hwnd)
             user32.BringWindowToTop(hwnd)
@@ -610,8 +692,17 @@ def floats(front: Window | None, own: int = 0) -> list[Window]:
         return []
     l, t, r, b = monitor_rect_for(front.hwnd)
     room = max(1, (r - l) * (b - t))
-    return [w for w in top_windows() if w.hwnd != front.hwnd and w.pid != own and not user32.IsIconic(w.hwnd) and user32.GetWindowLongW(w.hwnd, -20) & 8
-            and (w.rect[2] - w.rect[0]) * (w.rect[3] - w.rect[1]) < .3 * room and min(w.rect[2], r) - max(w.rect[0], l) > 20 and min(w.rect[3], b) - max(w.rect[1], t) > 20]
+    return [
+        w
+        for w in top_windows()
+        if w.hwnd != front.hwnd
+        and w.pid != own
+        and not user32.IsIconic(w.hwnd)
+        and user32.GetWindowLongW(w.hwnd, -20) & 8
+        and (w.rect[2] - w.rect[0]) * (w.rect[3] - w.rect[1]) < 0.3 * room
+        and min(w.rect[2], r) - max(w.rect[0], l) > 20
+        and min(w.rect[3], b) - max(w.rect[1], t) > 20
+    ]
 
 
 def is_float(w: Window | None) -> bool:
@@ -619,10 +710,18 @@ def is_float(w: Window | None) -> bool:
     if not w or not user32.GetWindowLongW(w.hwnd, -20) & 8:
         return False
     l, t, r, b = monitor_rect_for(w.hwnd)
-    return (w.rect[2] - w.rect[0]) * (w.rect[3] - w.rect[1]) < .3 * max(1, (r - l) * (b - t))
+    return (w.rect[2] - w.rect[0]) * (w.rect[3] - w.rect[1]) < 0.3 * max(1, (r - l) * (b - t))
 
 
-user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT]
+user32.SetWindowPos.argtypes = [
+    wintypes.HWND,
+    wintypes.HWND,
+    ctypes.c_int,
+    ctypes.c_int,
+    ctypes.c_int,
+    ctypes.c_int,
+    wintypes.UINT,
+]
 
 
 def bare_frame(w: Window) -> bool:
@@ -645,15 +744,23 @@ def part_of(under: Window | None, front: Window) -> bool:
     if owner:
         return (user32.GetAncestor(owner, GA_ROOT) or owner) == front.hwnd
     style = user32.GetWindowLongW(under.hwnd, -16) & 0xFFFFFFFF
-    return bool(style & 0x80000000) and style & 0x00C00000 != 0x00C00000 and not under.title     # a popup without a title bar
+    return (
+        bool(style & 0x80000000) and style & 0x00C00000 != 0x00C00000 and not under.title
+    )  # a popup without a title bar
 
 
 def monitor_rect_for(hwnd: int) -> tuple[int, int, int, int]:
     class MI(ctypes.Structure):
-        _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT), ("rcWork", wintypes.RECT),
-                    ("dwFlags", wintypes.DWORD)]
+        _fields_ = [
+            ("cbSize", wintypes.DWORD),
+            ("rcMonitor", wintypes.RECT),
+            ("rcWork", wintypes.RECT),
+            ("dwFlags", wintypes.DWORD),
+        ]
+
     mon = user32.MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)
-    mi = MI(); mi.cbSize = ctypes.sizeof(MI)
+    mi = MI()
+    mi.cbSize = ctypes.sizeof(MI)
     user32.GetMonitorInfoW(mon, ctypes.byref(mi))
     r = mi.rcMonitor
     return r.left, r.top, r.right, r.bottom
@@ -671,8 +778,15 @@ def window_text_deep(hwnd: int, max_chars: int = 20000) -> str:
             size = min(int(n.value), max_chars) + 1
             buf = ctypes.create_unicode_buffer(size + 1)
             res = ctypes.c_size_t()
-            user32.SendMessageTimeoutW(child, WM_GETTEXT, size, ctypes.cast(buf, ctypes.c_void_p).value,
-                                       SMTO_ABORTIFHUNG, 500, ctypes.byref(res))
+            user32.SendMessageTimeoutW(
+                child,
+                WM_GETTEXT,
+                size,
+                ctypes.cast(buf, ctypes.c_void_p).value,
+                SMTO_ABORTIFHUNG,
+                500,
+                ctypes.byref(res),
+            )
             if buf.value:
                 out.append(buf.value)
         return True
@@ -687,40 +801,81 @@ def window_text_deep(hwnd: int, max_chars: int = 20000) -> str:
 # on the secure desktop or elevated, where SendInput cannot reach anyway).
 AI_CHAT_EXES = {"claude.exe", "chatgpt.exe"}  # typed text there becomes a prompt: only when the task names the app
 PROTECTED_EXES = {
-    "consent.exe", "credentialuibroker.exe", "logonui.exe", "lockapp.exe", "securityhealthsystray.exe",
-    "securityhealthhost.exe", "windowsdefender.exe", "secedit.exe", "mmc.exe", "regedit.exe",
-    "useraccountcontrolsettings.exe", "keepass.exe", "keepassxc.exe", "1password.exe", "bitwarden.exe",
+    "consent.exe",
+    "credentialuibroker.exe",
+    "logonui.exe",
+    "lockapp.exe",
+    "securityhealthsystray.exe",
+    "securityhealthhost.exe",
+    "windowsdefender.exe",
+    "secedit.exe",
+    "mmc.exe",
+    "regedit.exe",
+    "useraccountcontrolsettings.exe",
+    "keepass.exe",
+    "keepassxc.exe",
+    "1password.exe",
+    "bitwarden.exe",
 }
 PROTECTED_CLASSES = {"Credential Dialog Xaml Host", "#32770 Credential"}
 # Shells: the model must never get a command line (no arbitrary command execution).
-SHELL_EXES = {"cmd.exe", "powershell.exe", "pwsh.exe", "windowsterminal.exe", "wt.exe", "conhost.exe",
-              "openconsole.exe", "wsl.exe", "bash.exe", "mintty.exe"}
+SHELL_EXES = {
+    "cmd.exe",
+    "powershell.exe",
+    "pwsh.exe",
+    "windowsterminal.exe",
+    "wt.exe",
+    "conhost.exe",
+    "openconsole.exe",
+    "wsl.exe",
+    "bash.exe",
+    "mintty.exe",
+}
 
 import re as _re
 
 AUTH_TITLE = _re.compile(
     r"\b(sign[\s-]?in|log[\s-]?in|password|passcode|verify (it'?s|that it'?s) you|two[- ]step|2-?step|"
-    r"authenticat\w*|credential\w*|windows security|user account control|payment details|enter payment|card details|security dialog)\b", _re.I)
+    r"authenticat\w*|credential\w*|windows security|user account control|payment details|enter payment|card details|security dialog)\b",
+    _re.I,
+)
 
 
 # Codes that Windows gives no key. Some programs press one now and then to look busy or to get the focus.
-EMPTY_KEYS = {0x07, 0x0A, 0x0B, 0x0E, 0x0F, *range(0x3A, 0x41), 0x5E, *range(0x88, 0x90), *range(0x97, 0xA0), 0xB8, 0xB9, 0xE0, 0xE8, 0xFC}
+EMPTY_KEYS = {
+    0x07,
+    0x0A,
+    0x0B,
+    0x0E,
+    0x0F,
+    *range(0x3A, 0x41),
+    0x5E,
+    *range(0x88, 0x90),
+    *range(0x97, 0xA0),
+    0xB8,
+    0xB9,
+    0xE0,
+    0xE8,
+    0xFC,
+}
 
 
 def ignore_empty_keys():
     """Such a key from a program is not the person taking over. Every real key still is, and so is every key with a meaning, whoever sends it."""
     from freefall.act import interrupt_win as hook
+
     if hasattr(hook.key_event, "all"):
         return
     every = hook.key_event
 
     def key_event(wparam, info):
         return None if info.flags & 0x10 and info.vkCode in EMPTY_KEYS else every(wparam, info)
+
     key_event.all = every
     hook.key_event = key_event
 
 
-HANGS = 30       # seconds an app may be silent, as while it saves something big
+HANGS = 30  # seconds an app may be silent, as while it saves something big
 
 
 def answers(hwnd, ms=300) -> bool:
@@ -741,23 +896,44 @@ def wait_for_app(hwnd, stopped, told) -> bool:
             told()
         if stopped() or time.monotonic() > since + HANGS:
             return False
-        time.sleep(.1)
+        time.sleep(0.1)
     # Windows shows a picture of a silent app in a window of its own, class “Ghost”, and takes a moment to give the real one back.
     end = time.monotonic() + 4
-    while since is not None and time.monotonic() < end and not stopped() and _class(user32.GetForegroundWindow()) == "Ghost":
-        time.sleep(.1)
+    while (
+        since is not None
+        and time.monotonic() < end
+        and not stopped()
+        and _class(user32.GetForegroundWindow()) == "Ghost"
+    ):
+        time.sleep(0.1)
     return True
 
 
-PERMITTED: set[str] = set()         # programs that the user has opened to Freefall with a yes. It lasts until Freefall is closed
-UNREACHABLE = {"consent.exe", "logonui.exe", "lockapp.exe"}      # Windows lets no program work there, whatever anybody allows
+PERMITTED: set[str] = (
+    set()
+)  # programs that the user has opened to Freefall with a yes. It lasts until Freefall is closed
+UNREACHABLE = {
+    "consent.exe",
+    "logonui.exe",
+    "lockapp.exe",
+}  # Windows lets no program work there, whatever anybody allows
 
 
 def liftable(w: Window | None) -> str:
     """What the user should know before their yes opens this window to Freefall. "" when it is open already, or when no yes can open it."""
-    if not w or w.exe in PERMITTED or w.exe in UNREACHABLE or not (w.exe in SHELL_EXES or w.exe in PROTECTED_EXES or w.cls in PROTECTED_CLASSES) or is_elevated(w.pid):
+    if (
+        not w
+        or w.exe in PERMITTED
+        or w.exe in UNREACHABLE
+        or not (w.exe in SHELL_EXES or w.exe in PROTECTED_EXES or w.cls in PROTECTED_CLASSES)
+        or is_elevated(w.pid)
+    ):
         return ""
-    return "What is typed there runs on this PC" if w.exe in SHELL_EXES else "It guards passwords or the safety of this PC, and what stands there then goes to the AI"
+    return (
+        "What is typed there runs on this PC"
+        if w.exe in SHELL_EXES
+        else "It guards passwords or the safety of this PC, and what stands there then goes to the AI"
+    )
 
 
 def protected_reason(w: Window | None) -> str | None:
@@ -775,25 +951,54 @@ def protected_reason(w: Window | None) -> str | None:
 
 
 # What belongs to the desktop itself. Everything else with a title bar is a window to work in
-DESKTOP = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "NotifyIconOverflowWindow", "TopLevelWindowForOverflowXamlIsland", "XamlExplorerHostIslandWindow",
-           "Windows.UI.Core.CoreWindow", "ForegroundStaging", "MultitaskingViewFrame", "TaskListThumbnailWnd", "#32768"}
+DESKTOP = {
+    "Progman",
+    "WorkerW",
+    "Shell_TrayWnd",
+    "Shell_SecondaryTrayWnd",
+    "NotifyIconOverflowWindow",
+    "TopLevelWindowForOverflowXamlIsland",
+    "XamlExplorerHostIslandWindow",
+    "Windows.UI.Core.CoreWindow",
+    "ForegroundStaging",
+    "MultitaskingViewFrame",
+    "TaskListThumbnailWnd",
+    "#32768",
+}
 
 
 def folder(w: Window | None) -> bool:
     """A window of the Explorer that somebody works in: a folder, or one of its dialogs, such as “Replace or skip files” or “Extract all”. Not the desktop or the taskbar."""
-    return bool(w) and w.exe == "explorer.exe" and w.cls not in DESKTOP and (
-        w.cls in ("CabinetWClass", "ExploreWClass", "#32770", "OperationStatusWindow") or bool(w.title) and user32.GetWindowLongW(w.hwnd, -16) & 0x00C00000 == 0x00C00000)
+    return (
+        bool(w)
+        and w.exe == "explorer.exe"
+        and w.cls not in DESKTOP
+        and (
+            w.cls in ("CabinetWClass", "ExploreWClass", "#32770", "OperationStatusWindow")
+            or bool(w.title)
+            and user32.GetWindowLongW(w.hwnd, -16) & 0x00C00000 == 0x00C00000
+        )
+    )
 
 
 gdi = ctypes.WinDLL("gdi32")
 _I = ctypes.c_int
 for _function, _result, _takes in (
-        (user32.GetDC, wintypes.HDC, [wintypes.HWND]), (user32.ReleaseDC, _I, [wintypes.HWND, wintypes.HDC]),
-        (gdi.CreateCompatibleDC, wintypes.HDC, [wintypes.HDC]), (gdi.CreateCompatibleBitmap, wintypes.HBITMAP, [wintypes.HDC, _I, _I]),
-        (gdi.SelectObject, wintypes.HGDIOBJ, [wintypes.HDC, wintypes.HGDIOBJ]), (gdi.SetStretchBltMode, _I, [wintypes.HDC, _I]),
-        (gdi.StretchBlt, wintypes.BOOL, [wintypes.HDC, _I, _I, _I, _I, wintypes.HDC, _I, _I, _I, _I, wintypes.DWORD]),
-        (gdi.GetDIBits, _I, [wintypes.HDC, wintypes.HBITMAP, wintypes.UINT, wintypes.UINT, ctypes.c_void_p, ctypes.c_void_p, wintypes.UINT]),
-        (gdi.DeleteObject, wintypes.BOOL, [wintypes.HGDIOBJ]), (gdi.DeleteDC, wintypes.BOOL, [wintypes.HDC])):
+    (user32.GetDC, wintypes.HDC, [wintypes.HWND]),
+    (user32.ReleaseDC, _I, [wintypes.HWND, wintypes.HDC]),
+    (gdi.CreateCompatibleDC, wintypes.HDC, [wintypes.HDC]),
+    (gdi.CreateCompatibleBitmap, wintypes.HBITMAP, [wintypes.HDC, _I, _I]),
+    (gdi.SelectObject, wintypes.HGDIOBJ, [wintypes.HDC, wintypes.HGDIOBJ]),
+    (gdi.SetStretchBltMode, _I, [wintypes.HDC, _I]),
+    (gdi.StretchBlt, wintypes.BOOL, [wintypes.HDC, _I, _I, _I, _I, wintypes.HDC, _I, _I, _I, _I, wintypes.DWORD]),
+    (
+        gdi.GetDIBits,
+        _I,
+        [wintypes.HDC, wintypes.HBITMAP, wintypes.UINT, wintypes.UINT, ctypes.c_void_p, ctypes.c_void_p, wintypes.UINT],
+    ),
+    (gdi.DeleteObject, wintypes.BOOL, [wintypes.HGDIOBJ]),
+    (gdi.DeleteDC, wintypes.BOOL, [wintypes.HDC]),
+):
     _function.restype, _function.argtypes = _result, _takes
 
 
@@ -809,7 +1014,7 @@ def shrunk(rect, size):
         if not copy or not dots:
             raise OSError("no room for a copy of the screen")
         before = gdi.SelectObject(copy, dots)
-        gdi.SetStretchBltMode(copy, 3)          # the quick way: it leaves dots out
+        gdi.SetStretchBltMode(copy, 3)  # the quick way: it leaves dots out
         good = gdi.StretchBlt(copy, 0, 0, wide, high, screen, left, top, right - left, bottom - top, 0x00CC0020)
         gdi.SelectObject(copy, before)
         head = struct.pack("<IiiHHIIiiII", 40, wide, -high, 1, 32, 0, 0, 0, 0, 0, 0)

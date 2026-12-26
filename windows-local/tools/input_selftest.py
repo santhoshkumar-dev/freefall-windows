@@ -4,6 +4,7 @@ Runs the same path Drive uses: freefall Executor + WindowsBackend (SendInput, ta
 ffdrive.winutil.glide for visible movement, and the Esc/takeover hook. Prints PASS/FAIL per check.
 Usage (bundled python): python -I -B tools/input_selftest.py
 """
+
 import asyncio
 import json
 import os
@@ -69,8 +70,13 @@ async def main():
     ex_ = Executor(make_input_backend(True), clock, ks, live=True)
     vw, vh = wu.virtual_screen()[2:]
     left, top = wu.virtual_screen()[:2]
-    frame = Frame(jpeg=b"", width=vw, height=vh, t=0.0,
-                  display=DisplayGeometry(0, float(left), float(top), float(vw), float(vh), 1.0))
+    frame = Frame(
+        jpeg=b"",
+        width=vw,
+        height=vh,
+        t=0.0,
+        display=DisplayGeometry(0, float(left), float(top), float(vw), float(vh), 1.0),
+    )
 
     def px(x, y):  # global physical px -> frame px (identity here)
         return x - left, y - top
@@ -91,8 +97,11 @@ async def main():
     t0 = time.time()
     r = await run("click", f"click {tx} {ty}", x=tx, y=ty, button="left", count=1)
     downs = since(t0, "left_down")
-    check("glide then left click lands on target", r.error is None and downs and abs(downs[0]["at"][0] - 200) <= 2
-          and abs(downs[0]["at"][1] - 150) <= 2, f"got {downs[0]['at'] if downs else None}")
+    check(
+        "glide then left click lands on target",
+        r.error is None and downs and abs(downs[0]["at"][0] - 200) <= 2 and abs(downs[0]["at"][1] - 150) <= 2,
+        f"got {downs[0]['at'] if downs else None}",
+    )
     moves = since(t0 - 1, "move")
     check("cursor moved visibly (many intermediate points)", len(moves) >= 5, f"{len(moves)} move events")
 
@@ -116,7 +125,11 @@ async def main():
     await run("drag", f"drag {x1} {y1} {x2} {y2}", x1=x1, y1=y1, x2=x2, y2=y2)
     dr = since(t0, "drag")
     up = since(t0, "left_up")
-    check("click and drag", len(dr) >= 3 and up and abs(up[-1]["at"][0] - 500) <= 3, f"{len(dr)} drag points, up {up[-1]['at'] if up else None}")
+    check(
+        "click and drag",
+        len(dr) >= 3 and up and abs(up[-1]["at"][0] - 500) <= 3,
+        f"{len(dr)} drag points, up {up[-1]['at'] if up else None}",
+    )
 
     # scroll
     tx, ty = px(cx + 350, cy + 190)
@@ -148,7 +161,10 @@ async def main():
     check("tab, escape, return reach the app", {"Tab"} <= set(keys) or {"Escape", "Return"} & set(keys), str(keys))
 
     check("our own input never counted as user takeover", user_events == [], f"user events: {user_events[:5]}")
-    check("no keys or buttons left held", not any(wu.user32.GetAsyncKeyState(v) & 0x8000 for v in (0x10, 0x11, 0x12, 0x01, 0x02)))
+    check(
+        "no keys or buttons left held",
+        not any(wu.user32.GetAsyncKeyState(v) & 0x8000 for v in (0x10, 0x11, 0x12, 0x01, 0x02)),
+    )
 
     # Emergency stop: a long type line, then an untagged Esc Esc (as a user would press) mid-way.
     tx, ty = px(ex + ew // 2, ey + eh // 2)
@@ -160,20 +176,25 @@ async def main():
         time.sleep(0.6)
         for _ in range(2):
             for up in (False, True):
-                i = wu._INPUT(); i.type = 1
+                i = wu._INPUT()
+                i.type = 1
                 i.ki = wu._KI(0x1B, 1, 2 if up else 0, 0, 0)  # dwExtraInfo 0 = looks like the user
                 wu._send([i])
             time.sleep(0.12)
 
     import threading
+
     threading.Thread(target=user_esc_twice, daemon=True).start()
     t0 = time.time()
     r = await ex_.execute(Command("type", {"text": "x" * 200}, 'type "x..."'), frame)
     dt = time.time() - t0
     await asyncio.sleep(0.4)
     txt = [e for e in events(log) if e.get("ev") == "text"][-1]["text"]
-    check("Esc twice stops typing mid-line", ks.stopped and len(txt) < 200 and r.error,
-          f"stopped={ks.stopped} reason={ks.reason!r} typed {len(txt)}/200 in {dt:.1f}s, error={r.error!r}")
+    check(
+        "Esc twice stops typing mid-line",
+        ks.stopped and len(txt) < 200 and r.error,
+        f"stopped={ks.stopped} reason={ks.reason!r} typed {len(txt)}/200 in {dt:.1f}s, error={r.error!r}",
+    )
     ex_.release_all()
     check("released after stop", not any(wu.user32.GetAsyncKeyState(v) & 0x8000 for v in (0x10, 0x11, 0x12, 0x01)))
     mon.stop()

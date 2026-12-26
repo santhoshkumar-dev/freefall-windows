@@ -37,10 +37,8 @@ These picks were checked against provider documentation for interactive assistan
 | Moonshot, Z.ai and Alibaba | Kimi K3.1 Pro, GLM 5.4 and Qwen Flash, respectively. [Kimi](https://www.kimi.ai/resources/model-api) · [Z.ai](https://docs.z.ai/guides/overview/quick-start) · [Alibaba](https://www.alibabacloud.com/help/en/model-studio/text-generation-model) |
 | Perplexity | GPT-6 Luna through the Agent API. [Perplexity pricing](https://docs.perplexity.ai/docs/getting-started/pricing) |
 
-Azure, Bedrock, Vertex Express and custom endpoints use a model or deployment ID confirmed for the configured account or endpoint. Voice works with Gemini, OpenAI and the Foundry testing option below. Gemini Live does the listening. [Google Live model guide](https://aistudio.google.com/docs/models/gemini-live-1)
+Azure, Bedrock, Vertex Express and custom endpoints use a model or deployment ID confirmed for the configured account or endpoint. Listening has nothing to do with the provider: it is done on this PC, or by the speech service that you chose.
 
 ## Microsoft Foundry, for temporary testing
 
 Tick **Temporary testing: use Microsoft Foundry (Luna)** in Settings → Models and choose a project `.env` file that holds `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `AZURE_OPENAI_ENDPOINT` and `AZURE_OPENAI_DEPLOYMENT_LUNA`. Freefall remembers the path, reads the file when it signs in, and keeps the short-lived token in memory. It never copies or logs the secret. Untick the box to return to the previous provider.
-
-Gemini Live turns speech into text with the saved Gemini key, and Foundry plans the task. If Gemini Live fails, Freefall says so and sends each phrase to a deployment named `whisper` on the same Azure resource, at most 3 a minute.

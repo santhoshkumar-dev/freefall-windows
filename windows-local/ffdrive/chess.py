@@ -3,6 +3,7 @@ board from the screen, and eyes.py moves the pieces.
 
 The 64 squares go from a1 (0) to h8 (63). White's pieces are 1 to 6, Black's the same with a minus. A move is one number: from, to
 and what a pawn becomes."""
+
 from __future__ import annotations
 
 import random
@@ -10,12 +11,12 @@ import re
 import time
 
 PAWN, KNIGHT, BISHOP, ROOK, QUEEN, KING = range(1, 7)
-LETTERS = ".PNBRQKkqrbnp"               # by the number of the piece. A minus counts from the end
+LETTERS = ".PNBRQKkqrbnp"  # by the number of the piece. A minus counts from the end
 NAMES = "", "pawn", "knight", "bishop", "rook", "queen", "king"
 WORTH = 0, 100, 325, 340, 500, 975, 20000, 20000, 975, 500, 340, 325, 100
-WEIGHT = 0, 0, 1, 1, 2, 4, 0, 0, 4, 2, 1, 1, 0          # how much a piece says about whether the end of the game has come
+WEIGHT = 0, 0, 1, 1, 2, 4, 0, 0, 4, 2, 1, 1, 0  # how much a piece says about whether the end of the game has come
 MATE = 30000
-NO = 64                                 # no square: nothing can be taken in passing
+NO = 64  # no square: nothing can be taken in passing
 START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -"
 
 
@@ -28,6 +29,7 @@ def called(sq):
 
 
 # ---- where each piece can go from each square
+
 
 def _ray(sq, dx, dy, far=8):
     out, x, y = [], (sq & 7) + dx, (sq >> 3) + dy
@@ -44,35 +46,60 @@ BISHOPS = [tuple(r for d in _SLANT if (r := _ray(sq, *d))) for sq in range(64)]
 JUMPS = [tuple(t for d in _JUMPS for t in _ray(sq, *d, 1)) for sq in range(64)]
 NEAR = [tuple(t for d in _STRAIGHT + _SLANT for t in _ray(sq, *d, 1)) for sq in range(64)]
 # With the finished move behind each place: that saves work where it counts.
-_GO = {kind: [tuple(tuple((to, sq | to << 6) for to in ray) for ray in rays[sq]) for sq in range(64)]
-       for kind, rays in ((BISHOP, BISHOPS), (ROOK, ROOKS), (QUEEN, [ROOKS[sq] + BISHOPS[sq] for sq in range(64)]))}
-_HOP = {kind: [tuple((to, sq | to << 6) for to in jumps[sq]) for sq in range(64)] for kind, jumps in ((KNIGHT, JUMPS), (KING, NEAR))}
-_HITS = {side: [tuple(t for dx in (-1, 1) for t in _ray(sq, dx, side, 1)) for sq in range(64)] for side in (1, -1)}        # what a pawn there can take
-_LINE = [bytearray(64) for _ in range(64)]          # whether two squares lie on one line: only then a piece can be what covers its king
+_GO = {
+    kind: [tuple(tuple((to, sq | to << 6) for to in ray) for ray in rays[sq]) for sq in range(64)]
+    for kind, rays in ((BISHOP, BISHOPS), (ROOK, ROOKS), (QUEEN, [ROOKS[sq] + BISHOPS[sq] for sq in range(64)]))
+}
+_HOP = {
+    kind: [tuple((to, sq | to << 6) for to in jumps[sq]) for sq in range(64)]
+    for kind, jumps in ((KNIGHT, JUMPS), (KING, NEAR))
+}
+_HITS = {
+    side: [tuple(t for dx in (-1, 1) for t in _ray(sq, dx, side, 1)) for sq in range(64)] for side in (1, -1)
+}  # what a pawn there can take
+_LINE = [
+    bytearray(64) for _ in range(64)
+]  # whether two squares lie on one line: only then a piece can be what covers its king
 for _sq in range(64):
     for _r in ROOKS[_sq] + BISHOPS[_sq]:
         for _t in _r:
             _LINE[_sq][_t] = 1
-_RIGHTS = [0] * 64                      # which castling is over once something moves from or to this square
+_RIGHTS = [0] * 64  # which castling is over once something moves from or to this square
 for _name, _bits in dict(a1=2, h1=1, e1=3, a8=8, h8=4, e8=12).items():
     _RIGHTS[square(_name)] = _bits
 
 # ---- what a piece is worth on each square: from the eighth row down to the first, files a to d. The others are their mirror image.
 _VALUE = {PAWN: (88, 104), KNIGHT: (335, 295), BISHOP: (352, 312), ROOK: (480, 525), QUEEN: (985, 950), KING: (0, 0)}
 _PLACE = {
-    PAWN: ("0 0 0 0  60 75 70 80  5 20 30 45  -10 5 8 25  -18 -2 6 24  -16 0 0 4  -20 4 -2 -20  0 0 0 0",
-           "0 0 0 0  130 125 115 110  75 70 58 50  28 20 10 4  10 6 -2 -5  2 4 -2 0  6 4 4 6  0 0 0 0"),
-    KNIGHT: ("-120 -60 -30 -30  -45 -20 20 15  -15 22 35 45  -2 10 22 35  -8 5 17 20  -18 0 12 17  -25 -20 -5 2  -70 -20 -25 -15",
-             "-55 -35 -20 -20  -28 -10 -8 -2  -18 -5 8 10  -12 4 14 20  -12 2 13 20  -18 -3 2 12  -30 -12 -8 -3  -38 -35 -18 -14"),
-    BISHOP: ("-20 -10 -25 -25  -15 8 -6 -8  -5 18 25 22  -2 8 18 32  -2 8 14 24  4 16 15 14  8 20 14 5  -15 -5 -12 -14",
-             "-12 -10 -8 -6  -6 -3 2 -6  1 0 2 2  -2 6 10 11  -5 3 10 13  -8 -1 6 11  -12 -10 -3 2  -16 -8 -12 -3"),
-    ROOK: ("25 28 28 35  25 28 45 50  0 18 22 28  -15 -5 8 18  -25 -15 -8 2  -32 -18 -12 -8  -38 -14 -12 -6  -14 -10 4 14",
-           "12 10 13 12  10 11 9 6  6 6 5 4  4 4 6 2  3 3 4 2  -3 -1 -4 -2  -5 -5 -1 0  -8 -2 1 0"),
-    QUEEN: ("-5 8 20 25  -8 -25 0 5  -5 -5 12 18  -20 -18 -10 -8  -12 -15 -8 -8  -10 0 -6 -4  -18 -6 6 4  -10 -14 -8 5",
-            "-5 15 20 25  -8 20 30 42  -10 10 25 42  8 25 30 45  -5 22 22 38  -12 -8 12 10  -22 -22 -20 -14  -32 -28 -24 -20"),
-    KING: ("-60 -50 -60 -70  -60 -50 -60 -70  -60 -50 -60 -70  -60 -50 -60 -70  -50 -40 -55 -65  -25 -20 -35 -45  0 5 -15 -45  12 30 8 -18",
-           "-60 -30 -18 -15  -10 15 14 17  8 20 24 18  -5 22 26 28  -15 2 20 25  -18 0 11 20  -25 -8 4 12  -45 -28 -15 -20")}
-MIDDLE, LATE = [[0] * 64 for _ in range(13)], [[0] * 64 for _ in range(13)]     # for the middle and for the end of the game, seen from White
+    PAWN: (
+        "0 0 0 0  60 75 70 80  5 20 30 45  -10 5 8 25  -18 -2 6 24  -16 0 0 4  -20 4 -2 -20  0 0 0 0",
+        "0 0 0 0  130 125 115 110  75 70 58 50  28 20 10 4  10 6 -2 -5  2 4 -2 0  6 4 4 6  0 0 0 0",
+    ),
+    KNIGHT: (
+        "-120 -60 -30 -30  -45 -20 20 15  -15 22 35 45  -2 10 22 35  -8 5 17 20  -18 0 12 17  -25 -20 -5 2  -70 -20 -25 -15",
+        "-55 -35 -20 -20  -28 -10 -8 -2  -18 -5 8 10  -12 4 14 20  -12 2 13 20  -18 -3 2 12  -30 -12 -8 -3  -38 -35 -18 -14",
+    ),
+    BISHOP: (
+        "-20 -10 -25 -25  -15 8 -6 -8  -5 18 25 22  -2 8 18 32  -2 8 14 24  4 16 15 14  8 20 14 5  -15 -5 -12 -14",
+        "-12 -10 -8 -6  -6 -3 2 -6  1 0 2 2  -2 6 10 11  -5 3 10 13  -8 -1 6 11  -12 -10 -3 2  -16 -8 -12 -3",
+    ),
+    ROOK: (
+        "25 28 28 35  25 28 45 50  0 18 22 28  -15 -5 8 18  -25 -15 -8 2  -32 -18 -12 -8  -38 -14 -12 -6  -14 -10 4 14",
+        "12 10 13 12  10 11 9 6  6 6 5 4  4 4 6 2  3 3 4 2  -3 -1 -4 -2  -5 -5 -1 0  -8 -2 1 0",
+    ),
+    QUEEN: (
+        "-5 8 20 25  -8 -25 0 5  -5 -5 12 18  -20 -18 -10 -8  -12 -15 -8 -8  -10 0 -6 -4  -18 -6 6 4  -10 -14 -8 5",
+        "-5 15 20 25  -8 20 30 42  -10 10 25 42  8 25 30 45  -5 22 22 38  -12 -8 12 10  -22 -22 -20 -14  -32 -28 -24 -20",
+    ),
+    KING: (
+        "-60 -50 -60 -70  -60 -50 -60 -70  -60 -50 -60 -70  -60 -50 -60 -70  -50 -40 -55 -65  -25 -20 -35 -45  0 5 -15 -45  12 30 8 -18",
+        "-60 -30 -18 -15  -10 15 14 17  8 20 24 18  -5 22 26 28  -15 2 20 25  -18 0 11 20  -25 -8 4 12  -45 -28 -15 -20",
+    ),
+}
+MIDDLE, LATE = (
+    [[0] * 64 for _ in range(13)],
+    [[0] * 64 for _ in range(13)],
+)  # for the middle and for the end of the game, seen from White
 for _kind, _tables in _PLACE.items():
     for _out, _base, _table in zip((MIDDLE, LATE), _VALUE[_kind], _tables):
         _cells = [int(v) for v in _table.split()]
@@ -83,17 +110,24 @@ for _kind, _tables in _PLACE.items():
 
 _dice = random.Random(2203)
 _KEYS = [[_dice.getrandbits(62) for _ in range(64)] for _ in range(13)]
-_SIDE, _CASTLE, _PASSING = _dice.getrandbits(62), [_dice.getrandbits(62) for _ in range(16)], [_dice.getrandbits(62) for _ in range(65)]
+_SIDE, _CASTLE, _PASSING = (
+    _dice.getrandbits(62),
+    [_dice.getrandbits(62) for _ in range(16)],
+    [_dice.getrandbits(62) for _ in range(65)],
+)
 
 
 class Game:
     """One position, and how it came about."""
+
     __slots__ = "b", "side", "castle", "ep", "key", "mg", "eg", "phase", "pawns", "kings", "still", "past"
 
     def __init__(self, text=START):
-        rows, side, castle, passing = (text.split() + ["w", "-", "-"])[:4] if len(text.split()) < 4 else text.split()[:4]
+        rows, side, castle, passing = (
+            (text.split() + ["w", "-", "-"])[:4] if len(text.split()) < 4 else text.split()[:4]
+        )
         self.b, self.past, self.still = [0] * 64, [], 0
-        self.kings = [0, 0, 0]          # [1] White's, [-1] Black's
+        self.kings = [0, 0, 0]  # [1] White's, [-1] Black's
         for y, row in zip(range(7, -1, -1), rows.split("/")):
             x = 0
             for c in row:
@@ -106,8 +140,13 @@ class Game:
                     self.kings[1 if p > 0 else -1] = x + 8 * y
                 x += 1
         self.side = 1 if side == "w" else -1
-        self.castle = sum(bit for letter, bit, king, rook in (("K", 1, 4, 7), ("Q", 2, 4, 0), ("k", 4, 60, 63), ("q", 8, 60, 56))
-                          if letter in castle and self.b[king] == (KING if bit < 4 else -KING) and self.b[rook] == (ROOK if bit < 4 else -ROOK))
+        self.castle = sum(
+            bit
+            for letter, bit, king, rook in (("K", 1, 4, 7), ("Q", 2, 4, 0), ("k", 4, 60, 63), ("q", 8, 60, 56))
+            if letter in castle
+            and self.b[king] == (KING if bit < 4 else -KING)
+            and self.b[rook] == (ROOK if bit < 4 else -ROOK)
+        )
         self.ep = square(passing) if passing != "-" else NO
         self.count()
 
@@ -138,7 +177,7 @@ class Game:
 
     def fen(self):
         rows = "/".join(re.sub(r"\.+", lambda m: str(len(m[0])), row) for row in self.rows())
-        return f'{rows} {"w" if self.side > 0 else "b"} {"".join(c for c, bit in zip("KQkq", (1, 2, 4, 8)) if self.castle & bit) or "-"} {called(self.ep) if self.ep < NO else "-"}'
+        return f"{rows} {'w' if self.side > 0 else 'b'} {''.join(c for c, bit in zip('KQkq', (1, 2, 4, 8)) if self.castle & bit) or '-'} {called(self.ep) if self.ep < NO else '-'}"
 
     # ---- the rules
     def attacked(self, sq, by):
@@ -173,7 +212,9 @@ class Game:
         b, side, out = self.b, self.side, []
         add = out.append
         ahead = 8 * side
-        for sq, p in [one for one in enumerate(b) if one[1] > 0] if side > 0 else [one for one in enumerate(b) if one[1] < 0]:
+        for sq, p in (
+            [one for one in enumerate(b) if one[1] > 0] if side > 0 else [one for one in enumerate(b) if one[1] < 0]
+        ):
             kind = p * side
             if kind == 1:
                 y = sq >> 3
@@ -211,9 +252,20 @@ class Game:
         if not takes and self.castle & (3 if side > 0 else 12):
             home = 4 if side > 0 else 60
             if not self.attacked(home, -side):
-                if self.castle & (1 if side > 0 else 4) and not b[home + 1] and not b[home + 2] and not self.attacked(home + 1, -side):
+                if (
+                    self.castle & (1 if side > 0 else 4)
+                    and not b[home + 1]
+                    and not b[home + 2]
+                    and not self.attacked(home + 1, -side)
+                ):
                     add(home | home + 2 << 6)
-                if self.castle & (2 if side > 0 else 8) and not b[home - 1] and not b[home - 2] and not b[home - 3] and not self.attacked(home - 1, -side):
+                if (
+                    self.castle & (2 if side > 0 else 8)
+                    and not b[home - 1]
+                    and not b[home - 2]
+                    and not b[home - 3]
+                    and not self.attacked(home - 1, -side)
+                ):
                     add(home | home - 2 << 6)
         return out
 
@@ -249,7 +301,9 @@ class Game:
                 self.pawns ^= _KEYS[-p][at]
             elif to - sq == 16 * side:
                 foe = -side
-                if to & 7 and b[to - 1] == foe or to & 7 < 7 and b[to + 1] == foe:      # only when somebody could take it there
+                if (
+                    to & 7 and b[to - 1] == foe or to & 7 < 7 and b[to + 1] == foe
+                ):  # only when somebody could take it there
                     self.ep = sq + 8 * side
             if new:
                 self.pawns ^= keys[to]
@@ -279,7 +333,9 @@ class Game:
 
     def back(self):
         """Take the last move back."""
-        move, got, self.castle, self.ep, self.key, self.mg, self.eg, self.phase, self.pawns, self.still = self.past.pop()
+        move, got, self.castle, self.ep, self.key, self.mg, self.eg, self.phase, self.pawns, self.still = (
+            self.past.pop()
+        )
         b = self.b
         self.side = side = -self.side
         sq, to = move & 63, move >> 6 & 63
@@ -334,8 +390,18 @@ class Game:
         elif kind == PAWN:
             text = (called(sq)[0] + "x" if takes else "") + called(to) + ("=" + LETTERS[new] if new else "")
         else:
-            others = [m & 63 for m in self.legal() if m >> 6 & 63 == to and m & 63 != sq and self.b[m & 63] == self.b[sq]]
-            which = "" if not others else called(sq)[0] if all(o & 7 != sq & 7 for o in others) else called(sq)[1] if all(o >> 3 != sq >> 3 for o in others) else called(sq)
+            others = [
+                m & 63 for m in self.legal() if m >> 6 & 63 == to and m & 63 != sq and self.b[m & 63] == self.b[sq]
+            ]
+            which = (
+                ""
+                if not others
+                else called(sq)[0]
+                if all(o & 7 != sq & 7 for o in others)
+                else called(sq)[1]
+                if all(o >> 3 != sq >> 3 for o in others)
+                else called(sq)
+            )
             text = LETTERS[kind] + which + ("x" if takes else "") + called(to)
         self.make(move, safe=True)
         text += "#" if self.checked() and not self.legal() else "+" if self.checked() else ""
@@ -350,7 +416,9 @@ class Game:
         if kind == KING and abs(to - sq) == 2:
             text = "castles " + ("short" if to > sq else "long")
         else:
-            text = f'{NAMES[kind]} {"takes" if takes else "to"} {called(to)}' + (f" and becomes a {NAMES[new]}" if new else "")
+            text = f"{NAMES[kind]} {'takes' if takes else 'to'} {called(to)}" + (
+                f" and becomes a {NAMES[new]}" if new else ""
+            )
         ends = self.short(move)[-1]
         return text + (", checkmate" if ends == "#" else ", check" if ends == "+" else "")
 
@@ -367,26 +435,37 @@ class Game:
             near = bool(re.search(r"short|king ?side|kings side", low)) or low == "o o"
             some = [m for m in legal if abs(self.b[m & 63]) == KING and abs((m >> 6 & 63) - (m & 63)) == 2]
             return [m for m in some if (m >> 6 & 63 < m & 63) == far] if far or near else some
-        spots = re.findall(r"(?<![a-z])([a-h]) ?([1-8])(?!\d)", re.sub(r"\b([nbrqkp])(?=x?[a-h]?[1-8]?x?[a-h][1-8])", r"\1 ", low.replace("x", " ")))
-        new = re.search(r"(?:=|\bbecomes? an? |\bpromot\w* to an? |\binto an? )\s*(queen|rook|bishop|knight|[qrbn]\b)", low)
-        rest = low[:new.start()] if new else low
+        spots = re.findall(
+            r"(?<![a-z])([a-h]) ?([1-8])(?!\d)",
+            re.sub(r"\b([nbrqkp])(?=x?[a-h]?[1-8]?x?[a-h][1-8])", r"\1 ", low.replace("x", " ")),
+        )
+        new = re.search(
+            r"(?:=|\bbecomes? an? |\bpromot\w* to an? |\binto an? )\s*(queen|rook|bishop|knight|[qrbn]\b)", low
+        )
+        rest = low[: new.start()] if new else low
         kind = next((n for n, name in enumerate(NAMES) if n and re.search(rf"\b{name}\b", rest)), 0)
         if not kind and (m := re.match(r"([NBRQKP])(?=[a-h1-8x ])", said)):
             kind = LETTERS.index(m[1])
         some = [m for m in legal if not kind or abs(self.b[m & 63]) == kind]
         if len(spots) > 1:
-            some = [m for m in some if called(m & 63) == "".join(spots[0]) and called(m >> 6 & 63) == "".join(spots[-1])]
+            some = [
+                m for m in some if called(m & 63) == "".join(spots[0]) and called(m >> 6 & 63) == "".join(spots[-1])
+            ]
         elif spots:
             some = [m for m in some if called(m >> 6 & 63) == "".join(spots[0])]
             if not kind and re.fullmatch(r"(?:to )?[a-h] ?[1-8]", low):
                 some = [m for m in some if abs(self.b[m & 63]) == PAWN] or some
-            if m := re.match(r"(?:[NBRQKP]\s*)?([a-h1-8])\s*x?\s*[a-h][1-8]", said):         # Nbd2, exd5
+            if m := re.match(r"(?:[NBRQKP]\s*)?([a-h1-8])\s*x?\s*[a-h][1-8]", said):  # Nbd2, exd5
                 some = [m_ for m_ in some if m[1] in called(m_ & 63)] or some
             elif m := re.search(r"\b([a-h]) pawn\b", low):
                 some = [m_ for m_ in some if called(m_ & 63)[0] == m[1]]
-        elif (m := re.search(r"\b(?:takes?|captures?|x)\b(.*)", low)) and (prey := next((n for n, name in enumerate(NAMES) if n and name in m[1]), 0)):
-            mover = next((n for n, name in enumerate(NAMES) if n and re.search(rf"\b{name}\b", low[:m.start()])), 0)
-            some = [m_ for m_ in legal if abs(self.b[m_ >> 6 & 63]) == prey and (not mover or abs(self.b[m_ & 63]) == mover)]
+        elif (m := re.search(r"\b(?:takes?|captures?|x)\b(.*)", low)) and (
+            prey := next((n for n, name in enumerate(NAMES) if n and name in m[1]), 0)
+        ):
+            mover = next((n for n, name in enumerate(NAMES) if n and re.search(rf"\b{name}\b", low[: m.start()])), 0)
+            some = [
+                m_ for m_ in legal if abs(self.b[m_ >> 6 & 63]) == prey and (not mover or abs(self.b[m_ & 63]) == mover)
+            ]
         elif not kind:
             return []
         if any(m >> 12 for m in some):
@@ -396,8 +475,7 @@ class Game:
 
 
 # ---- how it stands
-_FILES = [[sq for sq in range(64) if sq & 7 == x] for x in range(8)]
-_GOES = 0, 0, 6, 12, 26, 50, 90, 0          # a pawn that nobody can stop any more, by how far it has come
+_GOES = 0, 0, 6, 12, 26, 50, 90, 0  # a pawn that nobody can stop any more, by how far it has come
 _shapes = {}
 
 
@@ -427,7 +505,9 @@ def shape(game):
                 stop = sq + 8 * side
                 near = lambda k: max(abs((k & 7) - (stop & 7)), abs((k >> 3) - (stop >> 3)))
                 mg += side * (_GOES[far] // 2 + 6 * held)
-                eg += side * (_GOES[far] + (8 + far * 3) * held + (near(theirs) * 5 - near(mine) * 2) * max(0, far - 2) // 2)
+                eg += side * (
+                    _GOES[far] + (8 + far * 3) * held + (near(theirs) * 5 - near(mine) * 2) * max(0, far - 2) // 2
+                )
         king = game.kings[side]
         x, y = king & 7, king >> 3
         if y == (0 if side > 0 else 7) or y == (1 if side > 0 else 6):
@@ -446,7 +526,9 @@ def level(game):
     more, later = shape(game)
     phase = min(24, game.phase)
     value = ((mg + more) * phase + (eg + later) * (24 - phase)) // 24
-    if phase < 7 and (value > 350 or value < -350):         # nearly won: the other king has to go to the edge, and the own one comes near
+    if phase < 7 and (
+        value > 350 or value < -350
+    ):  # nearly won: the other king has to go to the edge, and the own one comes near
         strong = 1 if value > 0 else -1
         mine, lost = game.kings[strong], game.kings[-strong]
         out = max(3 - (lost & 7), (lost & 7) - 4) + max(3 - (lost >> 3), (lost >> 3) - 4)
@@ -475,7 +557,7 @@ class Thought:
 _table = {}
 
 
-def think(game, seconds=.8, stop=lambda: False, deepest=60, book=True, avoid=()):
+def think(game, seconds=0.8, stop=lambda: False, deepest=60, book=True, avoid=()):
     """Look for the best move. It looks one move further each time, until the time is over. `avoid`: moves that must not be tried."""
     legal = [m for m in game.legal() if m not in avoid]
     if not legal:
@@ -507,7 +589,10 @@ def think(game, seconds=.8, stop=lambda: False, deepest=60, book=True, avoid=())
         if best > alpha:
             alpha = best
         side = game.side
-        for _, move in sorted([(WORTH[b[m >> 6 & 63]] * 16 - WORTH[b[m & 63]] + (m >> 12) * 900, m) for m in game.moves(True)], reverse=True):
+        for _, move in sorted(
+            [(WORTH[b[m >> 6 & 63]] * 16 - WORTH[b[m & 63]] + (m >> 12) * 900, m) for m in game.moves(True)],
+            reverse=True,
+        ):
             to = move >> 6 & 63
             prey, own = WORTH[b[to]] or 100, WORTH[b[move & 63]]
             if move >> 12:
@@ -516,7 +601,7 @@ def think(game, seconds=.8, stop=lambda: False, deepest=60, book=True, avoid=())
                 prey += 800
             if base + prey <= alpha:
                 continue
-            if own > prey + 60 and game.attacked(to, -side):         # it would be lost for less
+            if own > prey + 60 and game.attacked(to, -side):  # it would be lost for less
                 continue
             if not make(move):
                 continue
@@ -536,7 +621,7 @@ def think(game, seconds=.8, stop=lambda: False, deepest=60, book=True, avoid=())
         if not nodes & 255 and (clock() > end or stop()):
             raise _Out
         key, still = game.key, game.still
-        if still > 3:                   # the same position again is a draw
+        if still > 3:  # the same position again is a draw
             if still > 99:
                 return 0
             for n in range(4, min(still, len(past)) + 1, 2):
@@ -563,7 +648,13 @@ def think(game, seconds=.8, stop=lambda: False, deepest=60, book=True, avoid=())
         if not checked and not wide and -soon < beta < soon:
             if depth < 6 and now - 85 * depth >= beta:
                 return now
-            if may_skip and depth > 2 and now >= beta and game.phase > 2 and any(p * side > 1 and p * side < 6 for p in b):
+            if (
+                may_skip
+                and depth > 2
+                and now >= beta
+                and game.phase > 2
+                and any(p * side > 1 and p * side < 6 for p in b)
+            ):
                 game.skip()
                 try:
                     value = -search(depth - 3 - depth // 5 - (now - beta > 200), -beta, 1 - beta, ply + 1, False)
@@ -572,20 +663,41 @@ def think(game, seconds=.8, stop=lambda: False, deepest=60, book=True, avoid=())
                 if value >= beta:
                     return beta if value > soon else value
         if not first and depth > 5 and wide:
-            depth -= 1                  # nothing is known here yet: look less far first
+            depth -= 1  # nothing is known here yet: look less far first
         one, two = killers[ply]
         shift = 0 if side > 0 else 4096
         order = []
         for m in game.moves():
             got = b[m >> 6 & 63]
-            order.append((1 << 30 if m == first else (1 << 28) + WORTH[got] * 16 - WORTH[b[m & 63]] if got else 1 << 27 if m >> 12 == 5 else (1 << 26) + 1 if m == one else 1 << 26 if m == two else history[m & 4095 | shift], m))
+            order.append(
+                (
+                    1 << 30
+                    if m == first
+                    else (1 << 28) + WORTH[got] * 16 - WORTH[b[m & 63]]
+                    if got
+                    else 1 << 27
+                    if m >> 12 == 5
+                    else (1 << 26) + 1
+                    if m == one
+                    else 1 << 26
+                    if m == two
+                    else history[m & 4095 | shift],
+                    m,
+                )
+            )
         order.sort(reverse=True)
         best, choice, start, tried, silent = -MATE, 0, alpha, 0, []
         for rank, m in order:
             loud = b[m >> 6 & 63] or m >> 12
             if tried and not loud and not checked and best > -soon:
-                if depth < 4 and tried > 5 + 5 * depth * depth or depth < 5 and now + 90 + 95 * depth <= alpha and rank < 1 << 26:
-                    continue            # late, quiet and far from enough
+                if (
+                    depth < 4
+                    and tried > 5 + 5 * depth * depth
+                    or depth < 5
+                    and now + 90 + 95 * depth <= alpha
+                    and rank < 1 << 26
+                ):
+                    continue  # late, quiet and far from enough
             if not make(m):
                 continue
             tried += 1
@@ -619,7 +731,12 @@ def think(game, seconds=.8, stop=lambda: False, deepest=60, book=True, avoid=())
                 silent.append(m)
         if not tried:
             return -MATE + ply if checked else 0
-        table[key] = depth, 0 if start < best < beta else 1 if best >= beta else 2, best + ply if best > soon else best - ply if best < -soon else best, choice or first
+        table[key] = (
+            depth,
+            0 if start < best < beta else 1 if best >= beta else 2,
+            best + ply if best > soon else best - ply if best < -soon else best,
+            choice or first,
+        )
         return best
 
     result, scores = Thought(legal[0], level(game)), {m: 0 for m in legal}
@@ -647,7 +764,7 @@ def think(game, seconds=.8, stop=lambda: False, deepest=60, book=True, avoid=())
                             alpha = value
                             legal.remove(m)
                             legal.insert(0, m)
-                            if low < value:             # also when the time ends in the middle of this round
+                            if low < value:  # also when the time ends in the middle of this round
                                 result = Thought(m, value, result.line if m == result.move else (), depth)
                             if value >= high:
                                 break
@@ -659,12 +776,12 @@ def think(game, seconds=.8, stop=lambda: False, deepest=60, book=True, avoid=())
                     break
             calm = calm + 1 if result.move == choice else 0
             result = Thought(choice, best, _line(game, choice), depth)
-            if abs(best) > soon and MATE - abs(best) <= depth + 1 or clock() - began > seconds * .55:
-                break                   # it is decided, or the next round would not be finished
-            if calm > 4 and depth > 5 and clock() - began > seconds * .4:
+            if abs(best) > soon and MATE - abs(best) <= depth + 1 or clock() - began > seconds * 0.55:
+                break  # it is decided, or the next round would not be finished
+            if calm > 4 and depth > 5 and clock() - began > seconds * 0.4:
                 break
     except _Out:
-        while len(past) > level_of:             # in the middle of a line
+        while len(past) > level_of:  # in the middle of a line
             back() if past[-1][0] else game.unskip()
     if not result.line:
         result.line = [result.move]
@@ -676,7 +793,9 @@ def _line(game, move, far=6):
     out, seen = [move], set()
     copy = game.copy()
     copy.make(move, True)
-    while len(out) < far and copy.key not in seen and (old := _table.get(copy.key)) and old[3] and old[3] in copy.legal():
+    while (
+        len(out) < far and copy.key not in seen and (old := _table.get(copy.key)) and old[3] and old[3] in copy.legal()
+    ):
         seen.add(copy.key)
         out.append(old[3])
         copy.make(old[3], True)

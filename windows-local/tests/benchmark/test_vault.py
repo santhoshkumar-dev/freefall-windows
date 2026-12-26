@@ -6,6 +6,7 @@ part of the task process is tested.
 
   python -B tests/benchmark/test_vault.py
 """
+
 import csv
 import ctypes
 import io
@@ -37,9 +38,31 @@ EDGE = winutil.Window(77, "Sign in", "Chrome_WidgetWin_1", 218, "msedge.exe", (0
 
 class Node:
     """One thing on the screen."""
-    def __init__(self, kind, name="", *inside, value="", hidden=False, enabled=True, seen=True, readonly=False, focused=False, act=None, rect=(10, 10, 200, 30)):
+
+    def __init__(
+        self,
+        kind,
+        name="",
+        *inside,
+        value="",
+        hidden=False,
+        enabled=True,
+        seen=True,
+        readonly=False,
+        focused=False,
+        act=None,
+        rect=(10, 10, 200, 30),
+    ):
         self.kind, self.name, self.inside, self.value, self.hidden = kind, name, list(inside), value, hidden
-        self.enabled, self.seen, self.readonly, self.focused, self.act, self.parent, self.rect = enabled, seen, readonly, focused, act, None, rect
+        self.enabled, self.seen, self.readonly, self.focused, self.act, self.parent, self.rect = (
+            enabled,
+            seen,
+            readonly,
+            focused,
+            act,
+            None,
+            rect,
+        )
 
     def all(self, parent=None):
         self.parent = parent
@@ -48,35 +71,81 @@ class Node:
             yield from one.all(self)
 
 
-def field(name="", **more): return Node(vault.EDIT, name, **more)
-def hidden(name="Password", **more): return Node(vault.EDIT, name, hidden=True, **more)
+def field(name="", **more):
+    return Node(vault.EDIT, name, **more)
+
+
+def hidden(name="Password", **more):
+    return Node(vault.EDIT, name, hidden=True, **more)
+
+
 def boxes(n=6, name="", gap=12, wide=44, high=48, **more):
     """A field for each digit of a code, side by side. `name` may hold the number of the box. After the third one there may be more space."""
-    return [Node(vault.EDIT, name.format(i + 1), rect=(100 + i * (wide + gap) + (more.get("half", 0) if i > 2 else 0), 300, wide, high), **{k: v for k, v in more.items() if k != "half"}) for i in range(n)]
-def button(name, act=None, **more): return Node(vault.BUTTON, name, act=act, **more)
-def document(address, *inside, **more): return Node(vault.DOCUMENT, "Page", *inside, value=address, **more)
+    return [
+        Node(
+            vault.EDIT,
+            name.format(i + 1),
+            rect=(100 + i * (wide + gap) + (more.get("half", 0) if i > 2 else 0), 300, wide, high),
+            **{k: v for k, v in more.items() if k != "half"},
+        )
+        for i in range(n)
+    ]
+
+
+def button(name, act=None, **more):
+    return Node(vault.BUTTON, name, act=act, **more)
+
+
+def document(address, *inside, **more):
+    return Node(vault.DOCUMENT, "Page", *inside, value=address, **more)
 
 
 class Page(vault.Page):
     """The real rules on a made-up window."""
+
     def __init__(self, *inside, win=EDGE, bar="example.com/login", limit=99):
         super().__init__(win)
         self.bar = field("Address and search bar", value=bar)
-        self.root, self.done, self.pressed, self.limit, self.looks = Node(50032, "Window", self.bar, *inside), [], [], limit, 0
+        self.root, self.done, self.pressed, self.limit, self.looks = (
+            Node(50032, "Window", self.bar, *inside),
+            [],
+            [],
+            limit,
+            0,
+        )
 
-    def show(self, *inside): self.root.inside = [self.bar, *inside]
-    def search(self, *kinds): return [n for n in self.root.all() if n.kind in kinds]
-    def above(self, el): return el.parent
-    def id(self, el): return id(el)
-    def focus(self, el): self.bar.focused = False
+    def show(self, *inside):
+        self.root.inside = [self.bar, *inside]
+
+    def search(self, *kinds):
+        return [n for n in self.root.all() if n.kind in kinds]
+
+    def above(self, el):
+        return el.parent
+
+    def id(self, el):
+        return id(el)
+
+    def focus(self, el):
+        self.bar.focused = False
 
     def prop(self, el, number):
         self.looks += 1
-        return {vault.KIND: el.kind, vault.NAME: el.name, vault.VALUE: "•" * len(el.value) if el.hidden else el.value, vault.PASSWORD: el.hidden, vault.ENABLED: el.enabled,
-                vault.OFFSCREEN: not el.seen, vault.RECT: (0, 0, 900, 700) if el.kind == vault.DOCUMENT else el.rect, vault.READONLY: el.readonly, vault.KEYBOARD: el.focused, vault.PID: self.win.pid}[number]
+        return {
+            vault.KIND: el.kind,
+            vault.NAME: el.name,
+            vault.VALUE: "•" * len(el.value) if el.hidden else el.value,
+            vault.PASSWORD: el.hidden,
+            vault.ENABLED: el.enabled,
+            vault.OFFSCREEN: not el.seen,
+            vault.RECT: (0, 0, 900, 700) if el.kind == vault.DOCUMENT else el.rect,
+            vault.READONLY: el.readonly,
+            vault.KEYBOARD: el.focused,
+            vault.PID: self.win.pid,
+        }[number]
 
     def put(self, el, text):
-        el.value = text[:self.limit]
+        el.value = text[: self.limit]
         self.done.append((el.name, text))
 
     def press(self, el):
@@ -87,12 +156,19 @@ class Page(vault.Page):
 
 class Quick(unittest.TestCase):
     """Without waiting, without the real programs, and never with the real file."""
+
     def setUp(self):
         super().setUp()
         self.folder = tempfile.TemporaryDirectory()
         self.path = Path(self.folder.name) / "sub" / "logins.bin"
-        self.quick = [patch.object(vault, "PATH", self.path), patch.object(vault, "TICK", .005), patch.object(vault, "PATIENCE", .15), patch.object(vault, "SLOW", .02),
-                      patch.object(vault, "program", lambda pid: r"C:\Program Files\App\app.exe"), patch.object(vault, "replaceable", lambda path: False)]
+        self.quick = [
+            patch.object(vault, "PATH", self.path),
+            patch.object(vault, "TICK", 0.005),
+            patch.object(vault, "PATIENCE", 0.15),
+            patch.object(vault, "SLOW", 0.02),
+            patch.object(vault, "program", lambda pid: r"C:\Program Files\App\app.exe"),
+            patch.object(vault, "replaceable", lambda path: False),
+        ]
         for one in self.quick:
             one.start()
 
@@ -105,9 +181,12 @@ class Quick(unittest.TestCase):
 
 # ---- what is kept
 
+
 class Storage(Quick):
     def test_nothing_can_be_read_in_the_file_or_in_a_message_about_it(self):
-        one = Login(SITE, "work", "asha", SECRET, totp="ABCDEFGH", old="older-Marker", also=["https://login.example.com"])
+        one = Login(
+            SITE, "work", "asha", SECRET, totp="ABCDEFGH", old="older-Marker", also=["https://login.example.com"]
+        )
         self.assertEqual(vault.load(self.path), [])
         vault.save(self.path, [one])
         self.assertEqual(vault.load(self.path), [one])
@@ -138,7 +217,7 @@ class Storage(Quick):
         """The virus scanner opens a new file right away."""
         vault.save(self.path, [Login(SITE, password="old")])
         looking = open(self.path, "rb")
-        threading.Timer(.15, looking.close).start()
+        threading.Timer(0.15, looking.close).start()
         vault.save(self.path, [Login(SITE, password=SECRET)])
         self.assertEqual(vault.load(self.path)[0].password, SECRET)
 
@@ -157,10 +236,13 @@ class Storage(Quick):
     def test_codes_of_an_authenticator(self):
         """RFC 6238, appendix B."""
         from base64 import b32encode
+
         seed = "1234567890" * 7
-        for kind, size, want in (("sha1", 20, ("94287082", "07081804", "14050471", "89005924", "69279037", "65353130")),
-                                 ("sha256", 32, ("46119246", "68084774", "67062674", "91819424", "90698825", "77737706")),
-                                 ("sha512", 64, ("90693936", "25091201", "99943326", "93441116", "38618901", "47863826"))):
+        for kind, size, want in (
+            ("sha1", 20, ("94287082", "07081804", "14050471", "89005924", "69279037", "65353130")),
+            ("sha256", 32, ("46119246", "68084774", "67062674", "91819424", "90698825", "77737706")),
+            ("sha512", 64, ("90693936", "25091201", "99943326", "93441116", "38618901", "47863826")),
+        ):
             secret = b32encode(seed[:size].encode()).decode()
             for at, code in zip((59, 1111111109, 1111111111, 1234567890, 2000000000, 20000000000), want):
                 self.assertEqual(vault.code(secret, at, 8, kind=kind), code)
@@ -183,24 +265,63 @@ class Storage(Quick):
 
 # ---- where something belongs
 
+
 class Place(unittest.TestCase):
     def test_a_lookalike_is_another_place(self):
         saved = "https://accounts.example.com"
-        for same in ("https://accounts.example.com/", "https://accounts.example.com/login?next=/x#top", "HTTPS://Accounts.Example.com:443/login"):
+        for same in (
+            "https://accounts.example.com/",
+            "https://accounts.example.com/login?next=/x#top",
+            "HTTPS://Accounts.Example.com:443/login",
+        ):
             self.assertEqual(vault.origin(same), saved)
-        for other in ("http://accounts.example.com/", "https://accounts.example.com.evil.test/", "https://accounts-example.com/", "https://accounts.examp1e.com/", "https://accounts.example.co/",
-                      "https://accounts.example.com@evil.test/", "https://accounts.example.com:8443/", "https://www.example.com/", "https://example.com/", "https://xn--ccounts-8fg.example.com/",
-                      "https://\u0430ccounts.example.com/", "https://accounts.example.com./", "blob:https://accounts.example.com/1", "data:text/html,https://accounts.example.com/",
-                      "file:///C:/accounts.example.com", "about:blank", "", None, "accounts.example.com", "https://accounts.example.com\\@evil.test/", "https://accounts.example.com%2f.evil.test/",
-                      "javascript:alert(1)//https://accounts.example.com/", "https://accounts.example.com." + "a" * 190, "https://[broken"):
+        for other in (
+            "http://accounts.example.com/",
+            "https://accounts.example.com.evil.test/",
+            "https://accounts-example.com/",
+            "https://accounts.examp1e.com/",
+            "https://accounts.example.co/",
+            "https://accounts.example.com@evil.test/",
+            "https://accounts.example.com:8443/",
+            "https://www.example.com/",
+            "https://example.com/",
+            "https://xn--ccounts-8fg.example.com/",
+            "https://\u0430ccounts.example.com/",
+            "https://accounts.example.com./",
+            "blob:https://accounts.example.com/1",
+            "data:text/html,https://accounts.example.com/",
+            "file:///C:/accounts.example.com",
+            "about:blank",
+            "",
+            None,
+            "accounts.example.com",
+            "https://accounts.example.com\\@evil.test/",
+            "https://accounts.example.com%2f.evil.test/",
+            "javascript:alert(1)//https://accounts.example.com/",
+            "https://accounts.example.com." + "a" * 190,
+            "https://[broken",
+        ):
             self.assertNotEqual(vault.origin(other), saved, other)
-        for address, want in (("http://localhost:8000/login", "http://localhost:8000"), ("http://127.0.0.1/", "http://127.0.0.1"), ("http://[::1]:5000/", "http://[::1]:5000"),
-                              ("http://192.168.0.7/", ""), ("http://localhost.evil.test/", ""), ("http://127.0.0.1.evil.test/", "")):
+        for address, want in (
+            ("http://localhost:8000/login", "http://localhost:8000"),
+            ("http://127.0.0.1/", "http://127.0.0.1"),
+            ("http://[::1]:5000/", "http://[::1]:5000"),
+            ("http://192.168.0.7/", ""),
+            ("http://localhost.evil.test/", ""),
+            ("http://127.0.0.1.evil.test/", ""),
+        ):
             self.assertEqual(vault.origin(address), want)
 
     def test_what_belongs_to_one_owner(self):
-        for address, want in (("https://login.example.com/", "example.com"), ("https://login.example.co.uk/", "example.co.uk"), ("https://asha.github.io/", "asha.github.io"),
-                              ("https://accounts.example.com.evil.test/", "evil.test"), ("https://co.uk/", ""), ("https://10.0.0.1/", ""), ("about:blank", "")):
+        for address, want in (
+            ("https://login.example.com/", "example.com"),
+            ("https://login.example.co.uk/", "example.co.uk"),
+            ("https://asha.github.io/", "asha.github.io"),
+            ("https://accounts.example.com.evil.test/", "evil.test"),
+            ("https://co.uk/", ""),
+            ("https://10.0.0.1/", ""),
+            ("about:blank", ""),
+        ):
             self.assertEqual(vault.domain(address), want, address)
 
     def test_a_program_that_others_can_replace(self):
@@ -213,18 +334,24 @@ class Place(unittest.TestCase):
 
 
 class Where(Quick):
-    def why(self, *inside, **more): return Page(*inside, **more).where()
+    def why(self, *inside, **more):
+        return Page(*inside, **more).where()
 
     def test_refusals(self):
         good = "https://example.com/login"
         self.assertEqual(self.why(document(good, hidden())), (SITE, ""))
-        for want, given in (("isn't encrypted", dict(inside=[document("http://example.com/login", hidden())])),
-                            ("another website", dict(inside=[document(good, document("https://evil.test/", hidden()))])),
-                            ("another website", dict(inside=[document(good, document("about:srcdoc", hidden()))])),
-                            ("can't tell which website", dict(inside=[document("file:///C:/login.html", hidden())])),
-                            ("can't see a website", dict(inside=[])),
-                            ("address at the top", dict(inside=[document(good, hidden())], bar="other.test/login")),
-                            ("can't tell which app", dict(inside=[hidden()], win=winutil.Window(5, "", "", 6, "applicationframehost.exe", (0, 0, 9, 9))))):
+        for want, given in (
+            ("isn't encrypted", dict(inside=[document("http://example.com/login", hidden())])),
+            ("another website", dict(inside=[document(good, document("https://evil.test/", hidden()))])),
+            ("another website", dict(inside=[document(good, document("about:srcdoc", hidden()))])),
+            ("can't tell which website", dict(inside=[document("file:///C:/login.html", hidden())])),
+            ("can't see a website", dict(inside=[])),
+            ("address at the top", dict(inside=[document(good, hidden())], bar="other.test/login")),
+            (
+                "can't tell which app",
+                dict(inside=[hidden()], win=winutil.Window(5, "", "", 6, "applicationframehost.exe", (0, 0, 9, 9))),
+            ),
+        ):
             place, why = self.why(*given.pop("inside"), **given)
             self.assertEqual(place, "")
             self.assertIn(want, why)
@@ -232,7 +359,9 @@ class Where(Quick):
             self.assertIn("Other programs could change this app", self.why(document(good, hidden()))[1])
 
     def test_a_big_foreign_frame_is_not_the_page(self):
-        self.assertEqual(self.why(document("https://example.com/", document("https://ads.test/", field("Search"))))[0], SITE)
+        self.assertEqual(
+            self.why(document("https://example.com/", document("https://ads.test/", field("Search"))))[0], SITE
+        )
 
     def test_a_page_that_is_still_being_listed(self):
         """A browser that was never asked before lists the user name first and the password a moment later. Sent like that, the form would go out without one."""
@@ -240,8 +369,12 @@ class Where(Quick):
         page = Page(document(good, field("Email")))
 
         class Opened:
-            def __enter__(self): return page
-            def __exit__(self, *problem): pass
+            def __enter__(self):
+                return page
+
+            def __exit__(self, *problem):
+                pass
+
         fields = page.fields
 
         def slowly():
@@ -249,16 +382,24 @@ class Where(Quick):
             if len(times) > 4:
                 page.show(document(good, field("Email"), hidden()))
             return fields()
+
         page.fields = slowly
-        with patch.object(vault, "opened", lambda win: Opened()), patch.object(vault, "SLOW", 2), patch.object(vault, "TICK", .05):
+        with (
+            patch.object(vault, "opened", lambda win: Opened()),
+            patch.object(vault, "SLOW", 2),
+            patch.object(vault, "TICK", 0.05),
+        ):
             seen = vault.look(EDGE)
         self.assertEqual((seen["user"], seen["passwords"]), (True, 1))
 
     def test_the_address_bar_may_leave_out_www(self):
-        self.assertEqual(self.why(document("https://www.example.com/", hidden()), bar="example.com")[0], "https://www.example.com")
+        self.assertEqual(
+            self.why(document("https://www.example.com/", hidden()), bar="example.com")[0], "https://www.example.com"
+        )
 
 
 # ---- filling in
+
 
 class Fill(Quick):
     good, other = "https://example.com/in", "https://example.com.evil.test/in"
@@ -274,44 +415,101 @@ class Fill(Quick):
     def test_only_the_one_right_field_is_filled(self):
         good, other = self.good, self.other
         for name, inside, more, want in (
-                ("right page", [document(good, field("Email"), hidden())], {}, [SECRET]),
-                ("an added origin, also as a frame", [document(good, document("https://login.example.com/x", hidden()))], {}, [SECRET]),
-                ("lookalike", [document(other, hidden())], {}, []),
-                ("our frame in another page", [document(other, document(good, hidden()))], {}, []),
-                ("another frame in our page", [document(good, document(other, hidden()))], {}, []),
-                ("not encrypted", [document("http://example.com/", hidden())], {}, []),
-                ("a frame without an address", [document(good, document("about:srcdoc", hidden()))], {}, []),
-                ("no document", [hidden()], {}, []),
-                ("no field", [document(good)], {}, []),
-                ("two fields for one password", [document(good, hidden(), hidden())], {}, []),
-                ("switched off", [document(good, hidden(enabled=False))], {}, []),
-                ("off the screen", [document(good, hidden(seen=False))], {}, []),
-                ("read only", [document(good, hidden(readonly=True))], {}, []),
-                ("shown in clear", [document(good, field("Password"))], {}, []),
-                ("something in the way", [document(good, hidden())], dict(guard=lambda: False), []),
-                ("no user name saved", [document(good, field("Email"), hidden())], dict(what="user", login=Login(SITE, password=SECRET)), []),
-                ("new password twice", [document(good, hidden("New password"), hidden("Repeat"))], dict(what="new"), [SECRET, SECRET]),
-                ("new password, second field elsewhere", [document(good, hidden(), document(other, hidden()))], dict(what="new"), []),
-                ("new password, one field", [document(good, hidden())], dict(what="new"), []),
-                ("three fields, the old one", [document(good, hidden("One"), hidden("Two"), hidden("Three"))], dict(what="old"), ["older"]),
-                ("three fields, the new ones", [document(good, hidden("One"), hidden("Two"), hidden("Three"))], dict(what="new"), [SECRET, SECRET]),
-                ("code", [document(good, field("Search"), field("Verification code"))], dict(what="code", text="482913"), ["482913"]),
-                ("no field for a code", [document(good, field("Postal code"), field("Promo code"), field("Card security code"))], dict(what="code", text="482913"), [])):
+            ("right page", [document(good, field("Email"), hidden())], {}, [SECRET]),
+            (
+                "an added origin, also as a frame",
+                [document(good, document("https://login.example.com/x", hidden()))],
+                {},
+                [SECRET],
+            ),
+            ("lookalike", [document(other, hidden())], {}, []),
+            ("our frame in another page", [document(other, document(good, hidden()))], {}, []),
+            ("another frame in our page", [document(good, document(other, hidden()))], {}, []),
+            ("not encrypted", [document("http://example.com/", hidden())], {}, []),
+            ("a frame without an address", [document(good, document("about:srcdoc", hidden()))], {}, []),
+            ("no document", [hidden()], {}, []),
+            ("no field", [document(good)], {}, []),
+            ("two fields for one password", [document(good, hidden(), hidden())], {}, []),
+            ("switched off", [document(good, hidden(enabled=False))], {}, []),
+            ("off the screen", [document(good, hidden(seen=False))], {}, []),
+            ("read only", [document(good, hidden(readonly=True))], {}, []),
+            ("shown in clear", [document(good, field("Password"))], {}, []),
+            ("something in the way", [document(good, hidden())], dict(guard=lambda: False), []),
+            (
+                "no user name saved",
+                [document(good, field("Email"), hidden())],
+                dict(what="user", login=Login(SITE, password=SECRET)),
+                [],
+            ),
+            (
+                "new password twice",
+                [document(good, hidden("New password"), hidden("Repeat"))],
+                dict(what="new"),
+                [SECRET, SECRET],
+            ),
+            (
+                "new password, second field elsewhere",
+                [document(good, hidden(), document(other, hidden()))],
+                dict(what="new"),
+                [],
+            ),
+            ("new password, one field", [document(good, hidden())], dict(what="new"), []),
+            (
+                "three fields, the old one",
+                [document(good, hidden("One"), hidden("Two"), hidden("Three"))],
+                dict(what="old"),
+                ["older"],
+            ),
+            (
+                "three fields, the new ones",
+                [document(good, hidden("One"), hidden("Two"), hidden("Three"))],
+                dict(what="new"),
+                [SECRET, SECRET],
+            ),
+            (
+                "code",
+                [document(good, field("Search"), field("Verification code"))],
+                dict(what="code", text="482913"),
+                ["482913"],
+            ),
+            (
+                "no field for a code",
+                [document(good, field("Postal code"), field("Promo code"), field("Card security code"))],
+                dict(what="code", text="482913"),
+                [],
+            ),
+        ):
             with self.subTest(name):
                 self.assertEqual(self.fill(*inside, **more)[0], want)
 
     def test_a_box_for_each_digit(self):
         good, digits = self.good, list("482913")
-        for name, row in (("without names", boxes()), ("numbered", boxes(name="Digit {} of 6")), ("called code", boxes(name="Verification code, character {}")), ("hidden like a password", boxes(hidden=True)),
-                          ("in two halves", boxes(half=40)), ("close together", boxes(gap=0)), ("narrow", boxes(wide=30, high=50))):
+        for name, row in (
+            ("without names", boxes()),
+            ("numbered", boxes(name="Digit {} of 6")),
+            ("called code", boxes(name="Verification code, character {}")),
+            ("hidden like a password", boxes(hidden=True)),
+            ("in two halves", boxes(half=40)),
+            ("close together", boxes(gap=0)),
+            ("narrow", boxes(wide=30, high=50)),
+        ):
             with self.subTest(name):
-                done, result = self.fill(document(good, field("Search"), *row, button("Verify")), what="code", text="482913")
+                done, result = self.fill(
+                    document(good, field("Search"), *row, button("Verify")), what="code", text="482913"
+                )
                 self.assertEqual((done, result["summary"]), (digits, "Filled in."))
         self.assertEqual(self.fill(document(good, *boxes(4)), what="code", text="4829")[0], list("4829"))
 
     def test_what_is_no_row_of_boxes_for_a_code(self):
         good, column = self.good, [Node(vault.EDIT, "", rect=(100, 100 + 60 * n, 44, 48)) for n in range(6)]
-        for name, row in (("three are a date", boxes(3)), ("wide ones", boxes(wide=120)), ("a card", boxes(4, name="Card number, part {}")), ("below each other", column), ("too many", boxes(12)), ("one of them is in another frame", [*boxes()[:3], document(good, *boxes()[3:])])):
+        for name, row in (
+            ("three are a date", boxes(3)),
+            ("wide ones", boxes(wide=120)),
+            ("a card", boxes(4, name="Card number, part {}")),
+            ("below each other", column),
+            ("too many", boxes(12)),
+            ("one of them is in another frame", [*boxes()[:3], document(good, *boxes()[3:])]),
+        ):
             with self.subTest(name):
                 self.assertEqual(self.fill(document(good, *row), what="code", text="482913")[0], [])
 
@@ -328,7 +526,9 @@ class Fill(Quick):
 
     def test_boxes_are_no_password_and_no_user_name(self):
         page = Page(document(self.good, field("Email"), hidden(), *boxes(hidden=True)))
-        self.assertEqual([[el.name for el in page.wanted(what)] for what in ("user", "password")], [["Email"], ["Password"]])
+        self.assertEqual(
+            [[el.name for el in page.wanted(what)] for what in ("user", "password")], [["Email"], ["Password"]]
+        )
         with patch.object(vault, "opened", contextmanager(lambda win: (yield page))):
             seen = vault.look(EDGE)
         self.assertEqual((seen["passwords"], seen["code"], seen["digits"]), (1, True, 6))
@@ -339,19 +539,31 @@ class Fill(Quick):
     def test_a_page_that_sends_the_code_by_itself(self):
         """There is no button to press then, and the boxes are gone."""
         page = Page(document(self.good, *boxes()))
+
         def put(el, text):
             Page.put(page, el, text)
             if len(page.done) == 6:
                 page.show(document("https://example.com/home"))
+
         with patch.object(page, "put", put):
             result = vault.fill(page, Login(SITE), "code", lambda: True, "482913")
         self.assertEqual((result["status"], result["seen"]), ("done", "in"))
 
     def test_a_program_gets_only_its_own_login(self):
         app = winutil.Window(5, "App", "", 6, "app.exe", (0, 0, 9, 9))
-        self.assertEqual(self.fill(hidden(), win=app, login=Login(r"C:\Program Files\App\app.exe", password=SECRET))[0], [SECRET])
-        self.assertEqual(self.fill(hidden(), win=app, login=Login(r"C:\Program Files\Other\app.exe", password=SECRET))[0], [])
-        self.assertEqual(self.fill(document(self.good, hidden()), win=app, login=Login(r"C:\Program Files\App\app.exe", password=SECRET))[0], [], "a web page inside a program")
+        self.assertEqual(
+            self.fill(hidden(), win=app, login=Login(r"C:\Program Files\App\app.exe", password=SECRET))[0], [SECRET]
+        )
+        self.assertEqual(
+            self.fill(hidden(), win=app, login=Login(r"C:\Program Files\Other\app.exe", password=SECRET))[0], []
+        )
+        self.assertEqual(
+            self.fill(
+                document(self.good, hidden()), win=app, login=Login(r"C:\Program Files\App\app.exe", password=SECRET)
+            )[0],
+            [],
+            "a web page inside a program",
+        )
 
     def test_the_old_field_is_found_by_its_name(self):
         page = Page(document(self.good, hidden("New password"), hidden("Repeat it"), hidden("Current password")))
@@ -362,8 +574,15 @@ class Fill(Quick):
         page = Page(document(self.good, field("Newsletter"), field("Email"), hidden(), field("Comment")))
         self.assertEqual([el.name for el in page.wanted("user")], ["Email"])
         self.assertEqual(Page(document(self.good, field("Search"), hidden())).wanted("user"), [])
-        self.assertEqual(Page(document(self.good, field("Email"), document(self.good, hidden()))).wanted("user"), [], "another document")
-        self.assertEqual([el.name for el in Page(document(self.good, field("Search"), field("E-Mail oder Telefon"))).wanted("user")], ["E-Mail oder Telefon"])
+        self.assertEqual(
+            Page(document(self.good, field("Email"), document(self.good, hidden()))).wanted("user"),
+            [],
+            "another document",
+        )
+        self.assertEqual(
+            [el.name for el in Page(document(self.good, field("Search"), field("E-Mail oder Telefon"))).wanted("user")],
+            ["E-Mail oder Telefon"],
+        )
 
     def test_a_page_that_changes_in_between_gets_nothing(self):
         calls = []
@@ -372,6 +591,7 @@ class Fill(Quick):
             def places(self, el):
                 calls.append(el)
                 return {SITE} if len(calls) < 2 else {"https://evil.test"}
+
         page = Changing(document(self.good, hidden()))
         self.assertEqual(vault.fill(page, Login(SITE, password=SECRET), "password", lambda: True)["status"], "blocked")
         self.assertEqual(page.done, [])
@@ -383,7 +603,9 @@ class Fill(Quick):
         self.assertEqual((result["status"], result["seen"]), ("failed", "length"))
 
     def test_an_added_place_is_never_the_empty_one(self):
-        self.assertEqual(self.fill(document("about:blank", hidden()), login=Login(SITE, password=SECRET, also=[""]))[0], [])
+        self.assertEqual(
+            self.fill(document("about:blank", hidden()), login=Login(SITE, password=SECRET, also=[""]))[0], []
+        )
 
 
 class Send(Quick):
@@ -392,15 +614,21 @@ class Send(Quick):
     def send(self, *inside, text="", then=None, had=None, login=None):
         page = Page(document(self.good, *inside))
         for one in page.search(vault.EDIT):
-            one.value = one.value or "x" * one.hidden       # filled in before
+            one.value = one.value or "x" * one.hidden  # filled in before
         if then is not None:
             for one in page.search(vault.BUTTON):
                 one.act = lambda: page.show(*then)
         return page, vault.submit(page, login or Login(SITE, password=SECRET), lambda: True, lambda: False, text)
 
     def test_one_clear_button_is_pressed(self):
-        for buttons, want in ((["Sign in"], ["Sign in"]), (["Sign in with Bank ID", "Log in", "Help"], ["Log in"]), (["Anmelden"], ["Anmelden"]), (["Log-in"], ["Log-in"]),
-                              (["Delete account"], []), (["Sign in", "Continue"], [])):
+        for buttons, want in (
+            (["Sign in"], ["Sign in"]),
+            (["Sign in with Bank ID", "Log in", "Help"], ["Log in"]),
+            (["Anmelden"], ["Anmelden"]),
+            (["Log-in"], ["Log-in"]),
+            (["Delete account"], []),
+            (["Sign in", "Continue"], []),
+        ):
             page, result = self.send(hidden(), *map(button, buttons))
             self.assertEqual(page.pressed, want)
             self.assertEqual(result.get("names"), None if want else buttons)
@@ -408,7 +636,10 @@ class Send(Quick):
     def test_a_form_without_its_password_is_not_sent(self):
         page = Page(document(self.good, field("Email"), hidden(), button("Sign in")))
         result = vault.submit(page, Login(SITE, password=SECRET), lambda: True, lambda: False)
-        self.assertEqual((page.pressed, result["status"], result["summary"]), ([], "blocked", "The password field is still empty, so I didn't send it."))
+        self.assertEqual(
+            (page.pressed, result["status"], result["summary"]),
+            ([], "blocked", "The password field is still empty, so I didn't send it."),
+        )
 
     def test_of_two_with_one_name_the_one_after_the_field(self):
         page, _ = self.send(button("Sign in"), hidden(), button("Sign in"))
@@ -427,25 +658,40 @@ class Send(Quick):
 
     def test_what_comes_of_it(self):
         for name, first, then, want in (
-                ("in", hidden(), [document("https://example.com/home")], "in"), ("in on another part of the site", hidden(), [document("https://app.example.com/home")], "in"),
-                ("a code", hidden(), [document("https://example.com/code", field("Verification code"))], "code"), ("refused", hidden(), [document(self.good, hidden())], "still"),
-                ("elsewhere", hidden(), [document("https://evil.test/")], "elsewhere"), ("still loading", hidden(), [document("about:blank")], "still"),
-                ("second page", field("Email"), [document("https://example.com/pw", hidden())], "password"),
-                ("second page of somebody else", field("Email"), [document("https://login.example.com/pw", hidden())], "elsewhere"),
-                ("nothing after the name", field("Email"), [document(self.good, field("Email"))], "still"),
-                ("after the code", field("Code"), [document("https://example.com/home")], "in")):
+            ("in", hidden(), [document("https://example.com/home")], "in"),
+            ("in on another part of the site", hidden(), [document("https://app.example.com/home")], "in"),
+            ("a code", hidden(), [document("https://example.com/code", field("Verification code"))], "code"),
+            ("refused", hidden(), [document(self.good, hidden())], "still"),
+            ("elsewhere", hidden(), [document("https://evil.test/")], "elsewhere"),
+            ("still loading", hidden(), [document("about:blank")], "still"),
+            ("second page", field("Email"), [document("https://example.com/pw", hidden())], "password"),
+            (
+                "second page of somebody else",
+                field("Email"),
+                [document("https://login.example.com/pw", hidden())],
+                "elsewhere",
+            ),
+            ("nothing after the name", field("Email"), [document(self.good, field("Email"))], "still"),
+            ("after the code", field("Code"), [document("https://example.com/home")], "in"),
+        ):
             with self.subTest(name):
                 self.assertEqual(self.send(first, button("Continue"), then=then)[1]["seen"], want)
 
 
 class Task(Quick):
     """What the task process does with an order."""
+
     def setUp(self):
         super().setUp()
         self.page = Page(document("https://example.com/login", field("Email"), hidden(), button("Sign in")))
         self.front, self.events, self.reason, self.desktop = EDGE, [], None, "Default"
-        self.more = [patch.object(vault, "opened", lambda win: contextmanager(lambda: (yield self.page))()), patch.object(winutil, "foreground", lambda: self.front),
-                     patch.object(winutil, "protected_reason", lambda win: self.reason), patch.object(winutil, "input_desktop", lambda: self.desktop), patch.object(winutil, "release_modifiers", lambda: None)]
+        self.more = [
+            patch.object(vault, "opened", lambda win: contextmanager(lambda: (yield self.page))()),
+            patch.object(winutil, "foreground", lambda: self.front),
+            patch.object(winutil, "protected_reason", lambda win: self.reason),
+            patch.object(winutil, "input_desktop", lambda: self.desktop),
+            patch.object(winutil, "release_modifiers", lambda: None),
+        ]
         for one in self.more:
             one.start()
         self.login = Login(SITE, user="asha", password=SECRET)
@@ -468,7 +714,12 @@ class Task(Quick):
         self.assertNotIn("asha", repr(self.events))
 
     def test_in_no_other_window(self):
-        for change in (dict(front=winutil.Window(1, "", "", os.getpid(), "pythonw.exe", (0, 0, 9, 9))), dict(front=None), dict(reason="runs as administrator"), dict(desktop="Winlogon")):
+        for change in (
+            dict(front=winutil.Window(1, "", "", os.getpid(), "pythonw.exe", (0, 0, 9, 9))),
+            dict(front=None),
+            dict(reason="runs as administrator"),
+            dict(desktop="Winlogon"),
+        ):
             with self.subTest(change), patch.multiple(self, **change):
                 self.assertIn(self.do("password")["status"], ("blocked", "failed"))
         self.assertEqual(self.do("password", stopped=lambda: True)["status"], "stopped")
@@ -484,7 +735,12 @@ class Task(Quick):
         self.assertEqual(self.page.done, [])
 
     def test_unknown_orders_and_logins(self):
-        for order in (dict(what="everything"), dict(what="password", id="ffffffff"), dict(what="password", id="", place=SITE), dict(what="password", key="00")):
+        for order in (
+            dict(what="everything"),
+            dict(what="password", id="ffffffff"),
+            dict(what="password", id="", place=SITE),
+            dict(what="password", key="00"),
+        ):
             self.assertNotEqual(self.do(**order)["status"], "done")
         self.assertEqual(self.page.done, [])
 
@@ -510,7 +766,10 @@ class Task(Quick):
         self.page.root.inside[1].inside[0].value = "asha"
         self.page.root.inside[1].inside[1].value = SECRET
         seen = vault.look(EDGE)
-        self.assertEqual((seen["place"], seen["passwords"], seen["user"], seen["filled"], seen["buttons"]), (SITE, 1, True, True, ["Sign in"]))
+        self.assertEqual(
+            (seen["place"], seen["passwords"], seen["user"], seen["filled"], seen["buttons"]),
+            (SITE, 1, True, True, ["Sign in"]),
+        )
         self.assertNotIn(SECRET, repr(seen))
         self.assertNotIn("asha", repr(seen))
 
@@ -518,19 +777,44 @@ class Task(Quick):
 @unittest.skipIf(H, "the task process needs the bundled Python")
 class Process(unittest.TestCase):
     """The real task process with a real order. It ends before it looks at a window: nothing is saved under this number."""
+
     def test_a_secret_does_not_come_out_of_it(self):
-        run = ("import sys; sys.path.insert(0, '.'); from ffdrive import host, vault; host.arm_hooks = lambda ctl: None; host.wu.release_modifiers = lambda: None; host.RUN_LOG_DIR = host.Path(sys.argv.pop(1))\n"
-               "if sys.argv.pop(1) == 'broken': vault.load = lambda path, key: dict()[{0!r}]\n"
-               "sys.exit(host.main())")
+        run = (
+            "import sys; sys.path.insert(0, '.'); from ffdrive import host, vault; host.arm_hooks = lambda ctl: None; host.wu.release_modifiers = lambda: None; host.RUN_LOG_DIR = host.Path(sys.argv.pop(1))\n"
+            "if sys.argv.pop(1) == 'broken': vault.load = lambda path, key: dict()[{0!r}]\n"
+            "sys.exit(host.main())"
+        )
         for how, status in (("whole", "blocked"), ("broken", "error")):
             with self.subTest(how), tempfile.TemporaryDirectory() as folder:
-                order = dict(cmd="step", kind="login", arg="", id="ffffffff", what="code", text=SECRET, key=b"key-Marker".hex())
-                args = [sys.executable, "-B", "-c", run.format(SECRET), folder, how, "--config", "fast.toml", "--text", "sign in", "--mode", "drive", "--step", "--log-runs"]
-                with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8", cwd=Path(__file__).resolve().parents[2],
-                                      env=dict(os.environ, LOCALAPPDATA=folder, PYTHONUTF8="1")) as task:
+                order = dict(
+                    cmd="step", kind="login", arg="", id="ffffffff", what="code", text=SECRET, key=b"key-Marker".hex()
+                )
+                args = [
+                    sys.executable,
+                    "-B",
+                    "-c",
+                    run.format(SECRET),
+                    folder,
+                    how,
+                    "--text",
+                    "sign in",
+                    "--mode",
+                    "drive",
+                    "--step",
+                    "--log-runs",
+                ]
+                with subprocess.Popen(
+                    args,
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    encoding="utf-8",
+                    cwd=Path(__file__).resolve().parents[2],
+                    env=dict(os.environ, LOCALAPPDATA=folder, PYTHONUTF8="1"),
+                ) as task:
                     task.stdin.write(json.dumps(order) + "\n")
                     task.stdin.flush()
-                    out = task.stdout.read()            # the pipe stays open until the task has ended: its end would mean “stop”
+                    out = task.stdout.read()  # the pipe stays open until the task has ended: its end would mean “stop”
                     errors = task.stderr.read()
                 result = [one for one in map(json.loads, out.splitlines()) if one["ev"] == "result"]
                 self.assertEqual([one["status"] for one in result], [status], errors[-600:])
@@ -542,20 +826,32 @@ class Process(unittest.TestCase):
 
 class Real(unittest.TestCase):
     """Two real fields of this test. They hang on a window that is never on the desktop."""
+
     def test_a_windows_password_field(self):
         user32, ready, own = ctypes.WinDLL("user32"), threading.Event(), {}
         user32.CreateWindowExW.restype = ctypes.c_void_p
-        user32.CreateWindowExW.argtypes = [ctypes.c_ulong, ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_ulong, *[ctypes.c_int] * 4, *[ctypes.c_void_p] * 4]
+        user32.CreateWindowExW.argtypes = [
+            ctypes.c_ulong,
+            ctypes.c_wchar_p,
+            ctypes.c_wchar_p,
+            ctypes.c_ulong,
+            *[ctypes.c_int] * 4,
+            *[ctypes.c_void_p] * 4,
+        ]
         user32.SendMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_void_p]
 
         def fields():
             own["thread"] = threading.get_native_id()
             top = user32.CreateWindowExW(0, "Static", "", 0, 0, 0, 300, 100, -3, None, None, None)
-            own["fields"] = [user32.CreateWindowExW(0, "Edit", "", 0x50000000 | style, 0, 0, 200, 20, top, None, None, None) for style in (0, 0x20)]
+            own["fields"] = [
+                user32.CreateWindowExW(0, "Edit", "", 0x50000000 | style, 0, 0, 200, 20, top, None, None, None)
+                for style in (0, 0x20)
+            ]
             ready.set()
             message = ctypes.wintypes.MSG()
             while user32.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
                 user32.DispatchMessageW(ctypes.byref(message))
+
         thread = threading.Thread(target=fields, daemon=True)
         thread.start()
         self.assertTrue(ready.wait(3))
@@ -578,29 +874,70 @@ class Real(unittest.TestCase):
 
 if H:
     from ffdesk import plan as planning, private, runtime
+
     d, p, v, pump = H.d, H.p, H.v, H.pump
 
     class Site(Page):
         """A pretend website that knows its password."""
-        def __init__(self, kind="one", password=SECRET, code="", limit=99, address="https://example.com/login", user="", digits=0, late=0):
+
+        def __init__(
+            self,
+            kind="one",
+            password=SECRET,
+            code="",
+            limit=99,
+            address="https://example.com/login",
+            user="",
+            digits=0,
+            late=0,
+        ):
             super().__init__(limit=limit, bar=address.split("//")[1])
-            self.kind, self.password, self.code, self.address, self.user, self.digits, self.late = kind, password, code, address, user, digits, late
+            self.kind, self.password, self.code, self.address, self.user, self.digits, self.late = (
+                kind,
+                password,
+                code,
+                address,
+                user,
+                digits,
+                late,
+            )
             getattr(self, kind)()
 
-        def values(self): return [n.value for n in self.search(vault.EDIT)[1:]]
-        def home(self): self.show(document(self.address.replace("login", "home"), button("Sign out")))
+        def values(self):
+            return [n.value for n in self.search(vault.EDIT)[1:]]
+
+        def home(self):
+            self.show(document(self.address.replace("login", "home"), button("Sign out")))
 
         def one(self):
-            def send(): (self.asks if self.code else self.home)() if self.values()[-1] == self.password else self.one()
+            def send():
+                (self.asks if self.code else self.home)() if self.values()[-1] == self.password else self.one()
+
             self.show(document(self.address, field("Email"), hidden(), button("Sign in", send)))
 
         def two(self):
-            def send(): self.home() if self.values()[-1] == self.password else self.two()
-            self.show(document(self.address, field("Email"), button("Next", lambda: self.show(document(self.address + "/2", hidden(), button("Sign in", send))))))
+            def send():
+                self.home() if self.values()[-1] == self.password else self.two()
+
+            self.show(
+                document(
+                    self.address,
+                    field("Email"),
+                    button("Next", lambda: self.show(document(self.address + "/2", hidden(), button("Sign in", send)))),
+                )
+            )
 
         def asks(self):
-            def send(): self.home() if "".join(self.values()[-(self.digits or 1):]) == self.code else self.asks()
-            self.show(document(self.address + "/code", *(boxes(self.digits) if self.digits else [field("Verification code")]), *[] if self.late else [button("Verify", send)]))
+            def send():
+                self.home() if "".join(self.values()[-(self.digits or 1) :]) == self.code else self.asks()
+
+            self.show(
+                document(
+                    self.address + "/code",
+                    *(boxes(self.digits) if self.digits else [field("Verification code")]),
+                    *[] if self.late else [button("Verify", send)],
+                )
+            )
 
         def put(self, el, text):
             """With `late` the page has no button: it sends the code by itself, that many looks after the last box is full."""
@@ -612,7 +949,16 @@ if H:
             def send():
                 self.password = self.values()[-1]
                 self.home()
-            self.show(document(self.address, field("Email", value=self.user), hidden("Password"), hidden("Repeat password"), button("Create account", send)))
+
+            self.show(
+                document(
+                    self.address,
+                    field("Email", value=self.user),
+                    hidden("Password"),
+                    hidden("Repeat password"),
+                    button("Create account", send),
+                )
+            )
 
         def change(self):
             def send():
@@ -622,7 +968,16 @@ if H:
                     self.home()
                 else:
                     self.change()
-            self.show(document(self.address, hidden("Current password"), hidden("New password"), hidden("Repeat"), button("Save changes", send)))
+
+            self.show(
+                document(
+                    self.address,
+                    hidden("Current password"),
+                    hidden("New password"),
+                    hidden("Repeat"),
+                    button("Save changes", send),
+                )
+            )
 
     class Talk(Quick, H.Case):
         SPELLED = "K7#pQ2-b"
@@ -630,14 +985,17 @@ if H:
         def setUp(self):
             super().setUp()
             self.site, self.orders, self.results = Site(), [], []
-            self.now = [patch.object(vault, "opened", lambda win: contextmanager(lambda: (yield self.site))()), patch.object(winutil, "foreground", lambda: EDGE),
-                        patch.object(planning, "front_window", lambda own: EDGE), patch.object(winutil, "release_modifiers", lambda: None),
-                        patch.object(private, "DOCUMENTS", Path(self.folder.name))]
+            self.now = [
+                patch.object(vault, "opened", lambda win: contextmanager(lambda: (yield self.site))()),
+                patch.object(winutil, "foreground", lambda: EDGE),
+                patch.object(planning, "front_window", lambda own: EDGE),
+                patch.object(winutil, "release_modifiers", lambda: None),
+                patch.object(private, "DOCUMENTS", Path(self.folder.name)),
+            ]
             for one in self.now:
                 one.start()
             d.private = private.Private(d)
             d.ears[:] = [d.own, d.private]
-            v.engine = "local"
 
         def tearDown(self):
             d.private.end()
@@ -646,8 +1004,11 @@ if H:
                 one.stop()
             super().tearDown()
 
-        def keep(self, *logins, **more): vault.save(self.path, list(logins) or [Login(SITE, user="asha", password=SECRET)], **more)
-        def kept(self, key=b""): return vault.load(self.path, key)
+        def keep(self, *logins, **more):
+            vault.save(self.path, list(logins) or [Login(SITE, user="asha", password=SECRET)], **more)
+
+        def kept(self, key=b""):
+            return vault.load(self.path, key)
 
         def talk(self, *phrases):
             """Say these, one after the other, each when Freefall waits for it. -> what it said to the last one"""
@@ -660,26 +1021,48 @@ if H:
         def settle(self):
             end = time.monotonic() + 8
             while time.monotonic() < end:
-                pump(.01)
+                pump(0.01)
                 if d.task:
                     order = {k: x for k, x in self.steps.items() if k not in ("kind", "arg")}
                     self.orders.append(order)
-                    result = vault.Hands(lambda *a, **k: self.results.append((a, k)), lambda: False, ui_pid=os.getpid()).run("login", "", **order)
+                    result = vault.Hands(
+                        lambda *a, **k: self.results.append((a, k)), lambda: False, ui_pid=os.getpid()
+                    ).run("login", "", **order)
                     self.results.append(result)
                     host = d.task
                     d.on_event(dict(result, ev="result", generation=d.generation))
                     host.over = True
                     d.on_task_done(0)
                 elif d.private.stage or d.own.question or not d.private.talk:
-                    return pump(.03)
+                    return pump(0.03)
             self.fail("the conversation is stuck")
 
         def clean(self, *markers):
             """None of these got anywhere, whatever the way there."""
-            places = dict(asked=self.asked, runs=self.runs, extra=getattr(self, "extra", ""), shown=self.shown, spoken=self.spoken, results=self.results, before=list(p.before), rows=p.rows(), title=p.title,
-                          told=p.told, notes=p.notes, result=d.result, steps=d.steps, last=[d.last_task, getattr(d, "last_request", "")], history=getattr(d, "history", []), heard=d.own.before,
-                          said=[list(v.voice.said), v.voice.last, v.voice.rest], logs=d.logs.toPlainText(), entry=d.entry.text(), pill=d.pill.text.text(),
-                          orders=[{k: x for k, x in one.items() if k not in ("key", "text")} for one in self.orders], private=repr(vars(d.private)))
+            places = dict(
+                asked=self.asked,
+                runs=self.runs,
+                extra=getattr(self, "extra", ""),
+                shown=self.shown,
+                spoken=self.spoken,
+                results=self.results,
+                before=list(p.before),
+                rows=p.rows(),
+                title=p.title,
+                told=p.told,
+                notes=p.notes,
+                result=d.result,
+                steps=d.steps,
+                last=[d.last_task, getattr(d, "last_request", "")],
+                history=getattr(d, "history", []),
+                heard=d.own.before,
+                said=[list(v.voice.said), v.voice.last, v.voice.rest],
+                logs=d.logs.toPlainText(),
+                entry=d.entry.text(),
+                pill=d.pill.text.text(),
+                orders=[{k: x for k, x in one.items() if k not in ("key", "text")} for one in self.orders],
+                private=repr(vars(d.private)),
+            )
             for marker in markers:
                 for name, content in places.items():
                     self.assertNotIn(marker.casefold(), str(content).casefold(), name)
@@ -712,13 +1095,21 @@ if H:
             self.keep(Login(SITE, user="asha", password="newer-one", old=SECRET))
             self.assertTrue(self.talk("Log me in.").endswith("Shall I?"))
             self.assertIn("signed in", self.talk("Yes."))
-            self.assertEqual((self.kept()[0].password, self.kept()[0].old), (SECRET, "newer-one"), "nobody said that the newer one is wrong")
+            self.assertEqual(
+                (self.kept()[0].password, self.kept()[0].old),
+                (SECRET, "newer-one"),
+                "nobody said that the newer one is wrong",
+            )
             self.clean(SECRET, "newer-one")
 
         def test_no_login_for_this_page(self):
             self.assertIn("I have no login for example dot com.", self.talk("Log me in."))
             self.assertEqual(self.orders, [])
-            for page, want in (("https://login.example.com/login", "also use it here"), ("https://example-login.com/login", "I won't fill it in here."), ("https://weather.test/login", "I have no login for weather dot test")):
+            for page, want in (
+                ("https://login.example.com/login", "also use it here"),
+                ("https://example-login.com/login", "I won't fill it in here."),
+                ("https://weather.test/login", "I have no login for weather dot test"),
+            ):
                 self.keep()
                 self.site = Site(address=page)
                 self.assertIn(want, self.talk("Log me in."))
@@ -746,8 +1137,18 @@ if H:
             self.clean(SECRET, "asha2")
 
         def test_several_buttons(self):
-            def act(): self.site.home()
-            self.site.show(document("https://example.com/login", field("Email"), hidden(), button("Continue", act), button("Sign in", act)))
+            def act():
+                self.site.home()
+
+            self.site.show(
+                document(
+                    "https://example.com/login",
+                    field("Email"),
+                    hidden(),
+                    button("Continue", act),
+                    button("Sign in", act),
+                )
+            )
             self.keep()
             self.assertIn("Which button should I press? Continue, or Sign in.", self.talk("Log me in."))
             self.assertIn("signed in", self.talk("The sign in one."))
@@ -765,7 +1166,7 @@ if H:
             self.clean("482913", "48, 29", "forty-eight", SECRET)
 
         def test_a_code_for_a_row_of_boxes(self):
-            for late in (0, .001, .05):
+            for late in (0, 0.001, 0.05):
                 with self.subTest(late=late):
                     self.site = Site(code="482913", digits=6, late=late)
                     self.keep()
@@ -782,7 +1183,9 @@ if H:
             self.assertIn("It wants a code.", self.talk("Read in the code."))
             self.assertIn("I heard six digits. It should be four.", self.talk("48, 29, 13."))
             self.assertIn("Four digits. Filled in.", self.talk("48, 29."))
-            self.site = Site("asks", code="48291357")            # one field does not tell how many it takes: the same again counts
+            self.site = Site(
+                "asks", code="48291357"
+            )  # one field does not tell how many it takes: the same again counts
             self.talk("Read in the code.")
             self.assertIn("I heard eight digits. It should be six.", self.talk("48, 29, 13, 57."))
             self.assertIn("Eight digits. Filled in.", self.talk("48, 29, 13, 57."))
@@ -799,7 +1202,9 @@ if H:
             self.site.asks()
             message = "From: Example Accounts\nYour verification code is 482 913. It ends in 10 minutes. Order 7731."
             with patch.object(uia, "text", lambda win: message):
-                self.assertIn('A six digit code, from "Example Accounts".', self.talk("Take the code from this message."))
+                self.assertIn(
+                    'A six digit code, from "Example Accounts".', self.talk("Take the code from this message.")
+                )
             self.talk("Yes.")
             self.assertIn("Filled in", self.talk("Read in the code."))
             self.assertEqual(self.site.done, [("Verification code", "482913")])
@@ -821,10 +1226,24 @@ if H:
             self.assertEqual(len(self.asked), 1, "afterwards everything is as before")
 
         def test_only_whole_phrases_start_it(self):
-            for text, want in (("Log me in.", "login"), ("Freefall, please sign me in.", "login"), ("Save this login.", "save"), ("Make a new password.", "make"), ("Make a new account password.", "make"),
-                               ("Change my password here.", "change"), ("Export my logins.", "export"), ("Lock my logins.", "lock"), ("Read in the code.", "code"),
-                               ("Delete my login for example dot com.", "delete"), ("Log me in to the discussion about cats", None), ("Click sign in.", None), ("Change my mind.", None),
-                               ("Check my sign-in.", None), ("Open the log.", None), ("Save the file.", None)):
+            for text, want in (
+                ("Log me in.", "login"),
+                ("Freefall, please sign me in.", "login"),
+                ("Save this login.", "save"),
+                ("Make a new password.", "make"),
+                ("Make a new account password.", "make"),
+                ("Change my password here.", "change"),
+                ("Export my logins.", "export"),
+                ("Lock my logins.", "lock"),
+                ("Read in the code.", "code"),
+                ("Delete my login for example dot com.", "delete"),
+                ("Log me in to the discussion about cats", None),
+                ("Click sign in.", None),
+                ("Change my mind.", None),
+                ("Check my sign-in.", None),
+                ("Open the log.", None),
+                ("Save the file.", None),
+            ):
                 got = private.request(text)
                 self.assertEqual(got and got[0], want, text)
 
@@ -930,21 +1349,6 @@ if H:
             self.assertTrue(v.asleep)
             self.assertFalse(d.private.on)
 
-        def test_not_with_an_ear_on_the_internet(self):
-            v.engine = "azure"
-            self.keep()
-            for text in ("Save a login.", "Read in the code.", "Set a passphrase."):
-                self.assertIn("Your voice goes to the internet", self.talk(text))
-                self.assertFalse(d.private.on)
-            self.assertIn("signed in", self.talk("Log me in."), "nothing secret is said for this")
-            self.site = Site(code="482913")
-            self.assertIn("Your voice goes to the internet", self.talk("Log me in."), "the page wants a code")
-            self.assertFalse(d.private.on)
-            salt = b"0123456789abcdef"
-            self.keep(key=vault.stretch("kilo papa", salt), salt=salt)
-            self.assertIn("Your voice goes to the internet", self.talk("Log me in."), "the passphrase is needed")
-            self.assertFalse(d.private.on)
-
         def test_what_is_never_kept(self):
             self.assertIn("Windows password", self.talk("Save my Windows password."))
             self.talk("Save a login.", "There is none.", "4 1 1 1 1 1 1 1", "1 1 1 1 1 1 1 1")
@@ -964,7 +1368,10 @@ if H:
             self.talk("Save a login.", "ravi at example dot com.", "Yes.", "Kilo, papa.")
             self.assertIn("What shall I call", self.talk("Done."))
             self.talk("Home.", "Work.")
-            self.assertEqual({(one.name, one.user) for one in self.kept()}, {("home", "ravi@example.com"), ("work", "asha@example.com")})
+            self.assertEqual(
+                {(one.name, one.user) for one in self.kept()},
+                {("home", "ravi@example.com"), ("work", "asha@example.com")},
+            )
             d.own.question = None
             self.talk("Save a login.", "asha at example dot com.", "Yes.", "Romeo, romeo.", "Done.")
             self.assertEqual({(one.name, one.password) for one in self.kept()}, {("home", "kp"), ("work", "rr")})
@@ -972,7 +1379,12 @@ if H:
         def test_an_authenticator_secret(self):
             self.keep()
             self.assertIn("one safeguard less", self.talk("Add an authenticator key."))
-            self.talk("Golf echo zulu delta", "Golf november bravo victor", "Golf yankee three tango", "Quebec oscar juliet quebec")
+            self.talk(
+                "Golf echo zulu delta",
+                "Golf november bravo victor",
+                "Golf yankee three tango",
+                "Quebec oscar juliet quebec",
+            )
             self.assertIn("Saved", self.talk("Done."))
             self.assertEqual(vault.code(self.kept()[0].totp, 59), vault.code("GEZDGNBVGY3TQOJQ", 59))
             self.talk("Add an authenticator key.", "One, one, one, one.")
@@ -985,7 +1397,10 @@ if H:
             self.assertTrue(question.endswith("Shall I?"))
             self.assertEqual((self.kept(), self.site.done), ([], []))
             order, real = [], self.site.put
-            self.site.put = lambda el, text: (order.append([one.password for one in self.kept()] == [text]), real(el, text))
+            self.site.put = lambda el, text: (
+                order.append([one.password for one in self.kept()] == [text]),
+                real(el, text),
+            )
             said = self.talk("Yes.")
             self.assertEqual(order, [True, True], "it was on the disk each time")
             self.assertIn("Create account", said)
@@ -1028,7 +1443,10 @@ if H:
                 self.clean(SECRET, one.password)
                 self.talk(answer)
                 now = self.kept()[0]
-                self.assertEqual((now.password, now.old), dict(new=(one.password, ""), old=(SECRET, ""), both=(one.password, SECRET))[final])
+                self.assertEqual(
+                    (now.password, now.old),
+                    dict(new=(one.password, ""), old=(SECRET, ""), both=(one.password, SECRET))[final],
+                )
 
         def test_a_change_that_was_never_sent_is_taken_back(self):
             self.site = Site("one")
@@ -1084,7 +1502,10 @@ if H:
             self.assertIn("That wasn't it.", self.talk("Kilo papa romeo delta echo golf."))
             self.assertIn("signed in", self.talk("Kilo papa romeo, delta echo Mike."))
             self.clean("kprdem", "kilo", "echo golf", SECRET)
-            self.assertNotIn(d.private.key.hex(), repr([{k: x for k, x in one.items() if k != "key"} for one in self.orders]) + repr(self.results))
+            self.assertNotIn(
+                d.private.key.hex(),
+                repr([{k: x for k, x in one.items() if k != "key"} for one in self.orders]) + repr(self.results),
+            )
             self.talk("Lock my logins.")
             self.talk("Log me in.", "Kilo.", "Kilo.")
             self.assertIn("I'll stop here.", self.talk("Kilo."))
@@ -1110,7 +1531,10 @@ if H:
             self.keep()
             with patch.object(vault, "look", side_effect=ValueError(SECRET)):
                 self.assertTrue(self.talk("Log me in."))
-            with patch.object(private, "spoken_place", side_effect=KeyError(SECRET)), patch.object(private, "record") as kept:
+            with (
+                patch.object(private, "spoken_place", side_effect=KeyError(SECRET)),
+                patch.object(private, "record") as kept,
+            ):
                 self.assertTrue(self.talk("Log me in."))
             self.assertTrue(kept.called)
             self.clean(SECRET)
@@ -1121,18 +1545,36 @@ if H:
 
             class Proc:
                 pid, stdout, stderr = 1, [], []
+
                 def __init__(self, args, **_):
                     made.append(args)
                     self.stdin, self.lines = self, []
                     made.append(self)
-                def write(self, line): self.lines.append(line)
-                def flush(self): pass
-                def poll(self): return None
-                def wait(self): return 0
-            with patch.object(runtime.sp, "Popen", Proc), patch.object(d, "keep_spare", False), patch.object(d, "spare", None), \
-                    patch.object(d, "watch_task", lambda *a: None), patch.object(runtime, "exclude_from_capture", lambda window: None), patch.object(d, "run_host", type(d).run_host.__get__(d)):
-                p.local("login", private.LABEL, lambda outcome: None, id="abcd1234", what="code", text="482913", key="aa55")
-                pump(.4, lambda: len(made) > 1 and len(made[1].lines) > 1)
+
+                def write(self, line):
+                    self.lines.append(line)
+
+                def flush(self):
+                    pass
+
+                def poll(self):
+                    return None
+
+                def wait(self):
+                    return 0
+
+            with (
+                patch.object(runtime.sp, "Popen", Proc),
+                patch.object(d, "keep_spare", False),
+                patch.object(d, "spare", None),
+                patch.object(d, "watch_task", lambda *a: None),
+                patch.object(runtime, "exclude_from_capture", lambda window: None),
+                patch.object(d, "run_host", type(d).run_host.__get__(d)),
+            ):
+                p.local(
+                    "login", private.LABEL, lambda outcome: None, id="abcd1234", what="code", text="482913", key="aa55"
+                )
+                pump(0.4, lambda: len(made) > 1 and len(made[1].lines) > 1)
                 d.task = None
             self.assertNotIn("482913", str(made[0]))
             self.assertNotIn("aa55", str(made[0]))

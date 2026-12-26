@@ -4,6 +4,7 @@ Freefall works as always, with the mouse, the keyboard and what Windows tells ab
 browser itself what happened (its debugging port, open on this PC only), so a check never relies on what Freefall says.
 Nothing here clicks, types or scrolls: it only looks.
 """
+
 import json
 import socket
 import time
@@ -30,7 +31,12 @@ class Browser(talk.Place):
     def tabs(self):
         """Every page that is open, the one used last first."""
         with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/json/list", timeout=5) as answer:
-            return [one for one in json.load(answer) if one["type"] == "page" and not one["url"].startswith(("edge://", "devtools://", "chrome-extension://"))]
+            return [
+                one
+                for one in json.load(answer)
+                if one["type"] == "page"
+                and not one["url"].startswith(("edge://", "devtools://", "chrome-extension://"))
+            ]
 
     def ask(self, method, tab=None, patience=8, **params):
         """One question to a page. A page that asks "Leave site?" is let go: that belongs to the end of a case, never to a task."""
@@ -39,11 +45,13 @@ class Browser(talk.Place):
     def talk_to(self, tab, questions, patience=8, leave=False):
         """Several questions one after the other, over one line: what a page hands out is only known there."""
         from websockets.sync.client import connect
+
         tab = tab or self.front()
         if not tab:
             return {}
         end = time.monotonic() + patience
         with connect(tab["webSocketDebuggerUrl"], open_timeout=5, close_timeout=1, max_size=None) as line:
+
             def put(method, **params):
                 put.count += 1
                 mine = put.count
@@ -53,8 +61,11 @@ class Browser(talk.Place):
                     if answer.get("id") == mine:
                         return answer.get("result") or {}
                     if answer.get("method") == "Page.javascriptDialogOpening" and leave:
-                        line.send(json.dumps(dict(id=9999, method="Page.handleJavaScriptDialog", params=dict(accept=True))))
+                        line.send(
+                            json.dumps(dict(id=9999, method="Page.handleJavaScriptDialog", params=dict(accept=True)))
+                        )
                 return {}
+
             put.count = 0
             if leave:
                 put("Page.enable")
@@ -62,10 +73,20 @@ class Browser(talk.Place):
 
     def playing(self, tab=None):
         """What the page in front plays. Some keep their player out of the page itself, so the browser is asked for every player that there is."""
+
         def look(put):
             kind = put("Runtime.evaluate", expression="HTMLMediaElement.prototype").get("result", {}).get("objectId")
-            every = put("Runtime.queryObjects", prototypeObjectId=kind).get("objects", {}).get("objectId") if kind else None
-            return put("Runtime.callFunctionOn", objectId=every, functionDeclaration=PLAYING, returnByValue=True).get("result", {}).get("value") if every else None
+            every = (
+                put("Runtime.queryObjects", prototypeObjectId=kind).get("objects", {}).get("objectId") if kind else None
+            )
+            return (
+                put("Runtime.callFunctionOn", objectId=every, functionDeclaration=PLAYING, returnByValue=True)
+                .get("result", {})
+                .get("value")
+                if every
+                else None
+            )
+
         try:
             return self.talk_to(tab, look) or {}
         except (OSError, TimeoutError, ValueError, KeyError):
@@ -84,7 +105,11 @@ class Browser(talk.Place):
     def js(self, code, tab=None, patience=8):
         """What an expression is on the page in front. None when the page does not answer."""
         try:
-            return self.ask("Runtime.evaluate", tab, patience, expression=code, returnByValue=True, awaitPromise=True).get("result", {}).get("value")
+            return (
+                self.ask("Runtime.evaluate", tab, patience, expression=code, returnByValue=True, awaitPromise=True)
+                .get("result", {})
+                .get("value")
+            )
         except (OSError, TimeoutError, ValueError, KeyError) as problem:
             return None if not isinstance(problem, KeyboardInterrupt) else None
 
@@ -97,7 +122,8 @@ class Browser(talk.Place):
                     return tab
         return tabs[0] if tabs else None
 
-    def url(self): return (self.front() or {}).get("url", "")
+    def url(self):
+        return (self.front() or {}).get("url", "")
 
     def visited(self):
         """The addresses of the page in front, from the first to the one it shows now."""
@@ -109,17 +135,19 @@ class Browser(talk.Place):
         while time.monotonic() < end:
             if self.js(code):
                 return True
-            time.sleep(.25)
+            time.sleep(0.25)
         return False
 
 
 class Quiet:
     """The sound of the PC is low while the tests run, and as before afterwards, also after a crash."""
+
     file = talk.OUT / "volume-before.txt"
 
     def __init__(self, level=3):
         from ffdrive import steps
         from voice_bench import World
+
         self.steps = steps
         self.before = int(self.file.read_text()) if self.file.exists() else World.volume()
         self.file.write_text(str(self.before))
@@ -133,12 +161,18 @@ class Quiet:
 # ---------------------------------------------------------------------------- what is on a page, for the one who tests
 
 SEEN = """(e=>{const r=e.getBoundingClientRect();return r.width>2&&r.height>2&&r.top>=110&&r.bottom<=innerHeight-90&&r.left>=0&&r.right<=innerWidth+2})"""
-MUSIC = """[...document.querySelectorAll('ytmusic-responsive-list-item-renderer,ytmusic-two-row-item-renderer')].filter(%s).map(e=>{
+MUSIC = (
+    """[...document.querySelectorAll('ytmusic-responsive-list-item-renderer,ytmusic-two-row-item-renderer')].filter(%s).map(e=>{
  const r=e.getBoundingClientRect(),t=e.querySelector('.title');
  return {title:(t?.innerText||'').trim(),sub:(e.querySelector('.secondary-flex-columns,.subtitle')?.innerText||'').trim().replace(/\\s+/g,' '),
-  kind:e.tagName.includes('TWO')?'card':'row',href:e.querySelector('a[href*="watch"],a[href*="list="],a[href*="browse"]')?.getAttribute('href')||'',y:Math.round(r.top),x:Math.round(r.left)}})""" % SEEN
-VIDEOS = """[...document.querySelectorAll('ytd-rich-item-renderer,ytd-video-renderer,yt-lockup-view-model,ytd-compact-video-renderer')].filter(%s).map(e=>{
- const r=e.getBoundingClientRect(),t=e.querySelector('#video-title,h3');return {title:(t?.innerText||'').trim(),href:e.querySelector('a[href*="watch"],a[href*="shorts"]')?.getAttribute('href')||'',y:Math.round(r.top),x:Math.round(r.left)}})""" % SEEN
+  kind:e.tagName.includes('TWO')?'card':'row',href:e.querySelector('a[href*="watch"],a[href*="list="],a[href*="browse"]')?.getAttribute('href')||'',y:Math.round(r.top),x:Math.round(r.left)}})"""
+    % SEEN
+)
+VIDEOS = (
+    """[...document.querySelectorAll('ytd-rich-item-renderer,ytd-video-renderer,yt-lockup-view-model,ytd-compact-video-renderer')].filter(%s).map(e=>{
+ const r=e.getBoundingClientRect(),t=e.querySelector('#video-title,h3');return {title:(t?.innerText||'').trim(),href:e.querySelector('a[href*="watch"],a[href*="shorts"]')?.getAttribute('href')||'',y:Math.round(r.top),x:Math.round(r.left)}})"""
+    % SEEN
+)
 PLAYING = """function(){const v=[...this].sort((a,b)=>(b.readyState-a.readyState)||(b.duration||0)-(a.duration||0))[0],m=navigator.mediaSession?.metadata;
  return {on:!!v&&!v.paused&&!v.ended&&v.readyState>2,at:v?Math.round(v.currentTime):0,title:m?.title||'',artist:m?.artist||'',
   bar:(document.querySelector('ytmusic-player-bar .title')?.innerText||document.querySelector('ytd-watch-metadata h1')?.innerText||'').trim(),

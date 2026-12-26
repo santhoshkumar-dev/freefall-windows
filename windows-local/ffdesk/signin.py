@@ -3,20 +3,30 @@
 Windows lets no app answer its sign-in, its lock screen or its question for administrator permission. Freefall only says
 what is switched on, opens the page of the settings where it is switched, and names what it sees.
 """
+
 import ctypes
 import os
 import winreg
 from ctypes import wintypes as w
 
 VOICE, FACE, PIN, START = "Voice Access before sign-in", "face", "PIN", "Freefall after sign-in"
-PAGES = {VOICE: "ms-settings:easeofaccess-speechrecognition", FACE: "ms-settings:signinoptions", PIN: "ms-settings:signinoptions", START: "ms-settings:startupapps"}
-WHY = {VOICE: "Voice Access lets you type your PIN by voice after a restart. Look for: start voice access before you sign in.",
-       FACE: "With your face you unlock the PC without a word. That needs a camera for Windows Hello.",
-       PIN: "Voice Access can enter a PIN by numbers, so that nobody hears it.",
-       START: "Then I start by myself after you sign in."}
+PAGES = {
+    VOICE: "ms-settings:easeofaccess-speechrecognition",
+    FACE: "ms-settings:signinoptions",
+    PIN: "ms-settings:signinoptions",
+    START: "ms-settings:startupapps",
+}
+WHY = {
+    VOICE: "Voice Access lets you type your PIN by voice after a restart. Look for: start voice access before you sign in.",
+    FACE: "With your face you unlock the PC without a word. That needs a camera for Windows Hello.",
+    PIN: "Voice Access can enter a PIN by numbers, so that nobody hears it.",
+    START: "Then I start by myself after you sign in.",
+}
 
-UAC = ("Windows is asking for administrator permission. I can't answer that. If Voice Access is on, try “show numbers”. "
-       "Otherwise somebody has to press the button there. I'll wait.")
+UAC = (
+    "Windows is asking for administrator permission. I can't answer that. If Voice Access is on, try “show numbers”. "
+    "Otherwise somebody has to press the button there. I'll wait."
+)
 
 ATS = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Accessibility"
 FACES = r"SOFTWARE\Microsoft\Windows\CurrentVersion\WinBiometric\AccountInfo"
@@ -43,8 +53,10 @@ def person():
     try:
         advapi.GetTokenInformation(token, 1, None, 0, ctypes.byref(size))
         data = ctypes.create_string_buffer(size.value)
-        if not (advapi.GetTokenInformation(token, 1, data, size, ctypes.byref(size)) and
-                advapi.ConvertSidToStringSidW(ctypes.c_void_p.from_buffer(data), ctypes.byref(text))):
+        if not (
+            advapi.GetTokenInformation(token, 1, data, size, ctypes.byref(size))
+            and advapi.ConvertSidToStringSidW(ctypes.c_void_p.from_buffer(data), ctypes.byref(text))
+        ):
             raise OSError("no identifier")
         return text.value
     finally:
@@ -71,11 +83,14 @@ def face():
 
 
 def pin():
-    return {0: "off", 1: "on"}.get(value(winreg.HKEY_LOCAL_MACHINE, rf"{PINS}\{person()}", "LogonCredsAvailable"), "can't tell")
+    return {0: "off", 1: "on"}.get(
+        value(winreg.HKEY_LOCAL_MACHINE, rf"{PINS}\{person()}", "LogonCredsAvailable"), "can't tell"
+    )
 
 
 def start():
     from .settings import starts
+
     return "on" if starts() else "off"
 
 
@@ -94,18 +109,19 @@ def open_page(point):
     os.startfile(PAGES[point])
 
 
-def screen_lock():
-    """A screen saver that locks the PC. Staying awake does not hold it back."""
-    try:
-        desktop = [value(winreg.HKEY_CURRENT_USER, r"Control Panel\Desktop", name) for name in ("ScreenSaveActive", "ScreenSaverIsSecure", "SCRNSAVE.EXE")]
-    except OSError:
-        return False
-    return desktop[0] == desktop[1] == "1" and bool(desktop[2])
-
-
 class Process(ctypes.Structure):
-    _fields_ = [("size", w.DWORD), ("usage", w.DWORD), ("pid", w.DWORD), ("heap", ctypes.c_size_t), ("module", w.DWORD), ("threads", w.DWORD),
-                ("parent", w.DWORD), ("priority", w.LONG), ("flags", w.DWORD), ("name", w.WCHAR * 260)]
+    _fields_ = [
+        ("size", w.DWORD),
+        ("usage", w.DWORD),
+        ("pid", w.DWORD),
+        ("heap", ctypes.c_size_t),
+        ("module", w.DWORD),
+        ("threads", w.DWORD),
+        ("parent", w.DWORD),
+        ("priority", w.LONG),
+        ("flags", w.DWORD),
+        ("name", w.WCHAR * 260),
+    ]
 
 
 def prompted():

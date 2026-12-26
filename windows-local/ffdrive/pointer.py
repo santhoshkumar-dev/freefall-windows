@@ -3,6 +3,7 @@
 A place is dict(x, y, hwnd), for a control with a number also title, role and rect. Nothing here asks a model, no picture
 leaves the PC, and the names of controls go into no log.
 """
+
 from __future__ import annotations
 
 import time
@@ -11,10 +12,10 @@ from . import steps, uia, winutil as wu
 from .router import _Unexpected
 from .steps import VK, _key
 
-PACES = (.8, .4, .15)       # seconds between two notches of the wheel: slow, normal, fast
-TICK = .04
-ASKS = .7                   # seconds after a click in which a question may come up
-LIMIT = 120                 # seconds. Somebody who fell asleep does not want to be at the end of the internet
+PACES = (0.8, 0.4, 0.15)  # seconds between two notches of the wheel: slow, normal, fast
+TICK = 0.04
+ASKS = 0.7  # seconds after a click in which a question may come up
+LIMIT = 120  # seconds. Somebody who fell asleep does not want to be at the end of the internet
 HOW = {"click": (0x0002, 0x0004), "double": (0x0002, 0x0004) * 2, "right": (0x0008, 0x0010), "move": ()}
 DID = {"click": "Clicked.", "double": "Double clicked.", "right": "Right clicked.", "move": "The pointer is there."}
 
@@ -29,20 +30,22 @@ def _mouse(flag):
 def picture(win):
     """What the window looks like now, in grey. Only compared, never kept."""
     from .names import _picture
+
     return _picture(win.rect)
 
 
 def same(before, after):
     """Nothing but a blinking cursor is different."""
     from PIL import ImageChops
+
     if before.size != after.size:
         return False
     changed = ImageChops.difference(before, after).point([0] * 14 + [255] * 242).histogram()[255]
-    return changed <= .0002 * after.width * after.height
+    return changed <= 0.0002 * after.width * after.height
 
 
 class Hands(steps.Hands):
-    word = staticmethod(lambda name: None)      # what the user says while a step runs. The task process puts its own here
+    word = staticmethod(lambda name: None)  # what the user says while a step runs. The task process puts its own here
 
     def reach(self, x, y, hwnd, title="", role=0, rect=None, **_):
         """The window that is meant, when a click would really arrive there. Else nothing is done."""
@@ -51,7 +54,11 @@ class Hands(steps.Hands):
         if wu.input_desktop().lower() != "default":
             raise _Unexpected("Windows shows a screen that no app may touch")
         if not win or win.hwnd != hwnd or win.pid == self.ui_pid:
-            raise _Unexpected("it moved. Say “show numbers” again" if rect else "something else is there now, so I did nothing. Please look again")
+            raise _Unexpected(
+                "it moved. Say “show numbers” again"
+                if rect
+                else "something else is there now, so I did nothing. Please look again"
+            )
         if wu.protected_reason(win):
             raise _Unexpected("that window is protected, and I must not work there")
         if rect and not self.there(win, title, role, rect):
@@ -61,13 +68,17 @@ class Hands(steps.Hands):
     @staticmethod
     def there(win, title, role, rect):
         try:
-            return any(row["title"] == title and row["kind"] == role and all(abs(a - b) <= 3 for a, b in zip(row["rect"], rect))
-                       for row in uia.on_screen(win))
+            return any(
+                row["title"] == title
+                and row["kind"] == role
+                and all(abs(a - b) <= 3 for a, b in zip(row["rect"], rect))
+                for row in uia.on_screen(win)
+            )
         except (OSError, ValueError):
             return False
 
     def go(self, x, y):
-        if not wu.glide(x, y, speed_px_s=6500, min_s=.07, max_s=.2, should_stop=self.stopped):
+        if not wu.glide(x, y, speed_px_s=6500, min_s=0.07, max_s=0.2, should_stop=self.stopped):
             self._check()
             raise _Unexpected("the pointer did not get there")
 
@@ -82,18 +93,23 @@ class Hands(steps.Hands):
         self.step(how)
         self.go(place["x"], place["y"])
         before = self.shown(wu.foreground()) if how == "click" and not hold else None
-        self.reach(**place)             # last of all, right before the click: is it still the same?
+        self.reach(**place)  # last of all, right before the click: is it still the same?
         self._check()
         keys = [VK[key] for key in hold if key in ("ctrl", "alt", "shift")] if how != "move" else []
         if keys:
             # All of it in one go: if this process ends now, no key stays down.
-            wu._send([_key(key, False) for key in keys] + [_mouse(flag) for flag in HOW[how]] + [_key(key, True) for key in reversed(keys)])
+            wu._send(
+                [_key(key, False) for key in keys]
+                + [_mouse(flag) for flag in HOW[how]]
+                + [_key(key, True) for key in reversed(keys)]
+            )
         else:
             for flag in HOW[how]:
                 wu._send([_mouse(flag)])
-                time.sleep(.04)         # some programs miss a click that takes no time
+                time.sleep(0.04)  # some programs miss a click that takes no time
         if before:
             from .names import question
+
             end = time.monotonic() + ASKS
             while time.monotonic() < end:
                 time.sleep(TICK * 3)
@@ -111,10 +127,12 @@ class Hands(steps.Hands):
         good = False
         wu._send([_mouse(0x0002)])
         try:
-            time.sleep(.12)
+            time.sleep(0.12)
             near = a[0] + (8 if b[0] >= a[0] else -8), a[1] + (8 if b[1] >= a[1] else -8)
-            if wu.glide(*near, should_stop=self.stopped) and wu.glide(*b, speed_px_s=1200, min_s=.35, max_s=1.2, should_stop=self.stopped):
-                time.sleep(.15)         # a list needs a moment to show where it would drop
+            if wu.glide(*near, should_stop=self.stopped) and wu.glide(
+                *b, speed_px_s=1200, min_s=0.35, max_s=1.2, should_stop=self.stopped
+            ):
+                time.sleep(0.15)  # a list needs a moment to show where it would drop
                 self.reach(**{**end, "rect": None})
                 good = True
             self._check()
@@ -126,13 +144,16 @@ class Hands(steps.Hands):
             wu._send([_mouse(0x0004)])
         if not good:
             raise _Unexpected("the pointer did not get there, so I dropped nothing")
-        time.sleep(.3)
+        time.sleep(0.3)
         if start.get("rect") and self.there(win, start["title"], start["role"], start["rect"]):
-            return dict(status="done", say=True, summary="I dragged it, but it is still where it was. Please have a look.")
+            return dict(
+                status="done", say=True, summary="I dragged it, but it is still where it was. Please have a look."
+            )
         return dict(status="done", summary="Dragged.")
 
     def do_roll(self, _, way, x, y, hwnd):
         from .window_actions import wheel
+
         self.reach(x, y, hwnd)
         self.go(x, y)
         self.step("scroll " + way)
@@ -155,5 +176,11 @@ class Hands(steps.Hands):
             rests = rests + 1 if same(before, now) else 0
             moved, before = moved or not rests, now
             if rests >= 3:
-                return dict(status="done", say=True, summary="This is the end." if moved else "Nothing moves here. Maybe this is the end already.")
-        return dict(status="done", say=True, summary="I stopped scrolling after two minutes. Say “start scrolling” to go on.")
+                return dict(
+                    status="done",
+                    say=True,
+                    summary="This is the end." if moved else "Nothing moves here. Maybe this is the end already.",
+                )
+        return dict(
+            status="done", say=True, summary="I stopped scrolling after two minutes. Say “start scrolling” to go on."
+        )

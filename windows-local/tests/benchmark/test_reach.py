@@ -5,6 +5,7 @@ With the Python of the task process, which has no window library, only the part 
 
   python -B tests/benchmark/test_reach.py
 """
+
 import importlib.util
 import os
 import sys
@@ -14,7 +15,7 @@ from collections import deque
 from pathlib import Path
 from unittest.mock import patch
 
-os.environ["QT_QPA_PLATFORM"] = "offscreen"      # numbers and grids of a test never show up on a real desktop
+os.environ["QT_QPA_PLATFORM"] = "offscreen"  # numbers and grids of a test never show up on a real desktop
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(Path(__file__).parent)]
 from ffdrive import names, pointer, uia, winutil as wu
@@ -43,15 +44,34 @@ class Pointer(unittest.TestCase):
         def send(items):
             for i in items:
                 key = ("key", i.ki.wVk) if i.type == wu.INPUT_KEYBOARD else ("mouse", i.mi.dwFlags, i.mi.mouseData)
-                self.sent.append(key + (("up" if i.ki.dwFlags & 2 else "down"),) if i.type == wu.INPUT_KEYBOARD else key)
+                self.sent.append(
+                    key + (("up" if i.ki.dwFlags & 2 else "down"),) if i.type == wu.INPUT_KEYBOARD else key
+                )
             return True
-        user32 = type("User32", (), dict(MapVirtualKeyW=lambda s, *a: 0, SendInput=lambda s, n, items, size: send(list(items)) and n))()
-        self.patches = [patch.object(*a, **k) for a, k in (
-            ((wu, "glide"), dict(side_effect=glide)), ((wu, "_send"), dict(side_effect=send)), ((wu, "input_desktop"), dict(return_value="Default")),
-            ((wu, "window_at"), dict(side_effect=lambda x, y: self.at(x, y))), ((wu, "protected_reason"), dict(return_value=None)),
-            ((wu, "release_modifiers"), {}), ((wu, "cursor"), dict(side_effect=lambda: self.cursor)), ((wu, "user32"), dict(new=user32)),
-            ((uia, "on_screen"), dict(side_effect=lambda win: self.rows)), ((pointer, "PACES"), dict(new=(.02, .01, .005))), ((pointer, "TICK"), dict(new=.002)), ((pointer, "ASKS"), dict(new=.03)),
-            ((wu, "foreground"), dict(side_effect=lambda: FRONT)))]
+
+        user32 = type(
+            "User32",
+            (),
+            dict(MapVirtualKeyW=lambda s, *a: 0, SendInput=lambda s, n, items, size: send(list(items)) and n),
+        )()
+        self.patches = [
+            patch.object(*a, **k)
+            for a, k in (
+                ((wu, "glide"), dict(side_effect=glide)),
+                ((wu, "_send"), dict(side_effect=send)),
+                ((wu, "input_desktop"), dict(return_value="Default")),
+                ((wu, "window_at"), dict(side_effect=lambda x, y: self.at(x, y))),
+                ((wu, "protected_reason"), dict(return_value=None)),
+                ((wu, "release_modifiers"), {}),
+                ((wu, "cursor"), dict(side_effect=lambda: self.cursor)),
+                ((wu, "user32"), dict(new=user32)),
+                ((uia, "on_screen"), dict(side_effect=lambda win: self.rows)),
+                ((pointer, "PACES"), dict(new=(0.02, 0.01, 0.005))),
+                ((pointer, "TICK"), dict(new=0.002)),
+                ((pointer, "ASKS"), dict(new=0.03)),
+                ((wu, "foreground"), dict(side_effect=lambda: FRONT)),
+            )
+        ]
         for one in self.patches:
             one.start()
         self.hands = pointer.Hands(lambda *a, **k: None, lambda: self.stop, ui_pid=99)
@@ -76,18 +96,43 @@ class Pointer(unittest.TestCase):
 
     def test_a_question_that_the_click_brings_up_is_read_out(self):
         """“One.” opened “Discard your draft?”, and all that was said was nothing."""
-        dialog = [control("Discard your draft?", 200, 200, kind=TEXT), control("Discard", 200, 240), control("Stay", 300, 240)]
-        for more, said in ((dialog, "Clicked. It asks: “Discard your draft?” You can say Discard or Stay."), (dialog[:2], "Clicked."), (dialog[1:], "Clicked."),
-                           ([control("Delete it?", 200, 200, kind=TEXT), control("Yes", 200, 240), control("No", 300, 240)], "Clicked. It asks: “Delete it?”")):
+        dialog = [
+            control("Discard your draft?", 200, 200, kind=TEXT),
+            control("Discard", 200, 240),
+            control("Stay", 300, 240),
+        ]
+        for more, said in (
+            (dialog, "Clicked. It asks: “Discard your draft?” You can say Discard or Stay."),
+            (dialog[:2], "Clicked."),
+            (dialog[1:], "Clicked."),
+            (
+                [control("Delete it?", 200, 200, kind=TEXT), control("Yes", 200, 240), control("No", 300, 240)],
+                "Clicked. It asks: “Delete it?”",
+            ),
+        ):
             first = [control("Save", 100, 100)]
-            with patch.object(uia, "on_screen", side_effect=lambda win: first + (more if any(s[0] == "mouse" for s in self.sent) else [])):
+            with patch.object(
+                uia,
+                "on_screen",
+                side_effect=lambda win: first + (more if any(s[0] == "mouse" for s in self.sent) else []),
+            ):
                 self.sent.clear()
                 got = self.hands.run("point", "", **self.seven)
             self.assertEqual((got["summary"], bool(got.get("say"))), (said, "asks" in said))
 
     def test_a_held_key_is_down_for_the_click_only(self):
         self.hands.run("point", "", hold=["ctrl", "shift"], **self.seven)
-        self.assertEqual(self.sent[1:], [("key", 17, "down"), ("key", 16, "down"), ("mouse", 2, 0), ("mouse", 4, 0), ("key", 16, "up"), ("key", 17, "up")])
+        self.assertEqual(
+            self.sent[1:],
+            [
+                ("key", 17, "down"),
+                ("key", 16, "down"),
+                ("mouse", 2, 0),
+                ("mouse", 4, 0),
+                ("key", 16, "up"),
+                ("key", 17, "up"),
+            ],
+        )
 
     def test_nothing_is_clicked_when_the_control_went_away(self):
         self.rows = [control("Save", 100, 300), control("Delete", 100, 100)]
@@ -116,7 +161,10 @@ class Pointer(unittest.TestCase):
     def test_drag_holds_the_button_from_one_place_to_the_other(self):
         end = dict(x=600, y=400, hwnd=42)
         self.assertEqual(self.hands.run("drag", "", start=self.place, end=end)["status"], "done")
-        self.assertEqual((self.sent[0], self.sent[1][:2], self.sent[-2], self.sent[-1][:2]), (("move", 140, 112), ("mouse", 2), ("move", 600, 400), ("mouse", 4)))
+        self.assertEqual(
+            (self.sent[0], self.sent[1][:2], self.sent[-2], self.sent[-1][:2]),
+            (("move", 140, 112), ("mouse", 2), ("move", 600, 400), ("mouse", 4)),
+        )
 
     def test_a_drag_that_ends_over_the_wrong_window_is_taken_back(self):
         end = dict(x=600, y=400, hwnd=42)
@@ -124,7 +172,12 @@ class Pointer(unittest.TestCase):
 
         def at(x, y):
             calls.append((x, y))
-            return FRONT if calls.count((600, 400)) < 2 or x < 500 else wu.Window(7, "Other", "f", 300, "other.exe", (0, 0, 9, 9))
+            return (
+                FRONT
+                if calls.count((600, 400)) < 2 or x < 500
+                else wu.Window(7, "Other", "f", 300, "other.exe", (0, 0, 9, 9))
+            )
+
         self.at = at
         got = self.hands.run("drag", "", start=self.place, end=end)
         self.assertEqual(got["status"], "failed")
@@ -134,8 +187,11 @@ class Pointer(unittest.TestCase):
         def glide(x, y, **_):
             self.stop = ("mouse", 2, 0) in self.sent
             return not self.stop
+
         with patch.object(wu, "glide", side_effect=glide):
-            self.assertEqual(self.hands.run("drag", "", start=self.place, end=dict(x=600, y=400, hwnd=42))["status"], "stopped")
+            self.assertEqual(
+                self.hands.run("drag", "", start=self.place, end=dict(x=600, y=400, hwnd=42))["status"], "stopped"
+            )
         self.assertEqual(self.sent[-1], ("mouse", 4, 0))
 
     def test_a_file_that_did_not_move_is_told(self):
@@ -148,10 +204,12 @@ class Pointer(unittest.TestCase):
         """`pages`: what the window looks like, one after another. The last one stays."""
         self.words = deque(words)
         pages = deque(pages)
-        with patch.object(pointer, "picture", side_effect=lambda win: pages.popleft() if len(pages) > 1 else pages[0]), \
-                patch.object(pointer, "same", side_effect=lambda a, b: a == b):
+        with (
+            patch.object(pointer, "picture", side_effect=lambda win: pages.popleft() if len(pages) > 1 else pages[0]),
+            patch.object(pointer, "same", side_effect=lambda a, b: a == b),
+        ):
             got = self.hands.run("roll", "", way=way, x=450, y=300, hwnd=42)
-        return got, [120 if s[2] < 2 ** 31 else -120 for s in self.sent if s[:2] == ("mouse", 0x800)]
+        return got, [120 if s[2] < 2**31 else -120 for s in self.sent if s[:2] == ("mouse", 0x800)]
 
     def test_it_scrolls_to_the_end_of_the_page_and_says_so(self):
         got, wheel = self.roll(range(8))
@@ -167,7 +225,9 @@ class Pointer(unittest.TestCase):
         self.assertLess(len(wheel), 6)
 
     def test_words_change_it_while_it_runs(self):
-        got, wheel = self.roll(range(1000), words=[dict(text="up"), None, None, None, None, None, None, None, None, dict(text="stop")])
+        got, wheel = self.roll(
+            range(1000), words=[dict(text="up"), None, None, None, None, None, None, None, None, dict(text="stop")]
+        )
         self.assertEqual((got["status"], got.get("say", False)), ("done", False))
         self.assertIn(120, wheel)
         slow = self.time([dict(text="slower")] + [None] * 12 + [dict(text="stop")])
@@ -183,10 +243,12 @@ class Pointer(unittest.TestCase):
         self.assertEqual(len(wheel), 1)
 
     def test_it_ends_after_two_minutes_and_with_another_window(self):
-        with patch.object(pointer, "LIMIT", .05):
+        with patch.object(pointer, "LIMIT", 0.05):
             got, _ = self.roll(range(100000))
         self.assertIn("Say “start scrolling”", got["summary"])
-        self.at = lambda x, y: FRONT if len(self.sent) < 4 else wu.Window(7, "Other", "f", 300, "other.exe", (0, 0, 9, 9))
+        self.at = lambda x, y: (
+            FRONT if len(self.sent) < 4 else wu.Window(7, "Other", "f", 300, "other.exe", (0, 0, 9, 9))
+        )
         self.sent.clear()
         self.assertEqual(self.roll(range(1000))[0]["status"], "failed")
 
@@ -207,7 +269,7 @@ class Pointer(unittest.TestCase):
         began = time.monotonic()
         with patch.object(self.hands, "word", side_effect=lambda name: setattr(self, "stop", True)):
             self.assertEqual(self.roll(range(1000))[0]["status"], "stopped")
-        self.assertLess(time.monotonic() - began, .5)
+        self.assertLess(time.monotonic() - began, 0.5)
 
 
 if importlib.util.find_spec("PySide6") is None:
@@ -219,9 +281,12 @@ from PySide6.QtGui import QImage
 d, p, v, pump = H.d, H.p, H.v, H.pump
 SCREEN = ((0, 0, 1920, 1080), 1.0)
 
+
 def touches(a, b):
     """How many pixels of rectangle a lie in b."""
-    return max(0, min(a[0] + a[2], b[0] + b[2]) - max(a[0], b[0])) * max(0, min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1]))
+    return max(0, min(a[0] + a[2], b[0] + b[2]) - max(a[0], b[0])) * max(
+        0, min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1])
+    )
 
 
 class Case(H.Case):
@@ -236,13 +301,26 @@ class Case(H.Case):
             if isinstance(rows, Exception):
                 raise rows
             return rows
+
         self.reach = next(ear for ear in d.ears if isinstance(ear, reach.Reach))
-        self.world = [patch.object(*a, **k) for a, k in (
-            ((uia, "on_screen"), dict(side_effect=on_screen)), ((wu, "window_at"), dict(side_effect=lambda x, y: self.at(x, y))),
-            ((wu, "popups"), dict(side_effect=lambda win: self.popups)), ((wu, "foreground"), dict(side_effect=lambda: self.front)),
-            ((wu, "virtual_screen"), dict(return_value=(0, 0, 4000, 2000))), ((wu, "window_rect"), dict(side_effect=lambda hwnd: self.front.rect)),
-            ((overlay, "protect"), {}), ((reach, "on_view"), dict(return_value=True)), ((names, "usable"), dict(return_value=True)),
-            ((reach, "monitors"), dict(side_effect=lambda: [(*m, H.L.base.app.primaryScreen()) for m in self.monitors])))]
+        self.world = [
+            patch.object(*a, **k)
+            for a, k in (
+                ((uia, "on_screen"), dict(side_effect=on_screen)),
+                ((wu, "window_at"), dict(side_effect=lambda x, y: self.at(x, y))),
+                ((wu, "popups"), dict(side_effect=lambda win: self.popups)),
+                ((wu, "foreground"), dict(side_effect=lambda: self.front)),
+                ((wu, "virtual_screen"), dict(return_value=(0, 0, 4000, 2000))),
+                ((wu, "window_rect"), dict(side_effect=lambda hwnd: self.front.rect)),
+                ((overlay, "protect"), {}),
+                ((reach, "on_view"), dict(return_value=True)),
+                ((names, "usable"), dict(return_value=True)),
+                (
+                    (reach, "monitors"),
+                    dict(side_effect=lambda: [(*m, H.L.base.app.primaryScreen()) for m in self.monitors]),
+                ),
+            )
+        ]
         for one in self.world:
             one.start()
 
@@ -259,8 +337,8 @@ class Case(H.Case):
         """Say it, and give the thread that reads the window a moment."""
         self.spoken.clear()
         self.hear(text)
-        pump(.5, until or (lambda: not self.reach.looking))
-        pump(.03)
+        pump(0.5, until or (lambda: not self.reach.looking))
+        pump(0.03)
 
     def tags(self):
         return {tag.text: tag for board in self.reach.boards for tag in board.tags}
@@ -272,9 +350,16 @@ class Case(H.Case):
 
 class Numbers(Case):
     def test_everything_that_can_be_pressed_gets_a_number_from_top_to_bottom(self):
-        self.controls[42] = [control("Close", 860, 4, 30, 24), control("", 10, 5, 24, 24), control("Some text", 10, 60, kind=TEXT), control("Open", 100, 300),
-                             control("Name", 100, 200, kind=EDIT), control("", 10, 400, 24, 24, IMAGE), control("Off", 300, 300, enabled=False),
-                             control("", 100, 240, kind=EDIT, enabled=False)]
+        self.controls[42] = [
+            control("Close", 860, 4, 30, 24),
+            control("", 10, 5, 24, 24),
+            control("Some text", 10, 60, kind=TEXT),
+            control("Open", 100, 300),
+            control("Name", 100, 200, kind=EDIT),
+            control("", 10, 400, 24, 24, IMAGE),
+            control("Off", 300, 300, enabled=False),
+            control("", 100, 240, kind=EDIT, enabled=False),
+        ]
         self.tell("Show numbers.")
         self.assertEqual(sorted(self.tags(), key=int), ["1", "2", "3", "4", "5", "6"])
         for n, title in ((2, "Close"), (3, "Name"), (5, "Open")):
@@ -287,10 +372,25 @@ class Numbers(Case):
     def test_the_number_is_clicked_in_every_way_it_may_be_said(self):
         self.front = wu.Window(42, "Test", "fixture", 218, "notepad.exe", (0, 0, 900, 1080))
         self.buttons(*"abcdefghijklmnopqrstuvwxyz")
-        for said, want in (("Seven.", ("click", "g")), ("7", ("click", "g")), ("Number seven", ("click", "g")), ("Click seven.", ("click", "g")), ("Click on number 7.", ("click", "g")),
-                           ("Right-click seven.", ("right", "g")), ("Double click 7", ("double", "g")), ("To.", ("click", "b")), ("Two", ("click", "b")), ("Too", ("click", "b")),
-                           ("For.", ("click", "d")), ("Four", ("click", "d")), ("Won.", ("click", "a")), ("Eight, please.", ("click", "h")), ("Twenty-one.", ("click", "u")),
-                           ("Twenty one", ("click", "u")), ("Choose twelve", ("click", "l"))):
+        for said, want in (
+            ("Seven.", ("click", "g")),
+            ("7", ("click", "g")),
+            ("Number seven", ("click", "g")),
+            ("Click seven.", ("click", "g")),
+            ("Click on number 7.", ("click", "g")),
+            ("Right-click seven.", ("right", "g")),
+            ("Double click 7", ("double", "g")),
+            ("To.", ("click", "b")),
+            ("Two", ("click", "b")),
+            ("Too", ("click", "b")),
+            ("For.", ("click", "d")),
+            ("Four", ("click", "d")),
+            ("Won.", ("click", "a")),
+            ("Eight, please.", ("click", "h")),
+            ("Twenty-one.", ("click", "u")),
+            ("Twenty one", ("click", "u")),
+            ("Choose twelve", ("click", "l")),
+        ):
             self.tell("Show numbers")
             self.steps = None
             self.tell(said)
@@ -303,11 +403,28 @@ class Numbers(Case):
         """Freefall has asked which song is meant."""
         self.runs.clear()
         self.hear("Play Silver Lines")
-        self.done("many", "I see it 3 times. Which one do you mean?", rows=[dict(control(f"Play Silver Lines {n}", 100, 40 * n), request=f"Play number {n + 3} on this page") for n in (1, 2, 3)])
+        self.done(
+            "many",
+            "I see it 3 times. Which one do you mean?",
+            rows=[
+                dict(control(f"Play Silver Lines {n}", 100, 40 * n), request=f"Play number {n + 3} on this page")
+                for n in (1, 2, 3)
+            ],
+        )
         self.assertEqual(sorted(self.tags()), ["1", "2", "3"])
 
     def test_a_song_with_a_number_is_played_and_not_only_clicked(self):
-        for said, want in (("Two", 5), ("Number two.", 5), ("Play number two.", 5), ("The second one.", 5), ("Play the second one", 5), ("The first", 4), ("Play three", 6), ("The last one, please.", 6), ("I mean the third one", 6)):
+        for said, want in (
+            ("Two", 5),
+            ("Number two.", 5),
+            ("Play number two.", 5),
+            ("The second one.", 5),
+            ("Play the second one", 5),
+            ("The first", 4),
+            ("Play three", 6),
+            ("The last one, please.", 6),
+            ("I mean the third one", 6),
+        ):
             self.several_songs()
             self.tell(said)
             self.assertEqual(self.runs[1:], [f"Play number {want} on this page"], said)
@@ -335,13 +452,31 @@ class Numbers(Case):
         self.assertEqual(self.clicked(), ("right", "b"))
 
     def test_nothing_is_taken_while_no_numbers_are_there(self):
-        for text in ("Two.", "Seven", "For", "Mark", "Click", "Drag", "Faster", "Slower", "More numbers", "Undo that", "Go back"):
+        for text in (
+            "Two.",
+            "Seven",
+            "For",
+            "Mark",
+            "Click",
+            "Drag",
+            "Faster",
+            "Slower",
+            "More numbers",
+            "Undo that",
+            "Go back",
+        ):
             self.assertFalse(self.reach.hear(text), text)
 
     def test_talk_is_not_a_number(self):
         self.buttons("a", "b", "c")
         self.tell("Show numbers")
-        for text in ("Seven people came to dinner", "What time is it", "One of them is broken", "Open Paint", "One and two"):
+        for text in (
+            "Seven people came to dinner",
+            "What time is it",
+            "One of them is broken",
+            "Open Paint",
+            "One and two",
+        ):
             self.assertFalse(self.reach.hear(text), text)
 
     def test_a_number_that_is_not_there(self):
@@ -365,7 +500,7 @@ class Numbers(Case):
             self.buttons("a", "b")
             self.tell("Show numbers")
             self.front = wu.Window(**{**FRONT.__dict__, **change})
-            pump(.6, lambda: not self.reach.boards)
+            pump(0.6, lambda: not self.reach.boards)
             self.assertEqual(self.reach.boards, [])
             self.tell("Two")
             self.assertEqual((self.runs, self.asked), ([], []))
@@ -375,15 +510,17 @@ class Numbers(Case):
         self.buttons("a", "b")
         self.tell("Show numbers")
         self.say("Scroll down.")
-        pump(.6, lambda: not self.reach.boards)
+        pump(0.6, lambda: not self.reach.boards)
         self.assertEqual(self.reach.boards, [])
 
     def test_the_click_knows_what_to_look_for(self):
         self.buttons("Save", "Open")
         self.tell("Show numbers")
         self.tell("Two")
-        self.assertEqual({key: self.steps[key] for key in ("x", "y", "hwnd", "title", "role", "rect")},
-                         dict(x=140, y=92, hwnd=42, title="Open", role=BUTTON, rect=(100, 80, 80, 24)))
+        self.assertEqual(
+            {key: self.steps[key] for key in ("x", "y", "hwnd", "title", "role", "rect")},
+            dict(x=140, y=92, hwnd=42, title="Open", role=BUTTON, rect=(100, 80, 80, 24)),
+        )
 
     def test_a_failed_click_is_told(self):
         self.buttons("Save")
@@ -400,7 +537,12 @@ class Numbers(Case):
         self.assertNotIn("4711", repr([p.rows(), p.title, p.before, d.last_task]))
 
     def test_a_dangerous_one_is_asked_about_first(self):
-        for title, answer, clicks in (("Send", "Yes.", True), ("Send", "No.", False), ("Pay now", "Yes, pay it.", True), ("Delete", "Stop.", False)):
+        for title, answer, clicks in (
+            ("Send", "Yes.", True),
+            ("Send", "No.", False),
+            ("Pay now", "Yes, pay it.", True),
+            ("Delete", "Stop.", False),
+        ):
             self.buttons(title)
             self.steps = None
             self.tell("Show numbers")
@@ -408,17 +550,17 @@ class Numbers(Case):
             self.assertIsNone(self.steps, title)
             self.assertIn(title, self.spoken[-1])
             self.assertIn("Shall I?", self.spoken[-1])
-            time.sleep(.02)             # nobody answers in the same moment in which it is asked
+            time.sleep(0.02)  # nobody answers in the same moment in which it is asked
             self.tell(answer)
             self.assertEqual(self.clicked() is not None, clicks, (title, answer))
             if clicks:
                 self.done()
-        pump(.2)                        # “Stop.” ends what is still being looked at
+        pump(0.2)  # “Stop.” ends what is still being looked at
         self.buttons("Pay now")
         self.steps = None
         self.tell("Show numbers")
         self.tell("One")
-        time.sleep(.02)
+        time.sleep(0.02)
         self.tell("Yes.")
         self.assertIsNotNone(self.steps, "a simple yes is enough")
 
@@ -453,14 +595,20 @@ class Numbers(Case):
             self.controls[42] = rows
             self.tell("Show numbers")
             self.assertEqual(self.spoken, ["I can't see any controls here. Try “show grid”."])
-        with patch.object(uia, "on_screen", side_effect=lambda win: time.sleep(.4) or []), patch.object(reach, "PATIENCE", .1):
+        with (
+            patch.object(uia, "on_screen", side_effect=lambda win: time.sleep(0.4) or []),
+            patch.object(reach, "PATIENCE", 0.1),
+        ):
             self.hear("Show numbers")
-            pump(.25)
+            pump(0.25)
         self.assertIn("does not answer", self.spoken[-1])
 
     def test_windows_that_must_not_be_touched(self):
         self.buttons("Run")
-        with patch.object(wu, "protected_reason", return_value="shell"), patch.object(wu, "is_elevated", return_value=True):
+        with (
+            patch.object(wu, "protected_reason", return_value="shell"),
+            patch.object(wu, "is_elevated", return_value=True),
+        ):
             self.tell("Show numbers")
         self.assertEqual(self.reach.boards, [])
         self.assertIn("administrator", self.spoken[-1])
@@ -478,7 +626,11 @@ class Numbers(Case):
         self.assertEqual(self.runs, [], "switched while the numbers were there")
 
     def test_more_than_fit_on_one_page(self):
-        self.controls[42] = [control(f"c{row}.{column}", 5 + 60 * column, 5 + 25 * row, 50, 18) for row in range(20) for column in range(10)]
+        self.controls[42] = [
+            control(f"c{row}.{column}", 5 + 60 * column, 5 + 25 * row, 50, 18)
+            for row in range(20)
+            for column in range(10)
+        ]
         self.tell("Show numbers")
         self.assertEqual(len(self.tags()), 150)
         self.assertIn("more numbers", self.spoken[-1])
@@ -489,10 +641,20 @@ class Numbers(Case):
 
     def test_what_does_the_same_twice_gets_one_number(self):
         row = control("Asha Rao, hello", 10, 100, 300, 60, ROW)
-        self.controls[42] = [row, control("Asha Rao", 60, 105, 80, 20, LINK), control("", 12, 105, 40, 40, IMAGE), control("Menu", 280, 110, 24, 24), control("Tab one", 10, 10, 120, 30, TAB),
-                             control("Close tab", 105, 15, 20, 20), control("Save", 400, 10, 80, 30), control("Save", 402, 12, 76, 26, LINK)]
+        self.controls[42] = [
+            row,
+            control("Asha Rao", 60, 105, 80, 20, LINK),
+            control("", 12, 105, 40, 40, IMAGE),
+            control("Menu", 280, 110, 24, 24),
+            control("Tab one", 10, 10, 120, 30, TAB),
+            control("Close tab", 105, 15, 20, 20),
+            control("Save", 400, 10, 80, 30),
+            control("Save", 402, 12, 76, 26, LINK),
+        ]
         self.tell("Show numbers")
-        self.assertEqual(sorted(t["title"] for t in self.reach.shown), ["Asha Rao, hello", "Close tab", "Menu", "Save", "Tab one"])
+        self.assertEqual(
+            sorted(t["title"] for t in self.reach.shown), ["Asha Rao, hello", "Close tab", "Menu", "Save", "Tab one"]
+        )
 
     def test_an_icon_in_a_document_keeps_its_number(self):
         self.controls[42] = [control("Text", 0, 40, 900, 500, 50030), control("", 100, 100, 32, 32, IMAGE)]
@@ -501,7 +663,11 @@ class Numbers(Case):
 
     def test_plain_list_marks_of_a_web_page_get_none(self):
         self.front = wu.Window(42, "Page", "Chrome_WidgetWin_1", 218, "msedge.exe", (0, 0, 900, 600))
-        self.controls[42] = [control("", 10, 10, 400, 30, ROW), control("News", 20, 12, 60, 20, LINK), control("", 10, 60, 400, 30, ROW)]
+        self.controls[42] = [
+            control("", 10, 10, 400, 30, ROW),
+            control("News", 20, 12, 60, 20, LINK),
+            control("", 10, 60, 400, 30, ROW),
+        ]
         self.tell("Show numbers")
         self.assertEqual([t["title"] for t in self.reach.shown], ["News"])
 
@@ -541,7 +707,10 @@ class Names(Case):
 
     def test_right_and_double_click_by_name_also_by_a_part_of_it(self):
         self.buttons("Open", "voice test", "My photos.txt")
-        for said, want in (("Right click voice test.", ("right", "voice test")), ("Double-click photos", ("double", "My photos.txt"))):
+        for said, want in (
+            ("Right click voice test.", ("right", "voice test")),
+            ("Double-click photos", ("double", "My photos.txt")),
+        ):
             self.tell(said)
             self.assertEqual(self.clicked(), want)
             self.done()
@@ -581,7 +750,7 @@ class Alike(Case):
     def test_a_name_with_a_small_word_in_it(self):
         self.buttons("Add to cart", "Add to cart", "Add to cart", "Pay")
         self.tell("Click add to cart.")
-        pump(.4, lambda: self.tags())
+        pump(0.4, lambda: self.tags())
         self.assertEqual(len(self.tags()), 3)
         self.assertEqual(self.spoken, ["I see several. Which number?"])
 
@@ -590,7 +759,7 @@ class Alike(Case):
         self.buttons("Save")
         with patch.object(reach, "called", side_effect=KeyError("x")), patch.object(reach, "record"):
             self.tell("Click save.")
-            pump(.4, lambda: self.spoken)
+            pump(0.4, lambda: self.spoken)
         self.assertEqual(self.spoken, ["That did not work. Please say it again."])
 
 
@@ -623,13 +792,18 @@ class Grid(Case):
 
     def test_the_fields_lie_like_on_a_phone_and_leave_no_gap(self):
         whole = (0, 0, 1920, 1080)
-        self.assertEqual([reach.cell(whole, str(n)) for n in (1, 3, 5, 9)], [(0, 0, 640, 360), (1280, 0, 1920, 360), (640, 360, 1280, 720), (1280, 720, 1920, 1080)])
+        self.assertEqual(
+            [reach.cell(whole, str(n)) for n in (1, 3, 5, 9)],
+            [(0, 0, 640, 360), (1280, 0, 1920, 360), (640, 360, 1280, 720), (1280, 720, 1920, 1080)],
+        )
         self.assertEqual(reach.cell(whole, ""), whole)
         for area in (whole, (-2560, -200, 0, 1240), (1920, 0, 5360, 1441)):
             for digits in ("", "5", "19", "991"):
                 outer = reach.cell(area, digits)
                 fields = [reach.cell(area, digits + str(n)) for n in range(1, 10)]
-                self.assertEqual(sum((r - l) * (b - t) for l, t, r, b in fields), (outer[2] - outer[0]) * (outer[3] - outer[1]))
+                self.assertEqual(
+                    sum((r - l) * (b - t) for l, t, r, b in fields), (outer[2] - outer[0]) * (outer[3] - outer[1])
+                )
                 self.assertEqual((fields[0][:2], fields[8][2:]), (outer[:2], outer[2:]))
 
     def test_digits_go_deeper_and_undo_goes_back(self):
@@ -643,13 +817,24 @@ class Grid(Case):
 
     def test_several_digits_at_once(self):
         want = tuple((a + b) // 2 for a, b in zip(reach.cell(SCREEN[0], "53")[:2], reach.cell(SCREEN[0], "53")[2:]))
-        for said in (["Mouse grid five three"], ["Show grid", "Five three."], ["Show the grid.", "53"], ["Mouse-grid 5, 3"], ["Grid", "Fifty-three"]):
+        for said in (
+            ["Mouse grid five three"],
+            ["Show grid", "Five three."],
+            ["Show the grid.", "53"],
+            ["Mouse-grid 5, 3"],
+            ["Grid", "Fifty-three"],
+        ):
             for words in said:
                 self.tell(words)
             self.assertEqual(self.middle(), want, said)
 
     def test_click_double_and_right(self):
-        for said, how in (("Click.", "click"), ("Double click", "double"), ("Right-click.", "right"), ("Move the mouse there", "move")):
+        for said, how in (
+            ("Click.", "click"),
+            ("Double click", "double"),
+            ("Right-click.", "right"),
+            ("Move the mouse there", "move"),
+        ):
             self.tell("Show grid")
             self.tell(said)
             self.assertEqual(self.steps["how"], how)
@@ -676,7 +861,11 @@ class Grid(Case):
         self.monitors = [((-2560, 0, 0, 1440), 1.5), SCREEN]
         self.tell("Show grid")
         self.assertEqual(self.reach.field(), SCREEN[0], "where the window in front is")
-        for said, field in (("Grid on screen one", (-2560, 0, 0, 1440)), ("Show the grid on the second screen", SCREEN[0]), ("Show grid on the other screen", (-2560, 0, 0, 1440))):
+        for said, field in (
+            ("Grid on screen one", (-2560, 0, 0, 1440)),
+            ("Show the grid on the second screen", SCREEN[0]),
+            ("Show grid on the other screen", (-2560, 0, 0, 1440)),
+        ):
             self.tell(said)
             self.assertEqual(self.reach.field(), field, said)
         self.tell("Grid on screen three")
@@ -690,7 +879,11 @@ class Grid(Case):
         self.assertIsNone(self.steps)
         self.assertIn("Pay now", self.spoken[-1])
         self.tell("Yes, pay")
-        self.assertEqual([self.steps[key] for key in ("how", "x", "title")], ["click", 960, "Pay now"], "it is looked for once more before the click")
+        self.assertEqual(
+            [self.steps[key] for key in ("how", "x", "title")],
+            ["click", 960, "Pay now"],
+            "it is looked for once more before the click",
+        )
 
     def test_hide_and_stop(self):
         for word in ("Hide grid", "Hide the grid", "Close the grid", "Stop"):
@@ -704,13 +897,19 @@ class Drag(Case):
         return [(self.steps[end]["x"], self.steps[end]["y"]) for end in ("start", "end")]
 
     def test_by_name(self):
-        self.controls[42] = [control("voice test.txt", 10, 100, 100, 100, ROW), control("Documents", 300, 100, 100, 100, ROW)]
+        self.controls[42] = [
+            control("voice test.txt", 10, 100, 100, 100, ROW),
+            control("Documents", 300, 100, 100, 100, ROW),
+        ]
         self.tell("Drag voice test to Documents.")
         self.assertEqual((self.steps["kind"], self.ends()), ("drag", [(60, 150), (350, 150)]))
 
     def test_a_row_of_the_file_list_is_taken_by_its_name(self):
         self.front = wu.Window(42, "Files", "CabinetWClass", 218, "explorer.exe", (0, 0, 900, 600))
-        self.controls[42] = [control("voice test.txt", 200, 100, 600, 24, ROW), control("Documents", 200, 124, 600, 24, ROW)]
+        self.controls[42] = [
+            control("voice test.txt", 200, 100, 600, 24, ROW),
+            control("Documents", 200, 124, 600, 24, ROW),
+        ]
         self.tell("Drag voice test to Documents")
         self.assertLess(self.ends()[0][0], 260, "further right only a frame would be drawn")
 
@@ -759,7 +958,10 @@ class Drag(Case):
         self.assertEqual(self.ends(), [(140, 92), (1600, 900)])
 
     def test_the_bin_is_asked_about(self):
-        self.controls[42] = [control("voice test.txt", 10, 100, 100, 100, ROW), control("Recycle Bin", 300, 100, 100, 100, ROW)]
+        self.controls[42] = [
+            control("voice test.txt", 10, 100, 100, 100, ROW),
+            control("Recycle Bin", 300, 100, 100, 100, ROW),
+        ]
         self.tell("Drag voice test to Recycle Bin")
         self.assertIsNone(self.steps)
         self.assertIn("Shall I?", self.spoken[-1])
@@ -776,7 +978,9 @@ class Rolling(Case):
 
     def test_words_while_it_runs(self):
         self.tell("Start scrolling down.")
-        self.assertEqual((self.steps["kind"], self.steps["way"], self.steps["x"], self.steps["y"]), ("roll", "down", 450, 300))
+        self.assertEqual(
+            (self.steps["kind"], self.steps["way"], self.steps["x"], self.steps["y"]), ("roll", "down", 450, 300)
+        )
         for said in ("Faster.", "Slower", "Slow down", "Wait.", "Continue", "Start scrolling up"):
             self.tell(said)
         self.assertEqual(self.told(), ["faster", "slower", "slower", "hold", "go", "up"])
@@ -816,7 +1020,7 @@ class Rolling(Case):
         self.tell("Start scrolling down")
         self.hear("Show numbers")
         self.done()
-        pump(.6, lambda: self.tags())
+        pump(0.6, lambda: self.tags())
         self.assertEqual(len(self.tags()), 1)
 
 
@@ -874,9 +1078,9 @@ class Held(Case):
         self.tell("Hold shift")
         self.hear("Stop")
         self.assertEqual((self.reach.held, self.pill()), ([], ""))
-        with patch.object(reach, "HELD", .05):
+        with patch.object(reach, "HELD", 0.05):
             self.tell("Hold alt")
-            pump(.15)
+            pump(0.15)
         self.assertEqual(self.reach.held, [])
         self.assertIn("released", self.spoken[-1])
 
@@ -907,7 +1111,7 @@ class Look(Case):
         for n, (tag, rect) in enumerate(zip(tags, rects)):
             self.assertGreaterEqual(tag[0], area[0]), self.assertGreaterEqual(tag[1], area[1])
             self.assertLessEqual(tag[0] + tag[2], area[2]), self.assertLessEqual(tag[1] + tag[3], area[3])
-            self.assertLessEqual(touches(tag, rect), .5 * rect[2] * rect[3], (scale, rect, tag))
+            self.assertLessEqual(touches(tag, rect), 0.5 * rect[2] * rect[3], (scale, rect, tag))
             self.assertGreaterEqual(tag[3], 11 * 96 / 72 * scale, "11 points and more")
         for n, tag in enumerate(tags):
             self.assertFalse(any(touches(tag, other) for other in tags[:n]), (scale, tag))
@@ -917,10 +1121,19 @@ class Look(Case):
             area = -1920, 100, round(-1920 + 1920 * scale), round(100 + 1080 * scale)
             l, t, r, b = area
             s = lambda n: round(n * scale)
-            self.check([(l + s(40 * n), t, s(32), s(32)) for n in range(40)], area, scale)                       # a toolbar at the edge
-            self.check([(l, t + s(24 * n), s(300), s(22)) for n in range(40)], area, scale)                      # a list
-            self.check([(l, t, s(16), s(16)), (r - s(16), t, s(16), s(16)), (l, b - s(16), s(16), s(16)), (r - s(16), b - s(16), s(16), s(16))], area, scale)
-            self.check([(l + 10, t + 10, r - l - 20, b - t - 20)], area, scale)                                   # one big field
+            self.check([(l + s(40 * n), t, s(32), s(32)) for n in range(40)], area, scale)  # a toolbar at the edge
+            self.check([(l, t + s(24 * n), s(300), s(22)) for n in range(40)], area, scale)  # a list
+            self.check(
+                [
+                    (l, t, s(16), s(16)),
+                    (r - s(16), t, s(16), s(16)),
+                    (l, b - s(16), s(16), s(16)),
+                    (r - s(16), b - s(16), s(16), s(16)),
+                ],
+                area,
+                scale,
+            )
+            self.check([(l + 10, t + 10, r - l - 20, b - t - 20)], area, scale)  # one big field
 
     def paint(self, board, scale, ground):
         w, h = (board.area[2] - board.area[0], board.area[3] - board.area[1])
@@ -940,9 +1153,13 @@ class Look(Case):
                 image = self.paint(self.reach.boards[0], scale, ground)
                 for tag in self.tags().values():
                     x, y, w, h = (round(n) for n in tag.rect)
-                    light = [image.pixelColor(i, j).lightnessF() for i in range(x + 1, x + w - 1) for j in range(y + 1, y + h - 1)]
-                    self.assertGreater(max(light) - min(light), .45, (scale, ground))
-                    self.assertGreater(sum(n < .2 for n in light), 10, "digits")
+                    light = [
+                        image.pixelColor(i, j).lightnessF()
+                        for i in range(x + 1, x + w - 1)
+                        for j in range(y + 1, y + h - 1)
+                    ]
+                    self.assertGreater(max(light) - min(light), 0.45, (scale, ground))
+                    self.assertGreater(sum(n < 0.2 for n in light), 10, "digits")
                 self.assertEqual(image.pixelColor(900, 900).name(), image.pixelColor(1500, 900).name())
             self.tell("Hide numbers")
 
@@ -960,7 +1177,11 @@ class Look(Case):
         self.tell("Show numbers")
         board = self.reach.boards[0]
         flags = board.windowFlags()
-        for flag in (reach.Qt.WindowTransparentForInput, reach.Qt.WindowDoesNotAcceptFocus, reach.Qt.WindowStaysOnTopHint):
+        for flag in (
+            reach.Qt.WindowTransparentForInput,
+            reach.Qt.WindowDoesNotAcceptFocus,
+            reach.Qt.WindowStaysOnTopHint,
+        ):
             self.assertTrue(flags & flag)
         self.assertTrue(overlay.protect.called)
         self.tell("Hide numbers")
@@ -973,7 +1194,7 @@ class Look(Case):
         rects = [(5 + 60 * (n % 30), 5 + 30 * (n // 30), 50, 18) for n in range(150)]
         began = time.perf_counter()
         reach.places(rects, SCREEN[0], 1)
-        self.assertLess(time.perf_counter() - began, .5)
+        self.assertLess(time.perf_counter() - began, 0.5)
 
 
 if __name__ == "__main__":

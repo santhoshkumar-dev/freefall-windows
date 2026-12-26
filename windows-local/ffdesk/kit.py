@@ -1,19 +1,67 @@
 """The windows of Freefall and what is on them: light or dark grey, as Windows is. Only what can be pressed or is chosen wears the colour
 that the user has picked. The words are set like the answers on the screen, and everything is painted here.
 """
+
 import math
 from types import SimpleNamespace as NS
 
 from PySide6.QtCore import QEasingCurve, QPointF, QRectF, QSize, Qt, QVariantAnimation, Signal
-from PySide6.QtGui import QColor, QCursor, QFontMetricsF, QPainter, QPainterPath, QPen, QPixmap, QTextLayout, QTextOption
-from PySide6.QtWidgets import (QAbstractButton, QApplication, QButtonGroup, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QScrollArea,
-                               QSizePolicy, QVBoxLayout, QWidget)
+from PySide6.QtGui import (
+    QColor,
+    QCursor,
+    QFontMetricsF,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPixmap,
+    QTextLayout,
+    QTextOption,
+)
+from PySide6.QtWidgets import (
+    QAbstractButton,
+    QApplication,
+    QButtonGroup,
+    QComboBox,
+    QDialog,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QScrollArea,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
 
 from . import colours, glass
 from .common import Voiced
 
-GREY = dict(light=dict(back="#f7f7f8", side="#eeeef0", card="#ffffff", field="#ffffff", line="#dcdce1", ink="#17171a", sub="#66666e", off="#c4c4cb", over="#e9e9ec", bad="#b42335"),
-            dark=dict(back="#1a1a1c", side="#131315", card="#232326", field="#131315", line="#35353a", ink="#f3f3f5", sub="#a1a1a9", off="#4d4d54", over="#2c2c30", bad="#ff8b93"))
+GREY = dict(
+    light=dict(
+        back="#f7f7f8",
+        side="#eeeef0",
+        card="#ffffff",
+        field="#ffffff",
+        line="#dcdce1",
+        ink="#17171a",
+        sub="#66666e",
+        off="#c4c4cb",
+        over="#e9e9ec",
+        bad="#b42335",
+    ),
+    dark=dict(
+        back="#1a1a1c",
+        side="#131315",
+        card="#232326",
+        field="#131315",
+        line="#35353a",
+        ink="#f3f3f5",
+        sub="#a1a1a9",
+        off="#4d4d54",
+        over="#2c2c30",
+        bad="#ff8b93",
+    ),
+)
 SIZES = dict(title=23, head=15.5, text=13.5, small=12.5)
 ICONS = ("Segoe Fluent Icons", "Segoe MDL2 Assets")
 LEFT = Qt.AlignLeft | Qt.AlignVCenter
@@ -22,7 +70,11 @@ LEFT = Qt.AlignLeft | Qt.AlignVCenter
 def tone(theme):
     """The greys of today, the picked colour to fill something with (`main`, under white words), and the same as a line or as words (`lit`)."""
     one = colours.get(theme.scheme)
-    return NS(**{name: QColor(value) for name, value in GREY["dark" if theme.dark else "light"].items()}, main=QColor(one.main), lit=QColor(one.work[1] if theme.dark else one.main))
+    return NS(
+        **{name: QColor(value) for name, value in GREY["dark" if theme.dark else "light"].items()},
+        main=QColor(one.main),
+        lit=QColor(one.work[1] if theme.dark else one.main),
+    )
 
 
 def face(role="text"):
@@ -35,8 +87,8 @@ def glyphs(size):
     return font
 
 
-SLASHES = "/\u200a/"       # the typeface sets the two of “http://” so close that they look like one
-AIRY = 1.2          # from one line to the next, more than the typeface has by itself
+SLASHES = "/\u200a/"  # the typeface sets the two of “http://” so close that they look like one
+AIRY = 1.2  # from one line to the next, more than the typeface has by itself
 
 
 def flow(text, font, wide):
@@ -51,7 +103,7 @@ def flow(text, font, wide):
         layout.beginLayout()
         while (line := layout.createLine()).isValid():
             line.setLineWidth(max(20.0, wide))
-            found.append((part[line.textStart():line.textStart() + line.textLength()].rstrip(), y))
+            found.append((part[line.textStart() : line.textStart() + line.textLength()].rstrip(), y))
             most, y = max(most, line.naturalTextWidth()), y + step
         layout.endLayout()
         if not part:
@@ -85,7 +137,10 @@ class Words(QLabel):
         return self.wordWrap()
 
     def sizeHint(self):
-        m, (_, high, wide) = self.contentsMargins(), flow(self.text(), self.font(), 420.0 if self.wordWrap() else 100000.0)
+        m, (_, high, wide) = (
+            self.contentsMargins(),
+            flow(self.text(), self.font(), 420.0 if self.wordWrap() else 100000.0),
+        )
         return QSize(math.ceil(wide) + 1 + m.left() + m.right(), math.ceil(high) + m.top() + m.bottom())
 
     def minimumSizeHint(self):
@@ -96,8 +151,22 @@ class Words(QLabel):
         r = QRectF(self.rect()).adjusted(m.left(), m.top(), -m.right(), -m.bottom())
         role, theme = self.property("role"), getattr(self.window(), "theme", None)
         t = tone(theme) if theme else None
-        p.setPen(self.palette().windowText().color() if not t else t.bad if role == "bad" else t.sub if role == "small" else t.ink)
-        pour(p, r, flow(self.text(), self.font(), r.width() if self.wordWrap() else 100000.0)[0], self.font(), self.alignment())
+        p.setPen(
+            self.palette().windowText().color()
+            if not t
+            else t.bad
+            if role == "bad"
+            else t.sub
+            if role == "small"
+            else t.ink
+        )
+        pour(
+            p,
+            r,
+            flow(self.text(), self.font(), r.width() if self.wordWrap() else 100000.0)[0],
+            self.font(),
+            self.alignment(),
+        )
         p.end()
 
 
@@ -109,7 +178,9 @@ def words(text, role="text", wrap=True):
     w.setProperty("role", role)
     w.setFont(face("small" if role == "bad" else role))
     w.setText(text)
-    how = QSizePolicy(QSizePolicy.Preferred if wrap else QSizePolicy.Fixed, QSizePolicy.Minimum if wrap else QSizePolicy.Fixed)
+    how = QSizePolicy(
+        QSizePolicy.Preferred if wrap else QSizePolicy.Fixed, QSizePolicy.Minimum if wrap else QSizePolicy.Fixed
+    )
     how.setHeightForWidth(wrap)
     w.setSizePolicy(how)
     return w
@@ -183,8 +254,10 @@ def scrolling():
 
 # ---- what can be pressed
 
+
 class Press(QAbstractButton):
     """`kind` tells whoever works by voice what it is: a switch, a choice, a page, or a button."""
+
     kind = "button"
 
     def __init__(self, theme, title, detail=""):
@@ -196,7 +269,7 @@ class Press(QAbstractButton):
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.StrongFocus)
         self.setAttribute(Qt.WA_Hover)
-        self.ring = False                   # it got there with the keyboard
+        self.ring = False  # it got there with the keyboard
         theme.changed.connect(self.update)
 
     def focusInEvent(self, event):
@@ -219,7 +292,7 @@ class Press(QAbstractButton):
         p.setRenderHint(QPainter.Antialiasing)
         t = tone(self.theme)
         if not self.isEnabled():
-            p.setOpacity(.45)
+            p.setOpacity(0.45)
         self.draw(p, t, QRectF(self.rect()))
         if self.ring and self.hasFocus():
             self.box(p, QRectF(self.rect()).adjusted(1, 1, -1, -1), self.round_(), None, t.lit, 1.6)
@@ -253,7 +326,10 @@ class Button(Press):
             self.clicked.connect(lambda _=False: then())
 
     def sizeHint(self):
-        return QSize(round(QFontMetricsF(face()).horizontalAdvance(self.title)) + dict(main=44, plain=30, quiet=16)[self.look], dict(main=38, plain=33, quiet=30)[self.look])
+        return QSize(
+            round(QFontMetricsF(face()).horizontalAdvance(self.title)) + dict(main=44, plain=30, quiet=16)[self.look],
+            dict(main=38, plain=33, quiet=30)[self.look],
+        )
 
     def draw(self, p, t, r):
         hot = self.underMouse() and self.isEnabled()
@@ -289,6 +365,7 @@ class Cross(Press):
 
 class Tall(Press):
     """One that is as wide as there is room, and as high as its words need."""
+
     PAD, SIDE = 13, 16
 
     def __init__(self, *more):
@@ -303,7 +380,10 @@ class Tall(Press):
 
     def lines(self, wide):
         """The title and what stands below it, each with its lines and its height."""
-        return [flow(text, face(role), self.room(wide))[:2] if text else ([], 0) for text, role in ((self.title, "text"), (self.detail, "small"))]
+        return [
+            flow(text, face(role), self.room(wide))[:2] if text else ([], 0)
+            for text, role in ((self.title, "text"), (self.detail, "small"))
+        ]
 
     def hasHeightForWidth(self):
         return True
@@ -331,13 +411,14 @@ class Tall(Press):
 
 class Switch(Tall):
     """`changed(on)` is called when it was turned. `before(on)`: what has to be asked before that is done by voice, see Voiced.press."""
+
     kind = "switch"
 
     def __init__(self, theme, title, detail="", on=False, changed=None, before=None):
         super().__init__(theme, title, detail)
         self.setCheckable(True)
         self.setChecked(bool(on))
-        self.at = float(bool(on))           # the knob on its way, 0 to 1
+        self.at = float(bool(on))  # the knob on its way, 0 to 1
         self.before = before or (lambda on: None)
         self.way = QVariantAnimation(self, duration=140, easingCurve=QEasingCurve.OutCubic)
         self.way.valueChanged.connect(self.moved)
@@ -372,6 +453,7 @@ class Switch(Tall):
 
 class Choice(Tall):
     """One of several, with some words about it. `note`: a short remark at its right side."""
+
     kind = "choice"
     SIDE, PAD = 18, 15
 
@@ -382,18 +464,32 @@ class Choice(Tall):
         self.setChecked(on)
 
     def room(self, wide):
-        return wide - 2 * self.SIDE - 30 - (QFontMetricsF(face("small")).horizontalAdvance(self.note) + 14 if self.note else 0)
+        return (
+            wide
+            - 2 * self.SIDE
+            - 30
+            - (QFontMetricsF(face("small")).horizontalAdvance(self.note) + 14 if self.note else 0)
+        )
 
     def draw(self, p, t, r):
         on = self.isChecked()
-        self.box(p, r, 12, t.over if self.underMouse() and not on else t.card, t.lit if on else t.line, 1.6 if on else 1)
+        self.box(
+            p, r, 12, t.over if self.underMouse() and not on else t.card, t.lit if on else t.line, 1.6 if on else 1
+        )
         dot = QRectF(r.left() + self.SIDE, r.center().y() - 8, 16, 16)
         self.box(p, dot, 8, t.main if on else None, None if on else t.off, 1.4)
         if on:
             self.box(p, dot.adjusted(5, 5, -5, -5), 3, QColor("white"))
         self.told(p, t, r, r.left() + self.SIDE + 30)
         if self.note:
-            self.write(p, r.adjusted(0, 0, -self.SIDE, 0), self.note, t.lit if on else t.sub, "small", Qt.AlignRight | Qt.AlignVCenter)
+            self.write(
+                p,
+                r.adjusted(0, 0, -self.SIDE, 0),
+                self.note,
+                t.lit if on else t.sub,
+                "small",
+                Qt.AlignRight | Qt.AlignVCenter,
+            )
 
     def round_(self):
         return 12
@@ -401,6 +497,7 @@ class Choice(Tall):
 
 class Part(Press):
     """One of the short words of Pick."""
+
     kind = "segment"
 
     def __init__(self, theme, title):
@@ -424,6 +521,7 @@ class Part(Press):
 
 class Pick(QWidget):
     """A few short words, one of which counts."""
+
     picked = Signal(int)
 
     def __init__(self, theme, name, options, now=0, changed=None):
@@ -452,6 +550,7 @@ class Pick(QWidget):
 
 class Dot(Press):
     """One colour set: the blossom as it looks with it."""
+
     kind = "choice"
 
     def __init__(self, theme, name, then):
@@ -471,7 +570,16 @@ class Dot(Press):
 
     def draw(self, p, t, r):
         if self.isChecked() or self.underMouse():
-            self.box(p, r, 21, t.over, QColor(colours.get(self.name).main if not self.theme.dark else colours.get(self.name).work[1]) if self.isChecked() else None, 1.8)
+            self.box(
+                p,
+                r,
+                21,
+                t.over,
+                QColor(colours.get(self.name).main if not self.theme.dark else colours.get(self.name).work[1])
+                if self.isChecked()
+                else None,
+                1.8,
+            )
         glass.blossom(p, r.center(), 27, "working", 1.0, still=True, name=self.name)
 
     def round_(self):
@@ -480,6 +588,7 @@ class Dot(Press):
 
 class Page(Press):
     """A line of the list at the left side of the settings."""
+
     kind = "page"
 
     def __init__(self, theme, title, sign):
@@ -501,13 +610,14 @@ class Page(Press):
 
 # ---- what is filled in
 
+
 class Line(QLineEdit):
     def __init__(self, hint="", text="", name=""):
         super().__init__(text)
         self.setPlaceholderText(hint)
         self.setAccessibleName(name or hint)
         font = face()
-        font.setKerning(False)              # an address is read letter by letter, see SLASHES
+        font.setKerning(False)  # an address is read letter by letter, see SLASHES
         self.setFont(font)
         self.setFixedHeight(36)
 
@@ -560,7 +670,7 @@ class Group(QFrame):
         p.setPen(QPen(t.line, 1))
         shown = [w for n in range(self.box.count()) if (w := self.box.itemAt(n).widget()) and not w.isHidden()]
         for w in shown[1:]:
-            p.drawLine(QPointF(16, w.y() + .5), QPointF(self.width() - 16, w.y() + .5))
+            p.drawLine(QPointF(16, w.y() + 0.5), QPointF(self.width() - 16, w.y() + 0.5))
         p.end()
 
 
@@ -574,20 +684,42 @@ class Row(QWidget):
         told = column(left, 2)
         told.addWidget(words(title))
         self.detail = words(detail, "small")
-        told.addWidget(self.detail)         # first into the page. What is shown without a place becomes a window of its own for a moment
+        told.addWidget(
+            self.detail
+        )  # first into the page. What is shown without a place becomes a window of its own for a moment
         self.detail.setVisible(bool(detail))
         if below:
             box.addWidget(left)
-            if things:                  # they fill the line when one of them may grow
+            if things:  # they fill the line when one of them may grow
                 box.addWidget(beside(*things, *([] if any(isinstance(one, tuple) for one in things) else [None])))
         else:
             box.addWidget(beside((left, 1), *things, gap=14))
 
 
+class Gauge(QWidget):
+    """How much of something is left: a line that is filled from the left."""
+
+    def __init__(self, theme, part):
+        super().__init__()
+        self.theme, self.part = theme, max(0.0, min(1.0, part))
+        self.setFixedHeight(6)
+        theme.changed.connect(self.update)
+
+    def paintEvent(self, event):
+        p, t, r = QPainter(self), tone(self.theme), QRectF(self.rect())
+        p.setRenderHint(QPainter.Antialiasing)
+        Press.box(p, r, 3, t.off)
+        if self.part:
+            Press.box(p, QRectF(0, 0, max(6.0, r.width() * self.part), 6), 3, t.main)
+        p.end()
+
+
 # ---- the window
+
 
 class Sheet(Voiced, QDialog):
     """A window without the frame of Windows: rounded, with a soft shadow. It is moved by its upper edge."""
+
     AIR, ROUND = 20, 14
 
     def __init__(self, desk, title, wide, high, side=0):
@@ -595,7 +727,7 @@ class Sheet(Voiced, QDialog):
         self.d, self.theme, self.side = desk, desk.theme, side
         self.setWindowTitle(title)
         self.setAttribute(Qt.WA_TranslucentBackground)
-        self.shade = None                   # its shadow, painted once for each size
+        self.shade = None  # its shadow, painted once for each size
         screen = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
         room = screen.availableGeometry()
         self.resize(min(wide, room.width() - 16) + 2 * self.AIR, min(high, room.height() - 16) + 2 * self.AIR)
@@ -642,7 +774,12 @@ class Sheet(Voiced, QDialog):
             p = QPainter(self.shade)
             p.setRenderHint(QPainter.Antialiasing)
             for n in range(self.AIR - 2, 0, -2):
-                Press.box(p, r.adjusted(-n, -n + 4, n, n + 4 if n < self.AIR - 4 else n), self.ROUND + n, QColor(0, 0, 0, 7 if self.theme.dark else 5))
+                Press.box(
+                    p,
+                    r.adjusted(-n, -n + 4, n, n + 4 if n < self.AIR - 4 else n),
+                    self.ROUND + n,
+                    QColor(0, 0, 0, 7 if self.theme.dark else 5),
+                )
             Press.box(p, r, self.ROUND, t.back)
             if self.side:
                 path = QPainterPath()

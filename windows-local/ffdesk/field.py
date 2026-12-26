@@ -3,6 +3,7 @@ For a question that wants a yes or a no it holds the two buttons.
 
 It is always black, whatever colours are worn, like the answers. It takes the keyboard only when it is clicked or called.
 """
+
 import math
 
 from PySide6.QtCore import QEasingCurve, QEvent, QPointF, QRectF, Qt, QTimer, QVariantAnimation
@@ -11,13 +12,14 @@ from PySide6.QtWidgets import QAbstractButton, QLineEdit, QWidget
 
 from . import colours, glass
 
-AIR = 16                # around the capsule, for its shadow
-QUIET = "#9a9aa3"       # words that only say what could stand there
+AIR = 16  # around the capsule, for its shadow
+QUIET = "#9a9aa3"  # words that only say what could stand there
 HINT = "Ask or type"
 
 
 class Ask(QLineEdit):
     """What is typed. One line, as long as it has to be."""
+
     toPlainText = QLineEdit.text
     setPlainText = QLineEdit.setText
 
@@ -31,12 +33,13 @@ class Knob(QAbstractButton):
         self.setToolTip(hint)
         self.setAccessibleName(hint)
         self.setCursor(Qt.PointingHandCursor)
-        self.setFocusPolicy(Qt.NoFocus)         # the keyboard stays where it is
+        self.setFocusPolicy(Qt.NoFocus)  # the keyboard stays where it is
         self.setAttribute(Qt.WA_Hover)
         self.clicked.connect(lambda _=False: then())
 
     def paintEvent(self, event):
         from .kit import glyphs
+
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         r, hot = QRectF(self.rect()), self.underMouse()
@@ -45,17 +48,23 @@ class Knob(QAbstractButton):
             p.setBrush(QColor(255, 255, 255, 255 if hot else 232))
             p.drawEllipse(r.adjusted(1, 1, -1, -1))
             # An arrow that points up
-            c, k = r.center(), r.height() * .17
-            p.setPen(QPen(QColor(glass.INK), r.height() * .075, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            c, k = r.center(), r.height() * 0.17
+            p.setPen(QPen(QColor(glass.INK), r.height() * 0.075, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
             p.drawLine(QPointF(c.x(), c.y() + 1.25 * k), QPointF(c.x(), c.y() - 1.25 * k))
-            p.drawPolyline([QPointF(c.x() - k, c.y() - .25 * k), QPointF(c.x(), c.y() - 1.25 * k), QPointF(c.x() + k, c.y() - .25 * k)])
+            p.drawPolyline(
+                [
+                    QPointF(c.x() - k, c.y() - 0.25 * k),
+                    QPointF(c.x(), c.y() - 1.25 * k),
+                    QPointF(c.x() + k, c.y() - 0.25 * k),
+                ]
+            )
         else:
             if hot:
                 p.setPen(Qt.NoPen)
                 p.setBrush(QColor(255, 255, 255, 30))
                 p.drawEllipse(r)
             p.setPen(QColor(255, 255, 255, 255 if hot or self.on else 190))
-            p.setFont(glyphs(r.height() * .5))
+            p.setFont(glyphs(r.height() * 0.5))
             p.drawText(r, Qt.AlignCenter, self.sign)
         p.end()
 
@@ -89,6 +98,7 @@ class Word(QAbstractButton):
 
 class Field(QWidget):
     """`shape`: "" when it is not there, "rest", "open" while something is typed, "ask" for yes and no."""
+
     LETTER = 13.5
     SIZE = dict(rest=(168, 32), open=(460, 40), ask=(172, 38))
 
@@ -104,7 +114,9 @@ class Field(QWidget):
         self.entry = Ask(self)
         self.entry.setMaxLength(4000)
         self.entry.setFrame(False)
-        self.entry.setStyleSheet(f"QLineEdit {{background:transparent;border:none;padding:0;color:{glass.PAPER};selection-background-color:#5a5a64;selection-color:{glass.PAPER}}}")
+        self.entry.setStyleSheet(
+            f"QLineEdit {{background:transparent;border:none;padding:0;color:{glass.PAPER};selection-background-color:#5a5a64;selection-color:{glass.PAPER}}}"
+        )
         shades = self.entry.palette()
         shades.setColor(QPalette.PlaceholderText, QColor(QUIET))
         self.entry.setPalette(shades)
@@ -118,7 +130,10 @@ class Field(QWidget):
         self.gear = Knob(self, "\ue713", "Settings", lambda: self.d.open_settings())
         self.go = Knob(self, "", "Send", self.send)
         self.go.solid = True
-        self.no, self.yes = Word(self, "No", False, lambda: self.d.answer_with(False)), Word(self, "Yes", True, lambda: self.d.answer_with(True))
+        self.no, self.yes = (
+            Word(self, "No", False, lambda: self.d.answer_with(False)),
+            Word(self, "Yes", True, lambda: self.d.answer_with(True)),
+        )
         self.way = QVariantAnimation(self, duration=230, easingCurve=QEasingCurve.OutCubic)
         self.way.valueChanged.connect(self.step)
         self.way.finished.connect(self.arrived)
@@ -129,11 +144,14 @@ class Field(QWidget):
     def fit(self):
         """In the middle below the blossom, large enough for its widest shape. What is not painted lets every click through."""
         self.k = k = self.status.k
-        wide, high = max(w for w, _ in self.SIZE.values()) * k + 2 * AIR, max(h for _, h in self.SIZE.values()) * k + 2 * AIR
+        wide, high = (
+            max(w for w, _ in self.SIZE.values()) * k + 2 * AIR,
+            max(h for _, h in self.SIZE.values()) * k + 2 * AIR,
+        )
         self.resize(math.ceil(wide), math.ceil(high))
         top, panel = self.status.y() + self.status.TOP * k, self.d.handsfree.panel
         if self.shape == "ask" and panel.isVisible() and panel.place == "top":
-            top = panel.y() + panel.capsule().bottom() + 9 * k          # the question stands above its buttons
+            top = panel.y() + panel.capsule().bottom() + 9 * k  # the question stands above its buttons
         self.move(round(self.status.x() + self.status.width() / 2 - self.width() / 2), round(top - AIR))
         self.entry.setFont(glass.face((self.LETTER + 1) * k, 430))
         self.place_parts()
@@ -147,19 +165,33 @@ class Field(QWidget):
         side = min(r.height() - 6 * k, 30 * k)
         mid = r.center().y()
 
-        def put(part, x, wide=side): part.setGeometry(round(x), round(mid - side / 2), round(wide), round(side))
+        def put(part, x, wide=side):
+            part.setGeometry(round(x), round(mid - side / 2), round(wide), round(side))
+
         there, open_ = bool(self.shape), self.shape == "open"
-        grown = there and self.wide > .8 * self.SIZE[self.shape][0] * k
+        grown = there and self.wide > 0.8 * self.SIZE[self.shape][0] * k
         plain = there and self.shape != "ask"
         full = open_ and bool(self.entry.text().strip())
         put(self.mic, r.left() + 4 * k)
         put(self.gear, r.right() - side - 4 * k - (side + 3 * k if full else 0))
         put(self.go, r.right() - side - 4 * k)
-        for part, seen in ((self.mic, plain and grown), (self.gear, plain and grown), (self.go, full and grown), (self.entry, open_), (self.no, self.shape == "ask" and grown), (self.yes, self.shape == "ask" and grown)):
+        for part, seen in (
+            (self.mic, plain and grown),
+            (self.gear, plain and grown),
+            (self.go, full and grown),
+            (self.entry, open_),
+            (self.no, self.shape == "ask" and grown),
+            (self.yes, self.shape == "ask" and grown),
+        ):
             if part.isVisibleTo(self) != seen:
                 part.setVisible(seen)
         x = r.left() + side + 12 * k
-        self.entry.setGeometry(round(x), round(r.top() + 2), max(10, round(r.right() - x - (2 * side if full else side) - 14 * k)), round(r.height() - 4))
+        self.entry.setGeometry(
+            round(x),
+            round(r.top() + 2),
+            max(10, round(r.right() - x - (2 * side if full else side) - 14 * k)),
+            round(r.height() - 4),
+        )
         half = (r.width() - 14 * k) / 2
         put(self.no, r.left() + 5 * k, half)
         put(self.yes, r.right() - 5 * k - half, half)
@@ -177,14 +209,18 @@ class Field(QWidget):
             pill = self.status.pill()
             self.wide, self.high, self.solid = max(pill.width(), 60 * self.k), pill.height(), 0.0
         if was == "ask" and self.d.handsfree.panel.raised:
-            self.d.handsfree.panel.away()           # the question makes room at once
+            self.d.handsfree.panel.away()  # the question makes room at once
         if was == "open":
             self.entry.clear()
             self.hint = HINT
         self.mic.on = self.d.listener.active
         size = self.SIZE.get(shape)
         self.from_ = self.wide, self.high, self.solid
-        self.to = (size[0] * self.k, size[1] * self.k, 1.0) if size else (self.status.pill().width(), self.status.pill().height(), 0.0)
+        self.to = (
+            (size[0] * self.k, size[1] * self.k, 1.0)
+            if size
+            else (self.status.pill().width(), self.status.pill().height(), 0.0)
+        )
         self.place_parts()
         self.way.stop()
         if shape and not self.isVisible():
@@ -236,7 +272,7 @@ class Field(QWidget):
         text = self.entry.text().strip()
         if text:
             self.d.run(text)
-            if not self.entry.text().strip():           # it was taken
+            if not self.entry.text().strip():  # it was taken
                 self.leave(True)
 
     def eventFilter(self, what, event):
@@ -244,11 +280,11 @@ class Field(QWidget):
             if event.type() == QEvent.KeyPress and event.key() == Qt.Key_Escape:
                 self.entry.clear()
                 if self.d.pending_q or self.d.plan.asked:
-                    self.d.stop_task()                  # no answer is an answer too
+                    self.d.stop_task()  # no answer is an answer too
                 self.leave(True)
                 return True
             if event.type() == QEvent.FocusOut and self.shape == "open" and not self.entry.text().strip():
-                self.left.start()                       # they clicked somewhere else
+                self.left.start()  # they clicked somewhere else
             if event.type() == QEvent.FocusIn:
                 self.left.stop()
         return super().eventFilter(what, event)
@@ -280,10 +316,13 @@ class Field(QWidget):
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(255, 255, 255, 14))
             p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
-        if self.shape == "rest" and self.solid > .5:
+        if self.shape == "rest" and self.solid > 0.5:
             p.setPen(QColor("#d4d4da" if self.hot else QUIET))
             p.setFont(glass.face(self.LETTER * self.k, 430))
-            p.setOpacity(min(1.0, (self.solid - .5) * 2))
+            p.setOpacity(min(1.0, (self.solid - 0.5) * 2))
             metrics = QFontMetricsF(p.font())
-            p.drawText(QPointF(r.left() + 40 * self.k, r.center().y() + metrics.capHeight() / 2), metrics.elidedText(HINT, Qt.ElideRight, r.width() - 74 * self.k))
+            p.drawText(
+                QPointF(r.left() + 40 * self.k, r.center().y() + metrics.capHeight() / 2),
+                metrics.elidedText(HINT, Qt.ElideRight, r.width() - 74 * self.k),
+            )
         p.end()

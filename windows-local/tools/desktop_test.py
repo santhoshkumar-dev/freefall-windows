@@ -2,6 +2,7 @@
 No input is sent and no real window is touched. Run from the project root:
     app\\brain\\python\\python.exe -I -B -X utf8 tools\\desktop_test.py
 """
+
 import sys
 from pathlib import Path
 
@@ -25,14 +26,21 @@ def check(name, got, want):
 
 def kinds(text, router=None):
     items = WA.plan(text, router)
-    return None if items is None else [(i.kind, i.target, i.arg) if isinstance(i, WA.Op) else ("plan", i.kind) for i in items]
+    return (
+        None
+        if items is None
+        else [(i.kind, i.target, i.arg) if isinstance(i, WA.Op) else ("plan", i.kind) for i in items]
+    )
 
 
 # --- parsing (requests from logs/runs and common variations)
 check("minimize misheard", kinds("Can you minimize this strategy, PT?"), [("minimize", "this strategy, pt", "")])
 check("close named tab", kinds("Okay, can you close this Gmail tab?"), [("close_tab", "browser", "gmail")])
-check("chain tab + window", kinds("Can you close this Gmail tab and then maximize the Edge browser?"),
-      [("close_tab", "browser", "gmail"), ("maximize", "the edge browser", "")])
+check(
+    "chain tab + window",
+    kinds("Can you close this Gmail tab and then maximize the Edge browser?"),
+    [("close_tab", "browser", "gmail"), ("maximize", "the edge browser", "")],
+)
 check("scroll", kinds("Can you scroll down?"), [("scroll", "", "down")])
 check("minimize this tab", kinds("Can you minimize this tab?"), [("minimize", "this browser", "")])
 check("close app", kinds("close Microsoft Edge"), [("close", "microsoft edge", "")])
@@ -50,19 +58,29 @@ check("stray word", WA.unclear("React.")[0], "asked")
 check("real request", WA.unclear("open notepad"), None)
 
 # --- continuation of a question
-items, override = WA.continuation('minimize this strategy pt\nYou asked: Do you mean "ChatGPT"? Say yes, or name the window.'
-                                  '\nThe user answered: yes')
+items, override = WA.continuation(
+    'minimize this strategy pt\nYou asked: Do you mean "ChatGPT"? Say yes, or name the window.\nThe user answered: yes'
+)
 check("yes uses the suggested name", override, "ChatGPT")
-items, override = WA.continuation('close strategy pt\nYou asked: Do you mean "ChatGPT"? Say yes, or name the window.'
-                                  '\nThe user answered: no')
+items, override = WA.continuation(
+    'close strategy pt\nYou asked: Do you mean "ChatGPT"? Say yes, or name the window.\nThe user answered: no'
+)
 check("no cancels", items, [])
 
 # --- resolution on mocked windows (no real desktop)
-mock = [Window(1, "ChatGPT", "Chrome_WidgetWin_1", 10, "chatgpt.exe", (0, 0, 800, 600)),
-        Window(2, "Inbox - me - Gmail and 3 more pages - Personal - Microsoft\u200b Edge", "Chrome_WidgetWin_1", 11,
-               "msedge.exe", (0, 0, 800, 600)),
-        Window(3, "Untitled - Notepad", "Notepad", 12, "notepad.exe", (0, 0, 800, 600)),
-        Window(4, "Claude", "Chrome_WidgetWin_1", 13, "claude.exe", (0, 0, 800, 600))]
+mock = [
+    Window(1, "ChatGPT", "Chrome_WidgetWin_1", 10, "chatgpt.exe", (0, 0, 800, 600)),
+    Window(
+        2,
+        "Inbox - me - Gmail and 3 more pages - Personal - Microsoft\u200b Edge",
+        "Chrome_WidgetWin_1",
+        11,
+        "msedge.exe",
+        (0, 0, 800, 600),
+    ),
+    Window(3, "Untitled - Notepad", "Notepad", 12, "notepad.exe", (0, 0, 800, 600)),
+    Window(4, "Claude", "Chrome_WidgetWin_1", 13, "claude.exe", (0, 0, 800, 600)),
+]
 
 
 class MockDesk(WA.Desktop):

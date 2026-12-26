@@ -5,6 +5,7 @@ Used before typing into a field the planner just clicked: a single-line box that
 other text (a search box with the last query) gets that text selected first, so typing replaces it
 instead of producing "thunderradhima".
 """
+
 from __future__ import annotations
 
 import ctypes
@@ -22,8 +23,14 @@ VT_DISPATCH = 9
 
 
 class VARIANT(ctypes.Structure):
-    _fields_ = [("vt", ctypes.c_ushort), ("r1", ctypes.c_ushort), ("r2", ctypes.c_ushort),
-                ("r3", ctypes.c_ushort), ("val", ctypes.c_longlong), ("pad", ctypes.c_longlong)]
+    _fields_ = [
+        ("vt", ctypes.c_ushort),
+        ("r1", ctypes.c_ushort),
+        ("r2", ctypes.c_ushort),
+        ("r3", ctypes.c_ushort),
+        ("val", ctypes.c_longlong),
+        ("pad", ctypes.c_longlong),
+    ]
 
 
 HRESULT = ctypes.c_long
@@ -61,26 +68,6 @@ def _int(ptr, idx, child) -> int | None:
     return out.val & 0xFFFFFFFF
 
 
-def field_at(x: int, y: int) -> dict | None:
-    """-> {"role": int, "text": bool, "password": bool, "value": str|None, "name": str|None} or None."""
-    ole32.CoInitializeEx(None, 2)  # apartment-threaded; harmless if this thread already is
-    acc = ctypes.c_void_p()
-    child = VARIANT()
-    if oleacc.AccessibleObjectFromPoint(wintypes.POINT(int(x), int(y)), ctypes.byref(acc), ctypes.byref(child)) != 0 \
-            or not acc.value:
-        return None
-    try:
-        role = _int(acc.value, _ROLE, child)
-        state = _int(acc.value, _STATE, child) or 0
-        return {"role": role, "text": role in (ROLE_SYSTEM_TEXT, ROLE_SYSTEM_COMBOBOX),
-                "password": bool(state & STATE_SYSTEM_PROTECTED),
-                "value": None if state & STATE_SYSTEM_PROTECTED else _bstr(acc.value, _VALUE, child), "name": _bstr(acc.value, _NAME, child)}
-    except OSError:
-        return None
-    finally:
-        _RELEASE(_vt(acc.value, 2))(acc.value)
-
-
 class GUID(ctypes.Structure):
     _fields_ = [("d1", ctypes.c_ulong), ("d2", ctypes.c_ushort), ("d3", ctypes.c_ushort), ("d4", ctypes.c_ubyte * 8)]
 
@@ -90,23 +77,37 @@ OBJID_CLIENT = -4
 _FOCUS = 18  # get_accFocus
 _QI = ctypes.WINFUNCTYPE(HRESULT, ctypes.c_void_p, ctypes.POINTER(GUID), ctypes.POINTER(ctypes.c_void_p))
 _GET_FOCUS = ctypes.WINFUNCTYPE(HRESULT, ctypes.c_void_p, ctypes.POINTER(VARIANT))
-oleacc.AccessibleObjectFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.POINTER(GUID), ctypes.POINTER(ctypes.c_void_p)]
+oleacc.AccessibleObjectFromWindow.argtypes = [
+    wintypes.HWND,
+    wintypes.DWORD,
+    ctypes.POINTER(GUID),
+    ctypes.POINTER(ctypes.c_void_p),
+]
 
 
 def _describe(ptr, child: VARIANT) -> dict:
     role = _int(ptr, _ROLE, child)
     state = _int(ptr, _STATE, child) or 0
-    return {"role": role, "text": role in (ROLE_SYSTEM_TEXT, ROLE_SYSTEM_COMBOBOX),
-            "password": bool(state & STATE_SYSTEM_PROTECTED),
-            "value": None if state & STATE_SYSTEM_PROTECTED else _bstr(ptr, _VALUE, child), "name": _bstr(ptr, _NAME, child)}
+    return {
+        "role": role,
+        "text": role in (ROLE_SYSTEM_TEXT, ROLE_SYSTEM_COMBOBOX),
+        "password": bool(state & STATE_SYSTEM_PROTECTED),
+        "value": None if state & STATE_SYSTEM_PROTECTED else _bstr(ptr, _VALUE, child),
+        "name": _bstr(ptr, _NAME, child),
+    }
 
 
 def focused(hwnd: int) -> dict | None:
     """The element with keyboard focus inside a top-level window (where typing will go), or None."""
     ole32.CoInitializeEx(None, 2)
     win = ctypes.c_void_p()
-    if oleacc.AccessibleObjectFromWindow(hwnd, OBJID_CLIENT & 0xFFFFFFFF, ctypes.byref(IID_IACCESSIBLE),
-                                         ctypes.byref(win)) != 0 or not win.value:
+    if (
+        oleacc.AccessibleObjectFromWindow(
+            hwnd, OBJID_CLIENT & 0xFFFFFFFF, ctypes.byref(IID_IACCESSIBLE), ctypes.byref(win)
+        )
+        != 0
+        or not win.value
+    ):
         return None
     owned: list[int] = []
     try:

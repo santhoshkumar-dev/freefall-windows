@@ -2,6 +2,7 @@
 whether it really happened. chess.py thinks, chessboard.py sees. The model only says what is wanted: play, make this move, show the best one.
 
 Nothing here knows a website. Between two tasks the desk keeps what is known (`note`), so a game that goes on is not read anew."""
+
 from __future__ import annotations
 
 import re
@@ -10,12 +11,12 @@ from types import SimpleNamespace
 
 from . import chess, chessboard, stockfish
 
-THINK = .8                              # seconds for a move of our own program
-STRONG = 1.5                            # and of Stockfish
+THINK = 0.8  # seconds for a move of our own program
+STRONG = 1.5  # and of Stockfish
 ARROW, INK = "chess-move", "#2f9e57"
-TRIED = 1.1                             # seconds until a move that was made has to show on the board
-UNSURE = 2.5                            # seconds that a board may look like nothing that is possible, before somebody has to look at it
-LATER = 90.0                            # seconds that an arrow waits for the move of the other side
+TRIED = 1.1  # seconds until a move that was made has to show on the board
+UNSURE = 2.5  # seconds that a board may look like nothing that is possible, before somebody has to look at it
+LATER = 90.0  # seconds that an arrow waits for the move of the other side
 SIDES = {1: "White", -1: "Black"}
 MATERIAL = 0, 1, 3, 3, 5, 9, 0
 
@@ -27,16 +28,18 @@ class Lost(Exception):
 class Table:
     def __init__(self, me, note=None):
         self.me, self.board, self.game, self.mine = me, None, None, 0
-        self.sure = True                # it is known whose turn it is, and not only guessed
-        self.window = None              # the place of the window that the board was found in
-        self.refused = set()            # moves that the board did not take, in this position
-        self.last = None                # the picture in small, to see whether something moved
+        self.sure = True  # it is known whose turn it is, and not only guessed
+        self.window = None  # the place of the window that the board was found in
+        self.refused = set()  # moves that the board did not take, in this position
+        self.last = None  # the picture in small, to see whether something moved
         note = note or {}
         if note.get("fen"):
             self.game, self.sure = chess.Game(note["fen"]), note.get("sure", True)
             self.known = chessboard.Board(0, 0, 160)
             self.known.turned, self.mine = bool(note.get("turned")), note.get("mine") or 0
-            self.known.looks = {sign: [(a, b, int(c, 16)) for a, b, c in some] for sign, some in (note.get("looks") or {}).items()}
+            self.known.looks = {
+                sign: [(a, b, int(c, 16)) for a, b, c in some] for sign, some in (note.get("looks") or {}).items()
+            }
         else:
             self.known = None
 
@@ -44,11 +47,21 @@ class Table:
         """What the next task should know."""
         if not self.game or not self.board:
             return None
-        return dict(fen=self.game.fen(), turned=self.board.turned, mine=self.mine, sure=self.sure, looks={sign: [(round(a, 3), round(b, 1), f"{c:x}") for a, b, c in some] for sign, some in self.board.looks.items()})
+        return dict(
+            fen=self.game.fen(),
+            turned=self.board.turned,
+            mine=self.mine,
+            sure=self.sure,
+            looks={
+                sign: [(round(a, 3), round(b, 1), f"{c:x}") for a, b, c in some]
+                for sign, some in self.board.looks.items()
+            },
+        )
 
     # ---- seeing
     def shot(self, rect):
         from .ground import grab
+
         return grab(rect).convert("RGB")
 
     def on_screen(self):
@@ -62,12 +75,18 @@ class Table:
         me = self.me
         win = me.window()
         self.win = win
-        if self.board and self.window == win.rect and chessboard.checkered(self.shot(self.on_screen()), chessboard.Board(0, 0, self.board.side)):
+        if (
+            self.board
+            and self.window == win.rect
+            and chessboard.checkered(self.shot(self.on_screen()), chessboard.Board(0, 0, self.board.side))
+        ):
             return self.read()
         old = self.board or self.known
         found = chessboard.find(self.shot(win.rect))
         if not found:
-            raise Lost("there is no chess board in this window that I can see whole. Open a game, close what lies over the board, or scroll to it")
+            raise Lost(
+                "there is no chess board in this window that I can see whole. Open a game, close what lies over the board, or scroll to it"
+            )
         if old:
             found.looks, found.turned = old.looks, old.turned
         self.board, self.window = found, win.rect
@@ -90,10 +109,14 @@ class Table:
         while True:
             self.me._check()
             now = self.cells()
-            if last and all(abs(a[0] - b[0]) < .03 and (a[2] ^ b[2]).bit_count() < 24 for a, b in zip(last, now)) or time.monotonic() > end:
+            if (
+                last
+                and all(abs(a[0] - b[0]) < 0.03 and (a[2] ^ b[2]).bit_count() < 24 for a, b in zip(last, now))
+                or time.monotonic() > end
+            ):
                 return now
             last = now
-            time.sleep(.05)
+            time.sleep(0.05)
 
     def read(self):
         """Bring the game to what stands there: the moves since the last look, a new game, or a position read by the model."""
@@ -121,7 +144,7 @@ class Table:
     def take_in(self, signs):
         """Whether these signs follow from the game as it is known: the same, one or two moves more, or some moves back."""
         moves = chessboard.follow(self.game, signs, both=True)
-        if moves is None and not self.sure and (other := self.other_way()):       # it was the turn of the other one
+        if moves is None and not self.sure and (other := self.other_way()):  # it was the turn of the other one
             if moves := chessboard.follow(other, signs, both=True):
                 self.game = other
             else:
@@ -155,14 +178,14 @@ class Table:
         """A position without a history. False when no game can stand like this. Whose turn it is: `seen` on the board itself, or `turn`, which the model only believes."""
         if signs.count("K") != 1 or signs.count("k") != 1 or any(sign in "Pp" for sign in signs[:8] + signs[56:]):
             return False
-        rows = "/".join(signs[8 * y:8 * y + 8].replace(".", "1") for y in range(7, -1, -1))
+        rows = "/".join(signs[8 * y : 8 * y + 8].replace(".", "1") for y in range(7, -1, -1))
         mine = self.mine or (-1 if self.board.turned else 1)
         game = chess.Game(f"{rows} w KQkq -")
         threatened = [side for side in (1, -1) if game.attacked(game.kings[side], -side)]
         if len(threatened) == 2:
             return False
         side = threatened[0] if threatened else seen or turn or mine
-        self.begin(chess.Game(f'{rows} {"w" if side > 0 else "b"} KQkq -'))
+        self.begin(chess.Game(f"{rows} {'w' if side > 0 else 'b'} KQkq -"))
         self.sure = bool(threatened or seen)
         self.mine = mine
         return True
@@ -171,6 +194,7 @@ class Table:
         """In the middle of a game the model reads the board, once. From then on every piece is known by its look."""
         import io
         from PIL import Image
+
         me, data = self.me, io.BytesIO()
         self.shot(self.on_screen()).resize((768, 768), Image.LANCZOS).save(data, "JPEG", quality=80)
         me.emit("trace", stage="chess", code="read")
@@ -194,6 +218,7 @@ class Table:
     def moved(self):
         """Whether anything is different there since the last time. Cheap: it is asked many times a second."""
         from .eyes import differs, glance
+
         now, was = glance(self.on_screen()), self.last
         self.last = now
         return was is None or differs(was, now)
@@ -220,7 +245,7 @@ class Table:
             moves = chessboard.follow(game, signs)
             if moves is not None and (signs[left] == "." or moves) or time.monotonic() > end:
                 return moves if moves is not None and signs[left] != "?" else None
-            time.sleep(.05)
+            time.sleep(0.05)
 
     def make(self, move):
         """Carry out a move on the screen, and see whether it is there. False when the board does not take it."""
@@ -236,8 +261,8 @@ class Table:
                     raise Lost("something lies over the board, or another window came to the front")
             elif not me.held(lambda: me.pull(self.win, self.at(sq), self.at(to))):
                 raise Lost("something lies over the board, or another window came to the front")
-            answer = self.shows(after, .45 if move >> 12 else TRIED, sq)
-            if answer is None and move >> 12:           # which piece shall it be? The queen is offered on the same square
+            answer = self.shows(after, 0.45 if move >> 12 else TRIED, sq)
+            if answer is None and move >> 12:  # which piece shall it be? The queen is offered on the same square
                 self.touch(to)
                 answer = self.shows(after, TRIED, sq)
             if answer is not None:
@@ -281,7 +306,7 @@ class Table:
                 continue
             if len(self.refused) > 2:
                 return f"{self.count(made)}The board did not take my moves. Look why: it is not your turn, a message lies over it, or the game is over"
-            self.sit()                          # what really stands there?
+            self.sit()  # what really stands there?
 
     def busy(self):
         ear = self.me.ear
@@ -302,14 +327,16 @@ class Table:
                     before, signs = self.game.key, self.seen(cells)
                     if self.take_in(signs):
                         return self.game.key != before
-                    if time.monotonic() - since > (.3 if signs.count("?") > 12 else UNSURE):        # hardly anything there is known: the board is not in this place any more
-                        self.sit()              # it stands somewhere else now, or it is another position
+                    if time.monotonic() - since > (
+                        0.3 if signs.count("?") > 12 else UNSURE
+                    ):  # hardly anything there is known: the board is not in this place any more
+                        self.sit()  # it stands somewhere else now, or it is another position
                         return True
             self.me._check()
-            time.sleep(.06)
+            time.sleep(0.06)
         if time.monotonic() - getattr(self, "beat", 0) > 20:
             self.beat = time.monotonic()
-            self.me.progress()                  # a sign of life: a long think of the other side is no hanging program
+            self.me.progress()  # a sign of life: a long think of the other side is no hanging program
         return False
 
     @staticmethod
@@ -318,26 +345,41 @@ class Table:
 
     def ending(self, end):
         won = -self.game.side
-        return ("The game is over: " + (f'checkmate, {SIDES[won]} has won. {"That is the user" if won == self.mine else "The user has lost"}' if end == "checkmate" else {"stalemate": "stalemate, a draw", "draw": "a draw"}[end]))
+        return "The game is over: " + (
+            f"checkmate, {SIDES[won]} has won. {'That is the user' if won == self.mine else 'The user has lost'}"
+            if end == "checkmate"
+            else {"stalemate": "stalemate, a draw", "draw": "a draw"}[end]
+        )
 
     def move(self, text):
         """Make the move that the user says. -> (a line for the story, whether it is done)"""
         self.sit()
         game = self.game
         some = game.meant(text)
-        if not some and game.side != self.mine:         # it may have been taken for the other one's turn
-            other = chess.Game(" ".join([game.fen().split()[0], "w" if game.side < 0 else "b", *game.fen().split()[2:3], "-"]))
+        if not some and game.side != self.mine:  # it may have been taken for the other one's turn
+            other = chess.Game(
+                " ".join([game.fen().split()[0], "w" if game.side < 0 else "b", *game.fen().split()[2:3], "-"])
+            )
             if some := other.meant(text):
                 game = self.game = other
         if not some:
-            piece = next((kind for kind, name in enumerate(chess.NAMES) if name and name in text.lower()), 0) or (chess.LETTERS.index(text.strip()[0]) if text.strip()[:1] in "NBRQK" else 0)
+            piece = next((kind for kind, name in enumerate(chess.NAMES) if name and name in text.lower()), 0) or (
+                chess.LETTERS.index(text.strip()[0]) if text.strip()[:1] in "NBRQK" else 0
+            )
             ways = [game.short(m) for m in game.legal() if not piece or abs(game.b[m & 63]) == piece]
-            return f"“{text}” is not possible now. " + (("Possible is: " + ", ".join(ways[:24])) if ways else "That piece cannot move"), False
+            return f"“{text}” is not possible now. " + (
+                ("Possible is: " + ", ".join(ways[:24])) if ways else "That piece cannot move"
+            ), False
         if len({m & 63 for m in some}) > 1 or len(some) > 1:
-            return f"“{text}” can mean several moves: " + ", ".join(f"{game.words(m)} from {chess.called(m & 63)}" for m in some[:6]) + ". Ask which one, or write it with the square it comes from", False
+            return f"“{text}” can mean several moves: " + ", ".join(
+                f"{game.words(m)} from {chess.called(m & 63)}" for m in some[:6]
+            ) + ". Ask which one, or write it with the square it comes from", False
         words = game.words(some[0])
         if not self.make(some[0]):
-            return f"{words}: the board did not take it. Look why: it is not their turn, or something lies over the board", False
+            return (
+                f"{words}: the board did not take it. Look why: it is not their turn, or something lies over the board",
+                False,
+            )
         end = self.game.over()
         return f"{words}: made, and seen on the board" + (". " + self.ending(end) if end else ""), True
 
@@ -349,9 +391,9 @@ class Table:
         if side:
             self.mine = side
         if self.game.side != self.mine and not self.sure and (other := self.other_way()):
-            self.game = other                   # nobody knows for sure whose turn it is, and they ask for their move
+            self.game = other  # nobody knows for sure whose turn it is, and they ask for their move
         until = time.monotonic() + LATER
-        me.ear.board = self.on_screen()         # they make their moves with the mouse. A click there does not end the task
+        me.ear.board = self.on_screen()  # they make their moves with the mouse. A click there does not end the task
         try:
             while True:
                 me._check()
@@ -373,7 +415,11 @@ class Table:
                     me.saying = f"{SIDES[self.game.side]} has the move. Your arrow comes after it"
                     me.progress()
                 key, mine = self.game.key, self.mine
-                while self.game.key == key and self.mine == mine and (always or self.game.side == self.mine or time.monotonic() < until):
+                while (
+                    self.game.key == key
+                    and self.mine == mine
+                    and (always or self.game.side == self.mine or time.monotonic() < until)
+                ):
                     self.wait()
                     me._check()
                 self.clear()
@@ -384,7 +430,16 @@ class Table:
 
     def arrow(self, move):
         start, end = self.at(move & 63), self.at(move >> 6 & 63)
-        self.me.draws(ARROW, dict(kind="arrow", points=[start, end], width=max(4, round(self.board.side / 8 * .075)), filled=False, color=INK))
+        self.me.draws(
+            ARROW,
+            dict(
+                kind="arrow",
+                points=[start, end],
+                width=max(4, round(self.board.side / 8 * 0.075)),
+                filled=False,
+                color=INK,
+            ),
+        )
 
     def clear(self):
         if self.me.ink.pop(ARROW, None):
@@ -396,7 +451,15 @@ class Table:
         if far := thought.mate():
             return f"{SIDES[side if far > 0 else -side]} can force checkmate in {abs(far)}"
         ahead = SIDES[side if worth > 0 else -side]
-        return "It is about even" if abs(worth) < 60 else f"{ahead} is a little ahead" if abs(worth) < 160 else f"{ahead} is clearly ahead" if abs(worth) < 450 else f"{ahead} is winning"
+        return (
+            "It is about even"
+            if abs(worth) < 60
+            else f"{ahead} is a little ahead"
+            if abs(worth) < 160
+            else f"{ahead} is clearly ahead"
+            if abs(worth) < 450
+            else f"{ahead} is winning"
+        )
 
     def tell(self):
         """The position and what can be said about it, for a question of the user."""
@@ -406,7 +469,9 @@ class Table:
             return f"{self.ending(end)}. Position: {game.fen()}"
         best, avoid = [], []
         for n in range(3):
-            thought = stockfish.think(game, STRONG if not n else .5, stop=self.busy, own=THINK if not n else .35, book=False, avoid=avoid)
+            thought = stockfish.think(
+                game, STRONG if not n else 0.5, stop=self.busy, own=THINK if not n else 0.35, book=False, avoid=avoid
+            )
             self.me._check()
             if not thought.move:
                 break
@@ -417,15 +482,22 @@ class Table:
             best.append(f"{game.words(thought.move)} ({' '.join(line)}; {self.stand(thought)})")
             avoid.append(thought.move)
         points = {side: sum(MATERIAL[abs(p)] for p in game.b if p * side > 0) for side in (1, -1)}
-        return (f"Position: {game.fen()}. The user is {SIDES[self.mine]}, and it is the turn of {SIDES[game.side]}. Pieces in points: White {points[1]}, Black {points[-1]}. "
-                f"The best moves now, best first, with what may follow: " + "; ".join(best))
+        return (
+            f"Position: {game.fen()}. The user is {SIDES[self.mine]}, and it is the turn of {SIDES[game.side]}. Pieces in points: White {points[1]}, Black {points[-1]}. "
+            f"The best moves now, best first, with what may follow: " + "; ".join(best)
+        )
 
 
 def side_of(text):
     """Which side is theirs, by their own words: 1 White, -1 Black, 0 when they do not say it."""
     text = " ".join(text.lower().split())
-    sides, other = {"white": 1, "black": -1}, r"\b(?:against|versus|vs|opponent\w*|enemy|he|she|they|computer|bot)\b(?:(?!\b(?:i|i'm|my|me)\b)[^.,;!?]){0,25}?\b(white|black)\b"
-    if own := re.findall(r"\b(?:i|i'm|i’m|my|me|we)\b(?:(?!\b(?:against|versus|opponent\w*)\b)[^.,;!?]){0,25}?\b(white|black)\b", text):
+    sides, other = (
+        {"white": 1, "black": -1},
+        r"\b(?:against|versus|vs|opponent\w*|enemy|he|she|they|computer|bot)\b(?:(?!\b(?:i|i'm|my|me)\b)[^.,;!?]){0,25}?\b(white|black)\b",
+    )
+    if own := re.findall(
+        r"\b(?:i|i'm|i’m|my|me|we)\b(?:(?!\b(?:against|versus|opponent\w*)\b)[^.,;!?]){0,25}?\b(white|black)\b", text
+    ):
         return sides[own[-1]]
     if theirs := re.findall(other, text):
         return -sides[theirs[-1]]
@@ -442,7 +514,9 @@ def wanted(text):
     if kind == "play":
         return SimpleNamespace(kind="play", side=side, always=False, move="")
     if kind in ("show", "best", "hint"):
-        return SimpleNamespace(kind="show", side=side, always=bool({"always", "again", "each", "every"} & set(rest.split())), move="")
+        return SimpleNamespace(
+            kind="show", side=side, always=bool({"always", "again", "each", "every"} & set(rest.split())), move=""
+        )
     if kind in ("look", "read", "tell"):
         return SimpleNamespace(kind="look", side=side, always=False, move="")
     if kind == "move" and rest:

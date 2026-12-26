@@ -6,6 +6,7 @@ Only the sound of somebody who talks goes there, while they talk, and raw words 
 - names on the screen and the user's own words are compared here, as with the ear on this PC.
 When the server is away, this PC goes on: with the speech model when it has one, else it still knows its name and “stop”.
 """
+
 from __future__ import annotations
 
 import json
@@ -23,10 +24,10 @@ import numpy as np
 from . import indic_ear, windows_ear
 from .mind import STOP, bare
 
-KEPT = 3                # phrases of which it is known here what the server has
-SLOW = 12.0             # seconds after which an answer does not come any more
-BACK = 1.5              # so long a phrase waits for a connection that has just broken off
-TRIES = .3, 8.0         # seconds between two attempts to connect: the first, and the longest
+KEPT = 3  # phrases of which it is known here what the server has
+SLOW = 12.0  # seconds after which an answer does not come any more
+BACK = 1.5  # so long a phrase waits for a connection that has just broken off
+TRIES = 0.3, 8.0  # seconds between two attempts to connect: the first, and the longest
 PEEK = 2
 AWAY = "I can't reach the speech server. Is the internet on? Meanwhile I only know my name and “stop”."
 AWAY_HERE = "The speech server does not answer, so this PC listens by itself."
@@ -41,7 +42,7 @@ class Gone(OSError):
 
 def small(pcm):
     """16-bit sound in half the size, as µ-law. It hears just as well with it: 166 and 165 of 195 English sentences, 31.6 and 32.0 % of the words wrong in Tamil."""
-    sound = np.frombuffer(pcm[:len(pcm) // 2 * 2], "<i2").astype(np.int32)
+    sound = np.frombuffer(pcm[: len(pcm) // 2 * 2], "<i2").astype(np.int32)
     size = np.minimum(np.abs(sound), 32635) + 132
     step = np.log2(size).astype(np.int32) - 7
     return (~((sound < 0) << 7 | step << 4 | (size >> step + 3) & 15) & 255).astype(np.uint8).tobytes()
@@ -54,13 +55,13 @@ class Line:
         where = urlsplit(server)
         self.safe, self.host = where.scheme in ("https", "wss"), where.hostname
         self.port = where.port or (443 if self.safe else 80)
-        self.key, self.address, self.keep = key, address, keep      # the way that is shorter than the one by its name
+        self.key, self.address, self.keep = key, address, keep  # the way that is shorter than the one by its name
         self.news = threading.Condition()
         self.out = queue.SimpleQueue()
         self.socket, self.round, self.over, self.refused = None, 0, False, False
         self.number, self.phrase, self.sent, self.answers = 0, 0, OrderedDict(), {}
         self.direct, self.took = False, (0.0, 0.0)
-        small(bytes(3200))              # the first time takes longer, and it is not to be the first word
+        small(bytes(3200))  # the first time takes longer, and it is not to be the first word
         threading.Thread(target=self._run, daemon=True).start()
         threading.Thread(target=self._write, daemon=True).start()
 
@@ -68,12 +69,24 @@ class Line:
 
     def _open(self, address=""):
         from websockets.sync.client import connect
+
         plain = socket.create_connection((address or self.host, self.port), 4)
         try:
             plain.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-            line = connect(f"{'wss' if self.safe else 'ws'}://{self.host}:{self.port}/hear", sock=plain, ssl=ssl.create_default_context() if self.safe else None,
-                           server_hostname=self.host if self.safe else None, additional_headers={"Authorization": f"Bearer {self.key}"}, user_agent_header="Freefall/1",
-                           compression=None, open_timeout=6, ping_interval=20, ping_timeout=15, close_timeout=1, max_size=1 << 20)
+            line = connect(
+                f"{'wss' if self.safe else 'ws'}://{self.host}:{self.port}/hear",
+                sock=plain,
+                ssl=ssl.create_default_context() if self.safe else None,
+                server_hostname=self.host if self.safe else None,
+                additional_headers={"Authorization": f"Bearer {self.key}"},
+                user_agent_header="Freefall/1",
+                compression=None,
+                open_timeout=6,
+                ping_interval=20,
+                ping_timeout=15,
+                close_timeout=1,
+                max_size=1 << 20,
+            )
             return line, json.loads(line.recv(timeout=5))
         except BaseException:
             plain.close()
@@ -82,6 +95,7 @@ class Line:
     def _dial(self):
         """Straight to the server when its address is known: its name may lead over another continent. The certificate is checked for the name either way."""
         from websockets.exceptions import WebSocketException
+
         self.direct = False
         if self.address:
             try:
@@ -89,7 +103,7 @@ class Line:
                 self.direct = True
                 return line
             except (OSError, ValueError, WebSocketException):
-                pass                    # it has moved, or the way is closed
+                pass  # it has moved, or the way is closed
         line, hello = self._open()
         address = str(hello.get("address") or "")
         if address:
@@ -106,6 +120,7 @@ class Line:
 
     def _run(self):
         from websockets.exceptions import InvalidStatus, WebSocketException
+
         wait = TRIES[0]
         while not self.over:
             try:
@@ -121,7 +136,7 @@ class Line:
             with self.news:
                 self.socket, self.refused = line, False
                 self.round += 1
-                self.sent.clear()       # a new connection knows nothing of the old one
+                self.sent.clear()  # a new connection knows nothing of the old one
                 self.news.notify_all()
             try:
                 for message in line:
@@ -140,6 +155,7 @@ class Line:
 
     def _write(self):
         from websockets.exceptions import WebSocketException
+
         while (item := self.out.get()) is not None:
             turn, message = item
             line = self.socket
@@ -147,7 +163,7 @@ class Line:
                 try:
                     line.send(message)
                 except (OSError, WebSocketException):
-                    pass                # `_run` notices it as well
+                    pass  # `_run` notices it as well
 
     @property
     def up(self):
@@ -183,7 +199,7 @@ class Line:
         self.sent[number] += pcm
         head, sound = number.to_bytes(4, "little"), small(pcm)
         for at in range(0, len(sound), 1 << 16):
-            self._put(head + sound[at:at + (1 << 16)])
+            self._put(head + sound[at : at + (1 << 16)])
 
     def begin(self, pcm):
         """Somebody has begun to talk: what follows goes to the server at once. Its number, or 0 when the server is away."""
@@ -216,13 +232,18 @@ class Line:
             self.number += 1
             mine, turn = self.number, self.round
             self.answers[mine] = None
-            self._put(json.dumps(dict(look=mine, phrase=number, to=end, language=language, rank=rank) | ({"from": start} if start else {})))
+            self._put(
+                json.dumps(
+                    dict(look=mine, phrase=number, to=end, language=language, rank=rank)
+                    | ({"from": start} if start else {})
+                )
+            )
             late = time.monotonic() + SLOW
             while not (self.answers[mine] or self.round != turn or self.over) and time.monotonic() < late:
-                self.news.wait(.05 if rank >= PEEK else late - time.monotonic())
+                self.news.wait(0.05 if rank >= PEEK else late - time.monotonic())
                 if rank >= PEEK and not self.answers[mine] and hurry():
                     del self.answers[mine]
-                    return ""           # the server breaks it off as soon as the next look comes
+                    return ""  # the server breaks it off as soon as the next look comes
             told, line = self.answers.pop(mine), self.socket
         if told and "text" in told:
             self.took = told.get("took", 0), told.get("waited", 0)
@@ -230,7 +251,7 @@ class Line:
         if told and told.get("skipped"):
             return ""
         if not told and turn == self.round and line:
-            line.close()                # it hangs: a new connection may do better
+            line.close()  # it hangs: a new connection may do better
         raise Gone(AWAY)
 
 
@@ -269,7 +290,9 @@ class Near:
 def spelled(text):
     """Whether this can have been spelled: behind “capital” stands a letter, behind “double” a letter or a digit."""
     letter = "|".join(windows_ear.NATO)
-    return not re.search(rf"\bcapital\b(?! (?:{letter})\b)|\bdouble\b(?! (?:{letter}|{'|'.join(windows_ear.DIGITS)})\b)", text)
+    return not re.search(
+        rf"\bcapital\b(?! (?:{letter})\b)|\bdouble\b(?! (?:{letter}|{'|'.join(windows_ear.DIGITS)})\b)", text
+    )
 
 
 class Far(indic_ear.Indic):
@@ -279,7 +302,8 @@ class Far(indic_ear.Indic):
         self.line, self.near, self.language, self.here, self.tell = line, near, language, here, tell
         self.words, self.rank, self.hurry, self.excuse = "", lambda: 0, lambda: False, ""
         self.stream, self.alone, self.settles = 0, False, getattr(line, "settles", False)
-        line.back(4)                    # it begins without a server as well, and says so with the first phrase
+        self.apart = False  # this phrase is much quieter than the user: only the name of Freefall lets it through
+        line.back(4)  # it begins without a server as well, and says so with the first phrase
 
     def close(self):
         self.line.close()
@@ -296,6 +320,14 @@ class Far(indic_ear.Indic):
                 self.stream = 0
             else:
                 self.line.more(self.stream, frame)
+
+    def so_far(self):
+        """The words on the way of what is being said."""
+        return self.line.so_far(self.stream) if self.stream else ""
+
+    def settle(self):
+        """That may have been all: the finished words are to come already. Whether they will."""
+        return bool(self.stream and not self.here() and self.line.settle(self.stream))
 
     # ---- the words
 
@@ -317,8 +349,8 @@ class Far(indic_ear.Indic):
 
     def read(self, pcm, names=()):
         self.latin, self.excuse = "", ""
-        if self.here():
-            return self._secret(pcm, names) if self.asked() else self._asleep(pcm, names)
+        if self.here() or self.apart:
+            return self._secret(pcm, names) if self.asked() and self.here() else self._asleep(pcm, names)
         for last in (False, True):
             try:
                 found = self._far(pcm, names)
@@ -364,6 +396,6 @@ class Far(indic_ear.Indic):
             return self._whole(pcm, names)
         text, sure = self.near.heard("call", pcm)
         if not self.alone:
-            self.tell(why)
-        self.alone, self.excuse = True, " "         # nobody has to be told as well that they were not understood
+            self.tell(why if why == AWAY else f"{why} Meanwhile I only know my name and “stop”.")
+        self.alone, self.excuse = True, " "  # nobody has to be told as well that they were not understood
         return (text, indic_ear.SURE) if sure >= windows_ear.ALONE else ("", 0.0)

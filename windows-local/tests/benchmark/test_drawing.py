@@ -1,12 +1,12 @@
 """Drawing: marks that fit to what is in the list, a frame and its label, and the pen for paint programs. Nothing is shown and nothing is pressed.
 
-  app/brain/python/python.exe -B tests/benchmark/test_drawing.py
+app/brain/python/python.exe -B tests/benchmark/test_drawing.py
 """
+
 import math
 import sys
 import unittest
 from pathlib import Path
-from types import SimpleNamespace as NS
 from unittest.mock import patch
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[2]), str(Path(__file__).resolve().parent)]
@@ -15,7 +15,12 @@ from ffdrive.listed import BUTTON, ROW
 from test_checks import Pretend, World, row, run
 from test_reflex import Stage
 
-SETTINGS = [row(ROW, "Personalization"), row(BUTTON, "Background", rect=(330, 400, 640, 60)), row(BUTTON, "Colors", rect=(330, 470, 640, 60)), row(BUTTON, "Back", rect=(10, 10, 40, 40))]
+SETTINGS = [
+    row(ROW, "Personalization"),
+    row(BUTTON, "Background", rect=(330, 400, 640, 60)),
+    row(BUTTON, "Colors", rect=(330, 470, 640, 60)),
+    row(BUTTON, "Back", rect=(10, 10, 40, 40)),
+]
 
 
 def draw(*answers, task="mark it", rows=SETTINGS, view=(b"\xff\xd8", 1.0)):
@@ -26,7 +31,17 @@ def draw(*answers, task="mark it", rows=SETTINGS, view=(b"\xff\xd8", 1.0)):
         spec["name"] = name
         one.ink[name] = seen[name] = spec
         one.good += 1
-    with patch.multiple(Pretend, draws=ink, contrast=lambda *a: "white", ground=lambda one, win: (0, 0, 1000, 800), picture=lambda one, win, rows: setattr(one, "size", (1000, 800)) or view), patch.object(eyes, "TELLS", 0):
+
+    with (
+        patch.multiple(
+            Pretend,
+            draws=ink,
+            contrast=lambda *a: "white",
+            ground=lambda one, win: (0, 0, 1000, 800),
+            picture=lambda one, win, rows: setattr(one, "size", (1000, 800)) or view,
+        ),
+        patch.object(eyes, "TELLS", 0),
+    ):
         result, asked = run(world, task, *answers)
     return seen, result, asked
 
@@ -48,7 +63,11 @@ class Marks(unittest.TestCase):
         tail, tip = seen["mark"]["points"]
         self.assertLess(math.dist(tip, (30, 30)), 40, "at its edge")
         self.assertGreater(math.dist(tail, tip), 60)
-        self.assertLess(math.dist((seen["mark-words"]["x"], seen["mark-words"]["y"]), tail), 110, "at the end of the arrow, and not on it")
+        self.assertLess(
+            math.dist((seen["mark-words"]["x"], seen["mark-words"]["y"]), tail),
+            110,
+            "at the end of the arrow, and not on it",
+        )
 
     def test_a_ring_around_something_long_is_an_oval(self):
         seen, *_ = draw("draw ring circle: #2\ndone: ok")
@@ -62,7 +81,10 @@ class Marks(unittest.TestCase):
 
     def test_places_without_a_picture_are_not_drawn(self):
         world = World(SETTINGS)
-        with patch.multiple(Pretend, contrast=lambda *a: "white", ground=lambda one, win: (0, 0, 1000, 800)), patch.object(Pretend, "must_see", lambda *a: False):
+        with (
+            patch.multiple(Pretend, contrast=lambda *a: "white", ground=lambda one, win: (0, 0, 1000, 800)),
+            patch.object(Pretend, "must_see", lambda *a: False),
+        ):
             result, asked = run(world, "highlight it", "draw box1 box: 300,300 to 900,400\ndone: Marked.", "stuck: x")
         self.assertIn("you had no picture", asked[1])
 
@@ -77,7 +99,7 @@ class Pen(unittest.TestCase):
         for one, (wide, lines) in strokes.LETTERS.items():
             self.assertTrue(lines and all(len(line) > 1 for line in lines), one)
             for x, y in (at for line in lines for at in line):
-                self.assertTrue(-.7 <= x <= wide + .7 and -.6 <= y <= 11.5, (one, x, y))
+                self.assertTrue(-0.7 <= x <= wide + 0.7 and -0.6 <= y <= 11.5, (one, x, y))
         self.assertTrue(set("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,:!?-+=/()") <= set(strokes.LETTERS))
 
     def test_words_are_in_the_middle(self):
@@ -109,11 +131,24 @@ class Pen(unittest.TestCase):
 
 class Lines(unittest.TestCase):
     def test_what_an_answer_says(self):
-        for line, want in (("draw box1 box: #34", ("draw", 34)), ("draw box1 box around #34", ("draw", 34)), ("draw a circle: Background #34", ("draw", 34)), ("write box1 at #34: here", ("write", 34)), ("write Search #12: hello", ("type", 12)),
-                           ("draw m box: 1,2 to 30,40", ("draw", 0)), ("scroll to the top", ("scroll", 0)), ("scroll Chats #12 to the bottom", ("scroll", 12)), ("close other tabs", ("others", 0)), ("close tab", ("tab", 0))):
+        for line, want in (
+            ("draw box1 box: #34", ("draw", 34)),
+            ("draw box1 box around #34", ("draw", 34)),
+            ("draw a circle: Background #34", ("draw", 34)),
+            ("write box1 at #34: here", ("write", 34)),
+            ("write Search #12: hello", ("type", 12)),
+            ("draw m box: 1,2 to 30,40", ("draw", 0)),
+            ("scroll to the top", ("scroll", 0)),
+            ("scroll Chats #12 to the bottom", ("scroll", 12)),
+            ("close other tabs", ("others", 0)),
+            ("close tab", ("tab", 0)),
+        ):
             (one,) = listed.parse(line, True)
             self.assertEqual((one.verb, one.n), want, line)
-        self.assertEqual([(one.text, one.look) for one in listed.parse("scroll at 200,400 to the top\nscroll down 20", True)], [("up", dict(all=True)), ("down", dict(notches=20))])
+        self.assertEqual(
+            [(one.text, one.look) for one in listed.parse("scroll at 200,400 to the top\nscroll down 20", True)],
+            [("up", dict(all=True)), ("down", dict(notches=20))],
+        )
 
 
 if __name__ == "__main__":

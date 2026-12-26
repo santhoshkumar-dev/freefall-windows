@@ -3,6 +3,7 @@
 The app reports every few seconds that it lives, and what it is doing, on its standard output. That text stays in memory
 and goes to the next start, so Freefall can say what was interrupted. It never repeats it by itself.
 """
+
 import os
 import subprocess
 import sys
@@ -10,11 +11,11 @@ import threading
 import time
 import traceback
 
-QUIT, AGAIN = 0, 77         # how the app ends: closed by the user, or to be started again
-BEAT = 5.0                  # seconds between two signs of life
-MISSED = 9                  # that many in a row are a hang. Counting them, a PC that slept is none
-TRIES, WITHIN = 5, 300.0    # more crashes than this in so many seconds: the next tries come slowly
-LONG = 300.0                # so many seconds apart. It never gives up: nobody else may be there to start Freefall
+QUIT, AGAIN = 0, 77  # how the app ends: closed by the user, or to be started again
+BEAT = 5.0  # seconds between two signs of life
+MISSED = 9  # that many in a row are a hang. Counting them, a PC that slept is none
+TRIES, WITHIN = 5, 300.0  # more crashes than this in so many seconds: the next tries come slowly
+LONG = 300.0  # so many seconds apart. It never gives up: nobody else may be there to start Freefall
 WAS = "FREEFALL_WAS"
 
 
@@ -25,7 +26,9 @@ def keep(command, beat=BEAT, missed=MISSED, pause=1.0):
         env = {k: v for k, v in os.environ.items() if k != WAS}
         if was is not None:
             env[WAS] = was
-        app = subprocess.Popen(command, stdout=subprocess.PIPE, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
+        app = subprocess.Popen(
+            command, stdout=subprocess.PIPE, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env
+        )
         state = dict(news=False, begun=False, doing="")
 
         def listen(pipe=app.stdout, state=state):
@@ -34,6 +37,7 @@ def keep(command, beat=BEAT, missed=MISSED, pause=1.0):
                     state.update(news=True, begun=True)
                     if line.startswith(b"doing "):
                         state["doing"] = line[6:].decode("utf-8", "replace").strip()
+
         threading.Thread(target=listen, daemon=True).start()
         silent = 0
         while True:
@@ -47,7 +51,8 @@ def keep(command, beat=BEAT, missed=MISSED, pause=1.0):
                     app.kill()
         try:
             from .cursors import undress
-            undress(always=True)        # it may have ended while the pointer had its look
+
+            undress(always=True)  # it may have ended while the pointer had its look
         except (OSError, ImportError, AttributeError):
             pass
         if code == QUIT:
@@ -58,19 +63,24 @@ def keep(command, beat=BEAT, missed=MISSED, pause=1.0):
             crashes = [at for at in crashes if now - at < WITHIN] + [now]
             lived = lived or state["begun"]
             if not lived:
-                return code         # it has never even started
+                return code  # it has never even started
             time.sleep(LONG if len(crashes) > TRIES else pause * len(crashes))
 
 
 def record(problem, file=None):
     """What went wrong inside, for a developer: kind and places in the code, never a value or a text of the user."""
     from pathlib import Path
+
     file = Path(file or Path(__file__).resolve().parents[1] / "logs" / "problems.log")
     places = [f"{Path(f.filename).name}:{f.lineno}" for f in traceback.extract_tb(problem.__traceback__)[-6:]]
     try:
         file.parent.mkdir(exist_ok=True)
         old = file.read_text("utf-8").splitlines()[-200:] if file.exists() else []
-        file.write_text("\n".join([*old, f"{time.strftime('%Y-%m-%d %H:%M:%S')} {type(problem).__name__} {' > '.join(places)}"]) + "\n", "utf-8")
+        file.write_text(
+            "\n".join([*old, f"{time.strftime('%Y-%m-%d %H:%M:%S')} {type(problem).__name__} {' > '.join(places)}"])
+            + "\n",
+            "utf-8",
+        )
     except (OSError, ValueError):
         pass
 

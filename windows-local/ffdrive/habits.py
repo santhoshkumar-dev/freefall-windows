@@ -3,6 +3,7 @@ it at once: nobody has to think about it a second time. When something is differ
 
 They lie in a file of this Windows user, beside what Freefall remembers (memory.py), and can be emptied in the settings. What the user has typed is not in it.
 """
+
 from __future__ import annotations
 
 import base64
@@ -16,12 +17,14 @@ from pathlib import Path
 from . import memory
 from .mind import bare
 
-MOST = 80               # so many are kept, and the ones that were not used for longest go
-WORDS = 12              # ways to say it
-APART = .012            # so much of the small picture may differ: a clock, a number, a cursor
+MOST = 80  # so many are kept, and the ones that were not used for longest go
+WORDS = 12  # ways to say it
+APART = 0.012  # so much of the small picture may differ: a clock, a number, a cursor
 # Words that only say “go”. Which game or what else is meant shows the page, so on one that looks the same as then they mean the same.
-GO = re.compile(r"(?:(?:please|now|and|okay|ok|hey|freefall|can|could|would|will|you) )*(?:play|do|start|run|solve|finish|beat|win|try|repeat|go)"
-                r"(?: (?:this|it|that|again|one|once|more|for|me|us|now|please|the|a|game|test|round|level|another|same|thing|here|time|by|yourself|on|quickly|fast))*")
+GO = re.compile(
+    r"(?:(?:please|now|and|okay|ok|hey|freefall|can|could|would|will|you) )*(?:play|do|start|run|solve|finish|beat|win|try|repeat|go)"
+    r"(?: (?:this|it|that|again|one|once|more|for|me|us|now|please|the|a|game|test|round|level|another|same|thing|here|time|by|yourself|on|quickly|fast))*"
+)
 
 
 TYPED = re.compile(r"""\btype\(\s*[fr]?(["'])(.+?)\1""")
@@ -31,16 +34,26 @@ SECRET = re.compile(r"\b(?:password|passwort|passcode|kennwort|pin|cvv)\b\s*[:=]
 def private(code):
     """Whether a program types something that belongs to the user alone. It is no sentence, so only its texts are looked at."""
     from .cloud import withheld
+
     return bool(SECRET.search(code) or any(withheld(m[2]) for m in TYPED.finditer(code) if len(m[2].strip()) > 3))
 
 
-def file(): return Path(os.environ.get("FFBENCH_HABITS") or memory.FOLDER / "habits.json")
+def file():
+    return Path(os.environ.get("FFBENCH_HABITS") or memory.FOLDER / "habits.json")
 
 
 def load():
     try:
         kept = json.loads(file().read_text("utf-8"))
-        return [one for one in kept if isinstance(one, dict) and isinstance(one.get("code"), str) and isinstance(one.get("place"), str)] if isinstance(kept, list) else []
+        return (
+            [
+                one
+                for one in kept
+                if isinstance(one, dict) and isinstance(one.get("code"), str) and isinstance(one.get("place"), str)
+            ]
+            if isinstance(kept, list)
+            else []
+        )
     except (OSError, ValueError):
         return []
 
@@ -50,7 +63,7 @@ def save(kept):
     try:
         memory._write(file(), json.dumps(kept))
     except OSError:
-        pass                    # the next time it is learned again
+        pass  # the next time it is learned again
 
 
 def clear():
@@ -61,7 +74,8 @@ def clear():
     return many
 
 
-def packed(shot): return base64.b64encode(zlib.compress(shot.tobytes(), 9)).decode() if shot is not None else ""
+def packed(shot):
+    return base64.b64encode(zlib.compress(shot.tobytes(), 9)).decode() if shot is not None else ""
 
 
 def unlike(text, shot):
@@ -69,6 +83,7 @@ def unlike(text, shot):
     if not text or shot is None:
         return 1.0
     from PIL import Image, ImageChops
+
     try:
         old = Image.frombytes("L", shot.size, zlib.decompress(base64.b64decode(text)))
     except (ValueError, zlib.error):
@@ -91,7 +106,12 @@ def remember(place, moves):
     """`moves`: [(program, what came of it)]"""
     text = "\n".join(f"{code.strip()[:1500]}\n-> {how[:500]}" for code, how in moves[-3:])
     if not private(text):
-        save([dict(place=place, code="", tale=text[:4000], last=round(time.time())), *(one for one in load() if one["place"] != place or one["code"])])
+        save(
+            [
+                dict(place=place, code="", tale=text[:4000], last=round(time.time())),
+                *(one for one in load() if one["place"] != place or one["code"]),
+            ]
+        )
 
 
 def at_once(place, words, size, shot):
@@ -114,12 +134,26 @@ def at_once(place, words, size, shot):
 def keep(place, words, what, code, seconds, scale, size, shot, took, title=""):
     """It worked. One for each place and size: the newer one takes the place of the older one."""
     from .cloud import withheld
+
     if private(code) or withheld(words):
         return None
     kept = load()
     old = next((one for one in kept if one["place"] == place and tuple(one.get("size") or ()) == tuple(size)), {})
-    new = dict(place=place, title=title[:80], what=what[:120], code=code, seconds=seconds, scale=list(scale), size=list(size), shot=packed(shot), words=list(dict.fromkeys([bare(words), *old.get("words", ())]))[:WORDS],
-               runs=old.get("runs", 0) + 1, took=round(took, 2), last=round(time.time()), bad=0)
+    new = dict(
+        place=place,
+        title=title[:80],
+        what=what[:120],
+        code=code,
+        seconds=seconds,
+        scale=list(scale),
+        size=list(size),
+        shot=packed(shot),
+        words=list(dict.fromkeys([bare(words), *old.get("words", ())]))[:WORDS],
+        runs=old.get("runs", 0) + 1,
+        took=round(took, 2),
+        last=round(time.time()),
+        bad=0,
+    )
     save([new, *(one for one in kept if one is not old and (one["place"] != place or one["code"]))])
     return new
 

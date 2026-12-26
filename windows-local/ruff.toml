@@ -1,0 +1,7 @@
+# How the Python code of Freefall is written: ruff format, ruff check
+line-length = 120
+target-version = "py313"
+extend-exclude = ["app", "backups", "codex", "freefall-fork", "indic", "voice", "llama", "whisper", "whisper-vulkan", "models"]
+
+[lint]
+select = ["F", "E9", "W6"]

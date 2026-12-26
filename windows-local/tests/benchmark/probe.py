@@ -5,6 +5,7 @@
 Each named probe is ONE paid call taken from the shared ledger before it is sent.
 All run at once, each with a 100 s limit. Prints timings and statuses, never the key.
 """
+
 import base64, json, sys, threading, time
 from pathlib import Path
 from urllib.error import HTTPError
@@ -47,15 +48,19 @@ def probe(kind, ledger, key, base):
                         chunks.append(json.loads(line[5:]))
             else:
                 chunks = [json.load(reply)]
-        answer = "".join(p.get("text", "") for c in chunks for x in c.get("candidates", [])
-                         for p in x.get("content", {}).get("parts", []))
+        answer = "".join(
+            p.get("text", "")
+            for c in chunks
+            for x in c.get("candidates", [])
+            for p in x.get("content", {}).get("parts", [])
+        )
         meters, code = usage(chunks[-1], "gemini", "gemini"), "ok"
     except HTTPError as exc:
         status, code = exc.code, "http_error"
         try:
             error = json.loads(exc.read(20000))["error"]
             answer = error["message"][:200]
-            for d in error.get("details", []):      # which quota, how large, when to retry
+            for d in error.get("details", []):  # which quota, how large, when to retry
                 for v in d.get("violations", []):
                     answer += f" | {v.get('quotaId')} = {v.get('quotaValue')}"
                 if d.get("retryDelay"):
@@ -66,8 +71,10 @@ def probe(kind, ledger, key, base):
         code = "timeout" if "timed out" in str(exc) else type(exc).__name__
     ms = round((time.perf_counter() - start) * 1000)
     ledger.outcome(token, http=status, code=code, ms=ms, usage=meters)
-    print(json.dumps(dict(probe=kind, http=status, code=code, first_ms=first, ms=ms, answer=answer[:600], usage=meters)),
-          flush=True)
+    print(
+        json.dumps(dict(probe=kind, http=status, code=code, first_ms=first, ms=ms, answer=answer[:600], usage=meters)),
+        flush=True,
+    )
 
 
 if __name__ == "__main__":

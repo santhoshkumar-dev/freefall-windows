@@ -5,6 +5,7 @@ model are stand-ins, so nothing touches the desktop, the microphone or the netwo
 
   python -B tests/benchmark/test_plan.py
 """
+
 import json
 import runpy
 import sys
@@ -16,37 +17,55 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 ui = runpy.run_path(str(ROOT / "FreefallDesk.pyw"))
-from ffdesk import continuous, plan as planning, runtime
+from ffdesk import plan as planning, runtime
 from ffdrive import cloud, media, mind, names, nowplaying, research, steps as hands, winutil
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication, QSystemTrayIcon
 
 app = QApplication([])
 d = ui["Desk"](ui["Theme"](False), QSystemTrayIcon(), True)
-d.s.update(cloud_mode="Cloud", cloud_provider="foundry", cloud_models={"foundry": "luna-x"}, foundry_direct_tasks=True,
-           cloud_endpoints={"foundry": "https://unit-test.openai.azure.com/openai/v1"}, gemini_auto_drive=True,
-           gemini_auto_voice=True, gemini_continuous=True, gemini_send_voice_on_finish=True, allow_drive=True, private=False,
-           redact_typing=False, voice_replies=True, benchmark_planner=False, eyes=False)       # the planner that knows words only
+d.s.update(
+    cloud_mode="Cloud",
+    cloud_provider="foundry",
+    cloud_models={"foundry": "luna-x"},
+    foundry_direct_tasks=True,
+    cloud_endpoints={"foundry": "https://unit-test.openai.azure.com/openai/v1"},
+    gemini_auto_drive=True,
+    gemini_auto_voice=True,
+    gemini_continuous=True,
+    gemini_send_voice_on_finish=True,
+    allow_drive=True,
+    private=False,
+    redact_typing=False,
+    voice_replies=True,
+    benchmark_planner=False,
+    eyes=False,
+    ear_server="",
+    ear_far=False,
+    speech="en",
+)  # the planner that knows words only
 d.save = d.track_foreground = lambda: None
 d._wire()
 d.set_mode("drive")
 d.mode_changed()
 d.preview, d.prev_fg = False, 42
 from ffdesk import caption, overlay, status
+
 caption.protect = overlay.protect = status.protect = lambda w: None
 window = winutil.Window(42, "Test", "fixture", 218, "notepad.exe", (0, 0, 900, 600))
 p, v = d.plan, d.listener
 
 
-def pump(seconds=.03, until=None):
+def pump(seconds=0.03, until=None):
     end = time.monotonic() + seconds
     while time.monotonic() < end and not (until and until()):
         app.processEvents()
-        time.sleep(.002)
+        time.sleep(0.002)
 
 
 class Host:
     """A task process that ends shortly after it is asked to stop."""
+
     def __init__(self):
         self.stdin, self.told, self.over = self, [], False
 
@@ -56,9 +75,14 @@ class Host:
         if told["cmd"] == "stop":
             QTimer.singleShot(20, self.end)
 
-    def flush(self): pass
-    def poll(self): return 0 if self.over else None
-    def kill(self): self.end()
+    def flush(self):
+        pass
+
+    def poll(self):
+        return 0 if self.over else None
+
+    def kill(self):
+        self.end()
 
     def end(self):
         if not self.over:
@@ -74,7 +98,8 @@ class Answers(unittest.TestCase):
         asked, real = [], planning.Client
 
         class Fake:
-            def __init__(self, provider, custom, transport): self.line = transport
+            def __init__(self, provider, custom, transport):
+                self.line = transport
 
             def generate(self, model, guide, text, **more):
                 with self.line.lock:
@@ -84,9 +109,10 @@ class Answers(unittest.TestCase):
                         raise what
                     time.sleep(what)
                     return f"answer {asked.index(self.line) + 1}", {}
+
         planning.Client = Fake
         try:
-            with patch.dict(planning.LATE, none=.1), patch.dict(d.s, second_request=True):
+            with patch.dict(planning.LATE, none=0.1), patch.dict(d.s, second_request=True):
                 model = planning.Model(d)
                 return model.ask("guide", "text"), asked, model
         finally:
@@ -94,26 +120,45 @@ class Answers(unittest.TestCase):
 
     def test_a_late_answer_is_asked_for_once_more(self):
         began = time.monotonic()
-        answer, asked, model = self.ask(1.5, .05)
+        answer, asked, model = self.ask(1.5, 0.05)
         self.assertEqual(answer[0], "answer 2")
-        self.assertLess(time.monotonic() - began, .8)
-        self.assertIsNot(model.line("plan"), asked[0])        # that one is still busy
+        self.assertLess(time.monotonic() - began, 0.8)
+        self.assertIsNot(model.line("plan"), asked[0])  # that one is still busy
 
     def test_one_question_is_enough_when_the_answer_comes(self):
-        self.assertEqual(len(self.ask(.01)[1]), 1)
+        self.assertEqual(len(self.ask(0.01)[1]), 1)
 
     def test_a_refusal_is_told_at_once_and_a_late_one_waits_for_the_other_answer(self):
         with self.assertRaises(cloud.CloudError):
             self.ask(cloud.CloudError("no"))
-        self.assertEqual(self.ask(.3, cloud.CloudError("no"))[0][0], "answer 1")
+        self.assertEqual(self.ask(0.3, cloud.CloudError("no"))[0][0], "answer 1")
 
 
 class Another(unittest.TestCase):
     def test_another_one_is_meant(self):
         from ffdesk.plan import OTHER
-        for text in ("the one from work", "to priya", "not that one", "wrong person", "the other one", "i meant priya", "someone else", "the work one"):
+
+        for text in (
+            "the one from work",
+            "to priya",
+            "not that one",
+            "wrong person",
+            "the other one",
+            "i meant priya",
+            "someone else",
+            "the work one",
+        ):
             self.assertTrue(OTHER.match(text), text)
-        for text in ("yes send it", "to do it", "well", "hmm the", "sure go ahead", "for sure", "for now", "for example"):
+        for text in (
+            "yes send it",
+            "to do it",
+            "well",
+            "hmm the",
+            "sure go ahead",
+            "for sure",
+            "for now",
+            "for example",
+        ):
             self.assertFalse(OTHER.match(text), text)
 
 
@@ -136,17 +181,31 @@ class Case(unittest.TestCase):
             if isinstance(answer, Exception):
                 raise answer
             return answer, {"input_tokens": 10}
+
         self.slow, self.steps = 0, None
-        self.patches = [patch.object(*a, **k) for a, k in (
-            ((runtime.user32, "IsWindow"), dict(return_value=True)), ((winutil, "info"), dict(return_value=window)),
-            ((winutil, "foreground"), dict(return_value=window)), ((winutil, "protected_reason"), dict(return_value=None)),
-            ((winutil, "input_desktop"), dict(return_value="Default")), ((cloud, "credential"), dict(return_value="fixture")),
-            ((d, "run_host"), dict(side_effect=run_host)), ((d.pill, "show"), {}),
-            ((d.handsfree.panel, "present"), dict(side_effect=lambda text, finished=False: self.shown.append(text))),
-            ((p.model, "ask"), dict(side_effect=ask)), ((p.model, "warm"), {}),
-            ((planning, "surroundings"), dict(return_value=("Edge (example.org)", ["Notepad"]))),
-            ((planning, "front_window"), dict(return_value=window)), ((names, "usable"), dict(return_value=False)),
-            ((v, "voice"), dict(new=Voice(self.spoken))),)]
+        self.patches = [
+            patch.object(*a, **k)
+            for a, k in (
+                ((runtime.user32, "IsWindow"), dict(return_value=True)),
+                ((winutil, "info"), dict(return_value=window)),
+                ((winutil, "foreground"), dict(return_value=window)),
+                ((winutil, "protected_reason"), dict(return_value=None)),
+                ((winutil, "input_desktop"), dict(return_value="Default")),
+                ((cloud, "credential"), dict(return_value="fixture")),
+                ((d, "run_host"), dict(side_effect=run_host)),
+                ((d.pill, "show"), {}),
+                (
+                    (d.handsfree.panel, "present"),
+                    dict(side_effect=lambda text, finished=False: self.shown.append(text)),
+                ),
+                ((p.model, "ask"), dict(side_effect=ask)),
+                ((p.model, "warm"), {}),
+                ((planning, "surroundings"), dict(return_value=("Edge (example.org)", ["Notepad"]))),
+                ((planning, "front_window"), dict(return_value=window)),
+                ((names, "usable"), dict(return_value=False)),
+                ((v, "voice"), dict(new=Voice(self.spoken))),
+            )
+        ]
         self.shown = []
         for one in self.patches:
             one.start()
@@ -162,14 +221,14 @@ class Case(unittest.TestCase):
         p.parts = set()
         d.task, d.task_kind, d.pending_q = None, "", None
         v.active = False
-        pump(.01)
+        pump(0.01)
         for one in self.patches:
             one.stop()
 
-    def say(self, text, spoken=True, wait=.6):
+    def say(self, text, spoken=True, wait=0.6):
         p.hear(text, spoken)
         pump(wait, lambda: not p.thinking)
-        pump(.03)
+        pump(0.03)
 
     def done(self, status="done", summary="Done.", **more):
         """The task process reports its result and ends."""
@@ -177,8 +236,8 @@ class Case(unittest.TestCase):
         d.on_event(dict(ev="result", status=status, summary=summary, generation=d.generation, **more))
         host.over = True
         d.on_task_done(0)
-        pump(.6, lambda: not p.thinking)
-        pump(.03)
+        pump(0.6, lambda: not p.thinking)
+        pump(0.03)
 
     def states(self):
         return [(s.kind, s.state) for s in p.steps]
@@ -187,14 +246,24 @@ class Case(unittest.TestCase):
 class Voice:
     busy = False
 
-    def __init__(self, spoken): self.spoken, self.said, self.ended, self.last, self.rest = spoken, [], 0.0, "", ""
+    def __init__(self, spoken):
+        self.spoken, self.said, self.ended, self.last, self.rest = spoken, [], 0.0, "", ""
+
     def say(self, text, limit=160):
         self.last = text
         self.spoken.append(text)
-    def hush(self): pass
-    def start(self): pass
-    def stop(self): pass
-    def echo(self): return " ".join(text for _, text in self.said)
+
+    def hush(self):
+        pass
+
+    def start(self):
+        pass
+
+    def stop(self):
+        pass
+
+    def echo(self):
+        return " ".join(text for _, text in self.said)
 
 
 class Hearing(Case):
@@ -216,23 +285,25 @@ class Hearing(Case):
         self.assertEqual(self.runs, ["Open Paint.", "Open Calculator."])
 
     def test_a_short_answer_is_not_taken_for_an_echo(self):
-        """"Do you mean Notepad?" - "Notepad." Only words heard while Freefall talks can be its own."""
+        """ "Do you mean Notepad?" - "Notepad." Only words heard while Freefall talks can be its own."""
+
         def phrase(text, busy=False, ended=0.0):
             v.voice.busy, v.voice.ended = busy, ended
             v.handle(dict(event="hearing"))
             v.voice.busy = False
             v.handle(dict(event="quiet"))
             v.handle(dict(event="final", text=text))
+
         heard = []
         with patch.object(p, "hear", side_effect=lambda text, spoken: heard.append(text)):
             v.voice.said = [(time.monotonic() - 3, "Do you mean Notepad?")]
             phrase("Notepad.", ended=time.monotonic() - 1)
             self.assertEqual(heard, ["Notepad."])
             phrase("Notepad.", busy=True)
-            phrase("Do you mean Notepad?", ended=time.monotonic() - .3)
+            phrase("Do you mean Notepad?", ended=time.monotonic() - 0.3)
             self.assertEqual(heard, ["Notepad."], "Freefall heard itself")
             v.voice.said.append((time.monotonic() - 1, "Done."))
-            phrase("Yes, notepad.", ended=time.monotonic() - .5)
+            phrase("Yes, notepad.", ended=time.monotonic() - 0.5)
             self.assertEqual(heard[1:], ["Yes, notepad."])
 
     def test_a_correction_replaces_what_is_running(self):
@@ -241,18 +312,18 @@ class Hearing(Case):
         self.say("No no, the calculator instead.")
         self.assertIn("doing now: do Open Paint.", self.asked[0])
         self.assertEqual(self.hosts[0].told, [{"cmd": "stop"}])
-        pump(.1)
+        pump(0.1)
         self.assertEqual(self.runs, ["Open Paint.", "Open Calculator"])
         self.done()
         self.assertTrue(p.over and v.active)
 
     def test_words_that_come_while_planning_are_planned_together(self):
-        self.slow, self.replies = .15, ["app Notepad", "note Milk\\nEggs"]
+        self.slow, self.replies = 0.15, ["app Notepad", "note Milk\\nEggs"]
         p.hear("Open Notepad and note these things.", True)
-        pump(.05)
+        pump(0.05)
         p.hear("Milk and eggs.", True)
-        pump(.8, lambda: len(self.asked) == 2 and not p.thinking)
-        pump(.05)
+        pump(0.8, lambda: len(self.asked) == 2 and not p.thinking)
+        pump(0.05)
         self.assertIn("Open Notepad and note these things. Milk and eggs.", self.asked[1])
         self.assertEqual(self.runs, [("note", "Milk\nEggs")], "the older, incomplete plan must not run")
 
@@ -305,14 +376,16 @@ class Hearing(Case):
 
     def test_credentials_never_leave_the_pc(self):
         self.say("My password is hunter2, log me in.")
-        self.assertEqual((self.asked, self.runs), ([], [("secret", "")]))      # it is written on this PC, and no model hears of it
+        self.assertEqual(
+            (self.asked, self.runs), ([], [("secret", "")])
+        )  # it is written on this PC, and no model hears of it
 
     def test_a_typed_request_joins_the_running_plan(self):
         v.active = False
         d.run("Open Paint")
-        pump(.03)
+        pump(0.03)
         d.run("Open Calculator")
-        pump(.03)
+        pump(0.03)
         self.done()
         self.assertEqual(self.runs, ["Open Paint", "Open Calculator"])
         self.done()
@@ -331,7 +404,6 @@ class Hearing(Case):
         self.assertEqual(self.spoken, ["It is Wednesday."])
         self.assertEqual(self.states(), [("run", "active")])
         self.assertEqual(self.hosts[0].told, [])
-
 
     def test_a_side_question_never_ends_the_work(self):
         self.replies = ["do Sort the list", "drop\nsay February has 28 days in 2027.", "drop\nsay Okay, I left it."]
@@ -353,7 +425,7 @@ class Changing(Case):
         self.plan()
         self.say("Stop.")
         self.assertEqual(self.hosts[0].told, [{"cmd": "stop"}])
-        pump(.1)
+        pump(0.1)
         self.assertEqual(self.runs, ["Open Paint"])
         self.assertEqual([s for _, s in self.states()], ["skipped"] * 3)
         self.assertTrue(v.active and p.over)
@@ -381,22 +453,28 @@ class Changing(Case):
         self.replies = ["do Fill the office list", "first\ndo Put shoes on the trip list", "click 1", "click 1"]
         self.say("Fill the office list for me.")
         self.say("But before that put shoes on the trip list.")
-        pump(.1)
+        pump(0.1)
         self.assertEqual(self.runs, ["Fill the office list", "Put shoes on the trip list"])
         self.done()
         self.assertEqual(self.runs[2:], ["Fill the office list"])
         p.advise(dict(id="a", text="1 button Add"))
-        pump(.1)
+        pump(0.1)
         self.replies = ["first\napp Calculator"]
         self.say("But before that open the calculator, will you.")
-        pump(.1)
+        pump(0.1)
         self.assertEqual(self.runs[3:], [], "it is in the middle of it: finish first")
 
     def test_before_that_never_drops_the_first_task(self):
-        self.replies += ["do Add paper, pens and staples to the Office list", "drop\ndo Add running shoes to the Trip list"]
+        self.replies += [
+            "do Add paper, pens and staples to the Office list",
+            "drop\ndo Add running shoes to the Trip list",
+        ]
         self.say("Add paper, pens and staples to the office list")
         self.say("But before that, add running shoes to the trip list")
-        self.assertEqual([(s.arg.split()[1], s.state) for s in p.steps if s.state != "skipped"], [("running", "active"), ("paper,", "todo")])
+        self.assertEqual(
+            [(s.arg.split()[1], s.state) for s in p.steps if s.state != "skipped"],
+            [("running", "active"), ("paper,", "todo")],
+        )
 
     def test_a_change_of_mind_still_drops(self):
         self.replies += ["do Add paper to the Office list", "drop\ndo Add running shoes to the Trip list"]
@@ -426,7 +504,7 @@ class Changing(Case):
     def test_skip(self):
         self.plan()
         self.say("Skip that.")
-        pump(.1)
+        pump(0.1)
         self.assertEqual(self.runs, ["Open Paint", "Open Calculator"])
 
     def test_the_users_own_hand_wins(self):
@@ -472,7 +550,7 @@ class Changing(Case):
         self.plan()
         d.stop_task()
         self.assertTrue(v.active)
-        pump(.1)
+        pump(0.1)
         self.assertEqual(self.runs, ["Open Paint"])
         self.assertFalse(p.busy)
 
@@ -492,8 +570,12 @@ class Running(Case):
         self.replies = ["do Find the cheapest laptop", "drop\nclick Mina", "ask Which chat do you mean?"]
         self.say("Look for a laptop that costs little.")
         self.say("Leave it and open the chat with Mina instead.")
-        pump(.1)
-        self.assertIn("Leave it and open the chat with Mina instead.", " ".join(self.extra), "the list of controls is read with the user's own words")
+        pump(0.1)
+        self.assertIn(
+            "Leave it and open the chat with Mina instead.",
+            " ".join(self.extra),
+            "the list of controls is read with the user's own words",
+        )
         self.done("failed", "There is no Mina on this screen")
         self.assertIn("failed: click Mina", self.asked[2])
         self.assertNotIn("laptop", self.asked[2])
@@ -521,7 +603,7 @@ class Running(Case):
         asks = "This page wants you to sign in. Say “log me in”, or do it and say “continue”."
         self.replies = ["do Add Dentist on Friday\napp Paint"]
         self.say("Add Dentist on Friday in that calendar over there and then open Paint.")
-        d.on_event(dict(ev="progress", generation=d.generation, story=["click \"New event\": a form"], facts=["Friday"]))
+        d.on_event(dict(ev="progress", generation=d.generation, story=['click "New event": a form'], facts=["Friday"]))
         self.done("asked", asks)
         self.assertEqual((self.spoken[-1], len(self.runs)), (asks, 1))
         self.say("Continue.")
@@ -535,7 +617,10 @@ class Running(Case):
         self.replies = ["do Add Dentist on Friday"]
         self.say("Add Dentist on Friday in that calendar over there.")
         self.done("asked", "This page wants you to sign in. Say “log me in”, or do it and say “continue”.")
-        with patch.object(mind, "quick", lambda text: [mind.Step("login", "")]), patch.object(p, "do_local", lambda step: None):
+        with (
+            patch.object(mind, "quick", lambda text: [mind.Step("login", "")]),
+            patch.object(p, "do_local", lambda step: None),
+        ):
             self.say("Log me in.")
         self.assertEqual(self.states(), [("login", "active"), ("do", "todo")])
 
@@ -576,12 +661,22 @@ class Running(Case):
         self.assertNotIn("--memo", self.extra)
 
     def test_a_change_to_what_is_only_being_done_keeps_the_rest(self):
-        for said, second, whole in (("Oat milk instead of tea.", "drop\ndo Replace tea with oat milk in the trip list", True),
-                                    ("Rather move the photos to the archive.", "drop\ndo Move the photos to Archive", False),
-                                    ("Forget the rolls, change the trip list to Rome instead.", "drop\ndo Change the trip list, eggs and tea, to Rome", False),
-                                    ("No, move the trip list, the eggs and the tea to Friday.", "drop\ndo Move the trip list, eggs and tea to Friday", False),
-                                    ("Change the trip list instead of deleting it.", "drop\ndo Change the trip list", False),
-                                    ("Change the wallpaper instead of the trip list.", "drop\ndo Change the wallpaper", False)):
+        for said, second, whole in (
+            ("Oat milk instead of tea.", "drop\ndo Replace tea with oat milk in the trip list", True),
+            ("Rather move the photos to the archive.", "drop\ndo Move the photos to Archive", False),
+            (
+                "Forget the rolls, change the trip list to Rome instead.",
+                "drop\ndo Change the trip list, eggs and tea, to Rome",
+                False,
+            ),
+            (
+                "No, move the trip list, the eggs and the tea to Friday.",
+                "drop\ndo Move the trip list, eggs and tea to Friday",
+                False,
+            ),
+            ("Change the trip list instead of deleting it.", "drop\ndo Change the trip list", False),
+            ("Change the wallpaper instead of the trip list.", "drop\ndo Change the wallpaper", False),
+        ):
             self.tearDown()
             self.setUp()
             self.replies = ["do Add bread rolls, eggs and tea to the trip list", second]
@@ -590,7 +685,11 @@ class Running(Case):
             self.assertEqual("bread rolls" in p.active.arg, whole)
 
     def test_a_correction_of_something_that_is_only_being_made(self):
-        for first, makes in (("Create an event called Lunch on Thursday", True), ("Delete the event Lunch on Thursday", False), ("Send Lunch on Thursday to Tom", False)):
+        for first, makes in (
+            ("Create an event called Lunch on Thursday", True),
+            ("Delete the event Lunch on Thursday", False),
+            ("Send Lunch on Thursday to Tom", False),
+        ):
             self.tearDown()
             self.setUp()
             self.replies = ["do " + first, "drop\ndo Change the event Lunch to Friday"]
@@ -600,7 +699,11 @@ class Running(Case):
             self.assertNotIn("Thursday", p.active.arg)
 
     def test_a_yes_with_more_words_is_not_told_as_a_no(self):
-        for words, answer in (("Yes, but send it now please.", 'do Send "hi" to Asha'), ("No problem, go ahead and send it to her.", 'do Send "hi" to Asha'), ("Yes, but my daughter is at the door.", "none")):
+        for words, answer in (
+            ("Yes, but send it now please.", 'do Send "hi" to Asha'),
+            ("No problem, go ahead and send it to her.", 'do Send "hi" to Asha'),
+            ("Yes, but my daughter is at the door.", "none"),
+        ):
             self.tearDown()
             self.setUp()
             self.replies = ['do Send "hi" to Asha', answer, "do Add milk to the groceries list"]
@@ -617,15 +720,18 @@ class Running(Case):
         self.say("Open Notepad and note milk.")
         self.assertEqual(self.runs, ["Open Notepad"])
         self.done()
-        pump(.2)
+        pump(0.2)
         self.assertEqual(self.runs, ["Open Notepad"])
         v.talking_since = 0.0
-        pump(.2)
+        pump(0.2)
         self.assertEqual(self.runs, ["Open Notepad", ("note", "Milk")])
 
     def test_a_task_hears_the_users_own_words_and_whether_all_of_them_are_meant(self):
         words = "find the cheapest lamp and write its name in a note"
-        self.replies = ["do Find the cheapest lamp and write its name in a note", "do Find the cheapest lamp\napp Notepad"]
+        self.replies = [
+            "do Find the cheapest lamp and write its name in a note",
+            "do Find the cheapest lamp\napp Notepad",
+        ]
         self.say(words)
         self.assertEqual(self.extra, ["--inside", "--said", words, "--whole"])
         self.done()
@@ -634,7 +740,10 @@ class Running(Case):
 
     def test_every_kind_of_question_has_its_own_guide(self):
         guides = planning.Plan.GUIDES
-        self.assertEqual({use: type(guide) for use, guide in guides.items()}, dict.fromkeys(("see", "act", "check", "scope", "wish", "explain", "read", "page", "board"), str))
+        self.assertEqual(
+            {use: type(guide) for use, guide in guides.items()},
+            dict.fromkeys(("see", "act", "check", "scope", "wish", "explain", "read", "page", "board"), str),
+        )
         self.assertEqual(len(set(guides.values())), 9)
 
     def test_a_task_gets_ready_while_somebody_talks_and_acts_after(self):
@@ -643,10 +752,10 @@ class Running(Case):
         self.say("Put milk on the groceries list.")
         self.assertEqual(self.runs, ["Put milk on the groceries list"])
         p.advise(dict(id="a", text="1 button Add"))
-        pump(.2)
+        pump(0.2)
         self.assertEqual(self.hosts[0].told, [], "it may be a correction")
         v.talking_since = 0.0
-        pump(.2)
+        pump(0.2)
         self.assertEqual(self.hosts[0].told, [dict(cmd="reply", id="a", text="click 3", tool=0, error="")])
 
     def test_a_fixed_command_in_a_task_waits_for_the_end_of_the_talk(self):
@@ -659,7 +768,7 @@ class Running(Case):
         self.say("Open Paint.")
         d.task.over = True
         d.on_task_done(1)
-        pump(.05)
+        pump(0.05)
         self.say("Open Calculator.")
         self.assertEqual(self.runs, ["Open Paint.", "Open Calculator."])
 
@@ -693,8 +802,12 @@ class Limits(unittest.TestCase):
         """Seconds until it is ended. `signs`: when it reports something."""
         clock, host, ended = [1000.0], Host(), []
         waiting = []
-        with patch.object(runtime.time, "monotonic", lambda: clock[0]), patch.object(runtime.QTimer, "singleShot", lambda ms, then: waiting.append((clock[0] + ms / 1000, then))), \
-                patch.object(d, "stop_task", lambda **_: ended.append(clock[0] - 1000)), patch.object(d, "note", lambda *a: None):
+        with (
+            patch.object(runtime.time, "monotonic", lambda: clock[0]),
+            patch.object(runtime.QTimer, "singleShot", lambda ms, then: waiting.append((clock[0] + ms / 1000, then))),
+            patch.object(d, "stop_task", lambda **_: ended.append(clock[0] - 1000)),
+            patch.object(d, "note", lambda *a: None),
+        ):
             d.task, d.outcome = host, None
             d.watch_task(host, ["--inside"] if inside else [])
             while waiting and not ended and clock[0] < 5000:
@@ -722,8 +835,18 @@ class Limits(unittest.TestCase):
 class Research(Case):
     def setUp(self):
         super().setUp()
-        self.more = [patch.object(research, "article", return_value=dict(title="Black hole", named=True, url="https://en.wikipedia.org/wiki/Black_hole",
-                     text="A black hole is an astronomical body so compact that its gravity prevents anything from escaping, even light."))]
+        self.more = [
+            patch.object(
+                research,
+                "article",
+                return_value=dict(
+                    title="Black hole",
+                    named=True,
+                    url="https://en.wikipedia.org/wiki/Black_hole",
+                    text="A black hole is an astronomical body so compact that its gravity prevents anything from escaping, even light.",
+                ),
+            )
+        ]
         for one in self.more:
             one.start()
 
@@ -733,9 +856,12 @@ class Research(Case):
         super().tearDown()
 
     def test_wikipedia_then_a_note(self):
-        self.replies = ["wiki Black hole\nnote {notes}", "SAY: Black holes let nothing escape.\nNothing escapes\nNot even light"]
+        self.replies = [
+            "wiki Black hole\nnote {notes}",
+            "SAY: Black holes let nothing escape.\nNothing escapes\nNot even light",
+        ]
         self.say("Please research black holes on Wikipedia and write it down in Notepad.")
-        pump(.3, lambda: self.spoken)
+        pump(0.3, lambda: self.spoken)
         self.assertEqual(self.runs, ["Open https://en.wikipedia.org/wiki/Black_hole"])
         self.assertEqual(self.spoken, ["Black holes let nothing escape."])
         self.done("done", "Opened Wikipedia.")
@@ -748,12 +874,12 @@ class Research(Case):
         self.assertEqual((self.steps["hwnd"], self.steps["start"]), (42, "Black hole"))
 
     def test_the_page_may_open_after_the_answer_and_before_it(self):
-        self.slow, self.replies = .1, ["wiki Black hole", "SAY: Short answer.\nFact"]
+        self.slow, self.replies = 0.1, ["wiki Black hole", "SAY: Short answer.\nFact"]
         p.hear("Tell me something about black holes from Wikipedia, please, would you.", True)
         pump(1, lambda: self.runs)
         self.done("done", "Opened Wikipedia.")
         pump(1, lambda: self.spoken)
-        pump(.05)
+        pump(0.05)
         self.assertEqual(self.states(), [("wiki", "done")])
         self.assertTrue(p.over)
 
@@ -762,8 +888,10 @@ class Research(Case):
         research.article.side_effect = lambda *a: time.sleep(1) or answer
         self.replies = ["wiki Black hole", "SAY: Short answer.\nFact"]
         self.say("Tell me something about black holes from Wikipedia, please, would you.")
-        pump(.9, lambda: self.runs)
-        self.assertEqual(self.runs, ["Open https://en.wikipedia.org/w/index.php?title=Special%3ASearch&go=Go&search=Black+hole"])
+        pump(0.9, lambda: self.runs)
+        self.assertEqual(
+            self.runs, ["Open https://en.wikipedia.org/w/index.php?title=Special%3ASearch&go=Go&search=Black+hole"]
+        )
         self.done("done", "Opened Wikipedia.")
         pump(1, lambda: self.spoken)
         self.assertEqual((len(self.runs), self.states()), (1, [("wiki", "done")]))
@@ -771,7 +899,7 @@ class Research(Case):
     def test_a_list_of_matches_is_replaced_by_the_article(self):
         research.article.return_value = dict(research.article.return_value, named=False)
         answer = research.article.return_value
-        research.article.side_effect = lambda *a: time.sleep(.9) or answer
+        research.article.side_effect = lambda *a: time.sleep(0.9) or answer
         self.replies = ["wiki those black things", "SAY: Short answer.\nFact"]
         self.say("Tell me something about those black things from Wikipedia, please, would you.")
         pump(1, lambda: self.runs)
@@ -782,26 +910,36 @@ class Research(Case):
         self.assertEqual(self.states(), [("wiki", "done")])
 
     def test_an_answer_waits_while_the_user_changes_their_mind(self):
-        self.slow = .15
-        self.replies = ["wiki Black hole", "SAY: About black holes.\nFact", "drop\nwiki Neutron star", "SAY: About neutron stars.\nFact"]
+        self.slow = 0.15
+        self.replies = [
+            "wiki Black hole",
+            "SAY: About black holes.\nFact",
+            "drop\nwiki Neutron star",
+            "SAY: About neutron stars.\nFact",
+        ]
         self.say("Tell me something about black holes from Wikipedia, please, would you.")
         v.talking_since = time.monotonic()
-        pump(.5)
+        pump(0.5)
         self.assertEqual(self.spoken, [])
         v.talking_since = 0.0
         self.say("No, about neutron stars.")
         d.on_task_done(0)
-        pump(.6, lambda: self.spoken)
+        pump(0.6, lambda: self.spoken)
         self.assertEqual(self.spoken, ["About neutron stars."])
 
     def test_two_topics_make_one_text(self):
-        self.replies = ["wiki Chennai\nwiki Bangalore\nwrite A comparison", "SAY: One.\nA", "SAY: Two.\nB", "Chennai and Bangalore\nBoth are cities."]
+        self.replies = [
+            "wiki Chennai\nwiki Bangalore\nwrite A comparison",
+            "SAY: One.\nA",
+            "SAY: Two.\nB",
+            "Chennai and Bangalore\nBoth are cities.",
+        ]
         self.say("Compare Chennai and Bangalore in Notepad using Wikipedia.")
-        pump(.3, lambda: len(self.asked) == 2)
+        pump(0.3, lambda: len(self.asked) == 2)
         self.done()
-        pump(.3, lambda: len(self.asked) == 3)
+        pump(0.3, lambda: len(self.asked) == 3)
         self.done()
-        pump(.3, lambda: len(self.runs) == 3)
+        pump(0.3, lambda: len(self.runs) == 3)
         self.assertEqual(self.spoken, [], "half of a comparison is no answer")
         for asked, topic in zip(self.asked[1:], ("Chennai", "Bangalore")):
             self.assertIn(f'The user asked: "{topic}"', asked, "one source cannot answer for both")
@@ -812,23 +950,23 @@ class Research(Case):
     def test_two_topics_without_a_text_are_both_answered(self):
         self.replies = ["wiki Chennai\nwiki Bangalore", "SAY: One.\nA", "SAY: Two.\nB"]
         self.say("Tell me about Chennai and Bangalore from Wikipedia.")
-        pump(.3, lambda: len(self.spoken) == 1)
+        pump(0.3, lambda: len(self.spoken) == 1)
         self.done()
-        pump(.3, lambda: len(self.spoken) == 2)
+        pump(0.3, lambda: len(self.spoken) == 2)
         self.assertEqual(self.spoken, ["One.", "Two."])
 
     def test_an_unknown_topic(self):
         research.article.side_effect = cloud.CloudError("Wikipedia has no article about qqq.", "not_found")
         self.replies = ["wiki qqq", "say I found nothing about that on Wikipedia."]
         self.say("Look up qqq on Wikipedia, and then tell me.")
-        pump(.3, lambda: self.spoken)
+        pump(0.3, lambda: self.spoken)
         self.assertEqual((self.runs, self.spoken), ([], ["I found nothing about that on Wikipedia."]))
         self.assertTrue(p.over)
 
     def test_volume_runs_inside_the_window(self):
         with patch.object(hands, "volume", return_value="Volume 40 percent.") as volume:
             self.say("Set the volume to 40.")
-            pump(.2, lambda: p.over)
+            pump(0.2, lambda: p.over)
             volume.assert_called_once_with("40")
         self.assertEqual((self.runs, d.result), ([], None) if d.result is None else (self.runs, d.result))
         self.assertTrue(p.over)
@@ -836,7 +974,12 @@ class Research(Case):
 
 class Music(Case):
     def test_by_its_name_its_place_or_on_the_screen_it_needs_no_model(self):
-        for text in ("Play the second one.", "Play Midnight Rain on the screen.", "Play this playlist.", "Play Midnight Rain."):
+        for text in (
+            "Play the second one.",
+            "Play Midnight Rain on the screen.",
+            "Play this playlist.",
+            "Play Midnight Rain.",
+        ):
             self.say(text)
             self.assertEqual(self.runs[-1], text)
             self.done()
@@ -857,18 +1000,18 @@ class Music(Case):
     def test_play_goes_on_with_what_was_playing_and_else_with_the_page(self):
         with patch.object(media, "control", return_value="Playing.") as control:
             self.say("Play the video.")
-            pump(.3, lambda: p.over)
+            pump(0.3, lambda: p.over)
             control.assert_called_once_with("play")
         self.assertEqual(self.runs, [])
         with patch.object(media, "control", side_effect=OSError("Nothing is playing.")):
             self.say("Play the video.")
-            pump(.3, lambda: self.runs)
+            pump(0.3, lambda: self.runs)
         self.assertEqual((self.runs, self.asked), (["Play the video on this page"], []))
 
     def test_to_go_on_with_the_music_is_not_to_press_something_on_the_page(self):
         with patch.object(media, "control", side_effect=OSError("Nothing is playing.")):
             self.say("Resume the music.")
-            pump(.3, lambda: p.over)
+            pump(0.3, lambda: p.over)
         self.assertEqual((self.runs, self.spoken[-1]), ([], "Nothing is playing."))
 
     AFTER = "An advertisement comes first, then “Midnight Rain”."
@@ -884,15 +1027,17 @@ class Music(Case):
         self.assertEqual(self.states(), [("play", "active")])
         with patch.object(hands, "volume", return_value="Volume 60 percent.") as volume:
             self.say("Volume up.")
-            pump(.4, lambda: volume.called)
+            pump(0.4, lambda: volume.called)
             volume.assert_called_once_with("up")
         self.assertEqual((self.hosts[0].told[-1]["cmd"], self.states()[0]), ("stop", ("play", "done")))
         self.assertEqual(p.steps[0].note, self.AFTER)
 
     def test_the_next_step_does_not_wait_for_an_advertisement(self):
         self.waits_for_an_advertisement("\napp Notepad")
-        pump(.4, lambda: len(self.runs) == 2)
-        self.assertEqual((self.runs, self.states()), (["Play Midnight Rain", "Open Notepad"], [("play", "done"), ("app", "active")]))
+        pump(0.4, lambda: len(self.runs) == 2)
+        self.assertEqual(
+            (self.runs, self.states()), (["Play Midnight Rain", "Open Notepad"], [("play", "done"), ("app", "active")])
+        )
 
     def test_a_hand_on_the_mouse_during_an_advertisement_is_no_interruption(self):
         self.waits_for_an_advertisement()
@@ -930,17 +1075,30 @@ class Music(Case):
 
     def test_pause_and_continue_are_about_the_music_when_nothing_else_goes_on(self):
         song = dict(title="Silver Lines", artist="Tara Quill", source="MSEdge", state="Playing")
+
         def control(action):
             did.append(action)
             song["state"] = {"play": "Playing", "pause": "Paused"}[action]
             return dict(song)
-        for words, now, wanted in (("Pause.", "Playing", ["pause"]), ("Continue.", "Paused", ["play"]), ("Hold on.", "Playing", ["pause"]), ("Resume.", "Paused", ["play"]), ("Stop.", "Playing", ["pause"]),
-                                   ("Pause.", "Paused", []), ("Stop.", "Paused", [])):
-            with self.subTest(words, now=now), patch.object(nowplaying, "sessions", lambda: [dict(song)]), patch.object(nowplaying, "control", control):
+
+        for words, now, wanted in (
+            ("Pause.", "Playing", ["pause"]),
+            ("Continue.", "Paused", ["play"]),
+            ("Hold on.", "Playing", ["pause"]),
+            ("Resume.", "Paused", ["play"]),
+            ("Stop.", "Playing", ["pause"]),
+            ("Pause.", "Paused", []),
+            ("Stop.", "Paused", []),
+        ):
+            with (
+                self.subTest(words, now=now),
+                patch.object(nowplaying, "sessions", lambda: [dict(song)]),
+                patch.object(nowplaying, "control", control),
+            ):
                 did, song["state"] = [], now
                 self.say(words)
-                pump(.4, lambda: bool(did))
-                pump(.3, lambda: p.over)
+                pump(0.4, lambda: bool(did))
+                pump(0.3, lambda: p.over)
                 self.assertEqual(did, wanted)
         self.assertEqual((self.runs, self.asked), ([], []))
 
@@ -954,16 +1112,23 @@ class Music(Case):
             self.say("Continue.")
             self.assertFalse(p.hold)
             self.say("Stop.")
-            pump(.3)
+            pump(0.3)
         control.assert_not_called()
 
     def test_what_is_playing_is_said(self):
         song = dict(title="Silver Lines", artist="Tara Quill", source="MSEdge")
-        for sessions, words in (([dict(song, state="Playing")], "Silver Lines by Tara Quill is playing."), ([dict(song, state="Paused")], "Silver Lines by Tara Quill is paused."), ([], "Nothing is playing."),
-                                ([dict(song, state="Paused"), dict(song, title="Parsley", artist="", state="Playing")], "Parsley is playing.")):
+        for sessions, words in (
+            ([dict(song, state="Playing")], "Silver Lines by Tara Quill is playing."),
+            ([dict(song, state="Paused")], "Silver Lines by Tara Quill is paused."),
+            ([], "Nothing is playing."),
+            (
+                [dict(song, state="Paused"), dict(song, title="Parsley", artist="", state="Playing")],
+                "Parsley is playing.",
+            ),
+        ):
             with patch.object(nowplaying, "sessions", return_value=sessions):
                 self.say("What is playing?")
-                pump(.3, lambda: p.over)
+                pump(0.3, lambda: p.over)
             self.assertEqual(self.spoken[-1], words)
         self.assertEqual((self.runs, self.asked), ([], []))
 
@@ -972,4 +1137,5 @@ if __name__ == "__main__":
     result = unittest.main(exit=False, verbosity=1).result
     sys.stdout.flush()
     import os
+
     os._exit(not result.wasSuccessful())

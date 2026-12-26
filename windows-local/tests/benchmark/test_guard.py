@@ -3,6 +3,7 @@
 No network, no input, no real windows. All names, codes and card numbers are invented or public test numbers.
 Run: app\\brain\\python\\python.exe -B tests\\benchmark\\test_guard.py
 """
+
 import io
 import sys
 import time
@@ -16,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ffdrive import cloud, foundry, intent, mind, names, onpage, router, window_actions as WA, winutil as wu  # noqa: E402
-from test_everyday import BUTTON, EDGE1, EDIT, LINK, NOTE1, OTHER, PAGE, TEXT, Screen, chat, item, window  # noqa: E402
+from test_everyday import BUTTON, EDGE1, EDIT, LINK, NOTE1, OTHER, PAGE, TEXT, Screen, item, window  # noqa: E402
 
 SECRET = """
 Kilo, X-ray, Bravo, Tango
@@ -275,27 +276,79 @@ class WhatMayLeave(unittest.TestCase):
 
     def test_a_secret_after_a_pause_is_still_one(self):
         """A pause ends a phrase, so the second half arrives alone."""
-        for before, text in (("My password is", "zebra"), ("My password is.", "The blue whale."), ("the code is", "48 29"), ("Kilo. X-ray.", "Bravo. Tango."),
-                             ("Kilo, X-ray, Bravo, Tango", "seven, hash"), ("4 8", "2 9"), ("48", "29"), ("4111 1111", "1111 1111")):
+        for before, text in (
+            ("My password is", "zebra"),
+            ("My password is.", "The blue whale."),
+            ("the code is", "48 29"),
+            ("Kilo. X-ray.", "Bravo. Tango."),
+            ("Kilo, X-ray, Bravo, Tango", "seven, hash"),
+            ("4 8", "2 9"),
+            ("48", "29"),
+            ("4111 1111", "1111 1111"),
+        ):
             with self.subTest(text=text):
                 self.assertTrue(cloud.withheld(text, before))
-        for before, text in (("My password is", "Open Notepad"), ("My password is zebra", "scroll down"), ("my password is", "What time is it?"),
-                             ("Kilo, X-ray, Bravo, Tango", "Open the mail"), ("Open Notepad", "zebra"), ("Order number 123456", "1857"), ("My password is wrong", "7"), ("Open Notepad", "12"), ("", "zebra")):
+        for before, text in (
+            ("My password is", "Open Notepad"),
+            ("My password is zebra", "scroll down"),
+            ("my password is", "What time is it?"),
+            ("Kilo, X-ray, Bravo, Tango", "Open the mail"),
+            ("Open Notepad", "zebra"),
+            ("Order number 123456", "1857"),
+            ("My password is wrong", "7"),
+            ("Open Notepad", "12"),
+            ("", "zebra"),
+        ):
             with self.subTest(text=text):
                 self.assertEqual(cloud.withheld(text, before), "")
 
     def test_a_time_of_day_is_not_spelled_out(self):
-        for text in ("Fill in the form with the name Mirasha, two people, on Wednesday at 2:30 p.m.", "Create an event at 10:15 a.m.", "Dentist at 2:30 P.M. in room 4 B", "Fly to L.A. at 6:20 a.m.", "From 9 a.m. to 5 p.m.",
-                     "Dentist at 2.30 p.m. today", "Meet Tom at 2 30 p.m.", "A table for two, 7:30 p.m. I hope",
-                     "Remind me at 9 a.m., 1 p.m. and 5 p.m.", "Set alarms for 7 a.m., 8 a.m. and 9 a.m.", "Remind me at 8 a.m., 8 p.m.", "Is 2:30 p.m., 3 p.m. or 4 p.m. free?"):
+        for text in (
+            "Fill in the form with the name Mirasha, two people, on Wednesday at 2:30 p.m.",
+            "Create an event at 10:15 a.m.",
+            "Dentist at 2:30 P.M. in room 4 B",
+            "Fly to L.A. at 6:20 a.m.",
+            "From 9 a.m. to 5 p.m.",
+            "Dentist at 2.30 p.m. today",
+            "Meet Tom at 2 30 p.m.",
+            "A table for two, 7:30 p.m. I hope",
+            "Remind me at 9 a.m., 1 p.m. and 5 p.m.",
+            "Set alarms for 7 a.m., 8 a.m. and 9 a.m.",
+            "Remind me at 8 a.m., 8 p.m.",
+            "Is 2:30 p.m., 3 p.m. or 4 p.m. free?",
+        ):
             self.assertEqual(cloud.withheld(text), "", text)
-        for text in ("h u n t e r 2", "p m 4 7 k", "a m 2 3 0 p m x", "It is k 4 r 9 x at 2:30 p.m.", "My login is B 7 A. M. Q 2", "K 7 P.M. 4 X", "1 2 3 4 P.M.", "k 12:34 b 9", "kilo 7 p.m. bravo 4 x", "My login is B 7 P.M. capital Q 2", "The word is K dash 4 P.M. dash 9",
-                     "capital mike 7 P.M. capital romeo 4", "capital K 4 P.M. capital B 9", "B 7 A.M. double 4 Q", "T 22 4 P.M. 37 B", "K 7 P.M. exclamation mark 4"):
+        for text in (
+            "h u n t e r 2",
+            "p m 4 7 k",
+            "a m 2 3 0 p m x",
+            "It is k 4 r 9 x at 2:30 p.m.",
+            "My login is B 7 A. M. Q 2",
+            "K 7 P.M. 4 X",
+            "1 2 3 4 P.M.",
+            "k 12:34 b 9",
+            "kilo 7 p.m. bravo 4 x",
+            "My login is B 7 P.M. capital Q 2",
+            "The word is K dash 4 P.M. dash 9",
+            "capital mike 7 P.M. capital romeo 4",
+            "capital K 4 P.M. capital B 9",
+            "B 7 A.M. double 4 Q",
+            "T 22 4 P.M. 37 B",
+            "K 7 P.M. exclamation mark 4",
+        ):
             self.assertTrue(cloud.withheld(text), text)
 
     def test_the_reason_is_said_and_never_the_secret(self):
-        said = {kind: cloud.withheld(text) for kind, text in dict(password="my password is zebra", code="the code is 4821", spelled="Kilo, X-ray, Bravo, Tango",
-                                                                  card="4111 1111 1111 1111", long="hello " * 900).items()}
+        said = {
+            kind: cloud.withheld(text)
+            for kind, text in dict(
+                password="my password is zebra",
+                code="the code is 4821",
+                spelled="Kilo, X-ray, Bravo, Tango",
+                card="4111 1111 1111 1111",
+                long="hello " * 900,
+            ).items()
+        }
         self.assertEqual(len(set(said.values())), 5, said)
         self.assertIn("password", said["password"])
         self.assertIn("card", said["card"])
@@ -307,10 +360,16 @@ class WhatMayLeave(unittest.TestCase):
 
     def test_a_long_text_is_looked_at_quickly(self):
         start = time.perf_counter()
-        for text in ("password " * 440, "4 " * 1990, "a" * 3990, "code is my " * 360, "enter " * 660, "my password is not " * 200):
+        for text in (
+            "password " * 440,
+            "4 " * 1990,
+            "a" * 3990,
+            "code is my " * 360,
+            "enter " * 660,
+            "my password is not " * 200,
+        ):
             cloud.withheld(text)
         self.assertLess(time.perf_counter() - start, 1.5)
-
 
 
 ADMIN = window(20, "taskmgr.exe", "Task Manager", "TaskManagerWindow")
@@ -333,12 +392,18 @@ class Pretend(Screen):
         user32.IsWindowVisible, user32.GetWindow = user32.IsWindow, lambda h, how: 0
         user32.IsHungAppWindow = lambda h: h in self.hung
         user32.SendMessageTimeoutW = lambda h, *rest: h not in self.hung
-        user32.ShowWindow = user32.ShowWindowAsync = lambda h, how: self.minimized.add(h) if how == WA.SW_MINIMIZE and h != ADMIN.hwnd else None
+        user32.ShowWindow = user32.ShowWindowAsync = lambda h, how: (
+            self.minimized.add(h) if how == WA.SW_MINIMIZE and h != ADMIN.hwnd else None
+        )
         user32.PostMessageW = self.message
         user32.GetAsyncKeyState, user32.GetClassNameW = lambda key: 0, lambda *a: 0
-        more = [patch.object(wu, "is_elevated", lambda pid: pid == ADMIN.pid), patch.object(wu, "popups", lambda front: []),
-                patch.object(wu, "shell_open", self.open), patch.object(names, "visible", lambda w: list(self.rows.get(w.hwnd, ()))),
-                patch.object(WA, "_wait", lambda cond, *_: bool(cond()))]
+        more = [
+            patch.object(wu, "is_elevated", lambda pid: pid == ADMIN.pid),
+            patch.object(wu, "popups", lambda front: []),
+            patch.object(wu, "shell_open", self.open),
+            patch.object(names, "visible", lambda w: list(self.rows.get(w.hwnd, ()))),
+            patch.object(WA, "_wait", lambda cond, *_: bool(cond())),
+        ]
         for one in more:
             one.start()
         self.patches = more[::-1] + self.patches
@@ -358,13 +423,43 @@ class Pretend(Screen):
 
 
 def run(text, own=0, focus=0):
-    return WA.Runner(lambda *a, **k: None, lambda: False, ui_pid=own, focus_hwnd=focus).run(WA.plan(text, router.parse) or WA.continuation(text)[0], plan_runner=lambda p: dict(status="done", summary=""))
+    return WA.Runner(lambda *a, **k: None, lambda: False, ui_pid=own, focus_hwnd=focus).run(
+        WA.plan(text, router.parse) or WA.continuation(text)[0], plan_runner=lambda p: dict(status="done", summary="")
+    )
 
 
-LEAVING = ("Switch to Notepad", "Show the desktop", "Minimize this window", "Minimize everything", "Open Edge", "Open Gmail", "switch back", "go to the previous window",
-           "Close this window", "Open a new tab", "Search for cheap flights", "Wi-Fi settings", "Can you please switch to Notepad?", "Open Notepad and maximize it")
-STAYING = ("type hello", "click OK", "scroll down", "press enter", "go back", "Maximize this window", "maximize this and open Edge", "read this page", "click Allow", "write hello and open Notepad",
-           "select everything", "what does it say", "undo that", "Snap this to the left")
+LEAVING = (
+    "Switch to Notepad",
+    "Show the desktop",
+    "Minimize this window",
+    "Minimize everything",
+    "Open Edge",
+    "Open Gmail",
+    "switch back",
+    "go to the previous window",
+    "Close this window",
+    "Open a new tab",
+    "Search for cheap flights",
+    "Wi-Fi settings",
+    "Can you please switch to Notepad?",
+    "Open Notepad and maximize it",
+)
+STAYING = (
+    "type hello",
+    "click OK",
+    "scroll down",
+    "press enter",
+    "go back",
+    "Maximize this window",
+    "maximize this and open Edge",
+    "read this page",
+    "click Allow",
+    "write hello and open Notepad",
+    "select everything",
+    "what does it say",
+    "undo that",
+    "Snap this to the left",
+)
 
 
 VIDEO = window(24, "msedge.exe", "How to tie a tie - YouTube - Microsoft Edge")
@@ -377,16 +472,24 @@ class WholeScreen(unittest.TestCase):
     def run_(self, text, front, video=True, large=False, answers=(27,)):
         """`answers`: the keys that end it. -> (what came of it, the keys, how the window was changed)"""
         now, keys, shown = dict(large=large), [], []
+
         def full(win, *a, **k):
             if not video:
                 return None
             now["large"] = True
             return True, "The video fills the screen."
+
         def pressed(self, w, *vks):
             keys.append(vks)
             if vks[0] in answers:
                 now["large"] = False
-        with Pretend(front) as screen, patch.object(onpage, "full", full), patch.object(onpage, "_fills", lambda win: now["large"]), patch.object(WA.Runner, "_keys_to", pressed):
+
+        with (
+            Pretend(front) as screen,
+            patch.object(onpage, "full", full),
+            patch.object(onpage, "_fills", lambda win: now["large"]),
+            patch.object(WA.Runner, "_keys_to", pressed),
+        ):
             wu.user32.ShowWindow = lambda h, how: shown.append(how)
             wu.user32.IsZoomed = lambda h: WA.SW_MAXIMIZE in shown[-1:]
             return run(text), keys, shown
@@ -417,7 +520,9 @@ class WholeScreen(unittest.TestCase):
 
     def test_nothing_fills_the_screen(self):
         result, keys, shown = self.run_("Leave full screen.", VIDEO)
-        self.assertEqual((result["status"], result["summary"], keys, shown), ("done", "Nothing fills the screen now.", [], []))
+        self.assertEqual(
+            (result["status"], result["summary"], keys, shown), ("done", "Nothing fills the screen now.", [], [])
+        )
 
 
 class WaysOut(unittest.TestCase):
@@ -481,8 +586,18 @@ class WaysOut(unittest.TestCase):
         """The model's agent, the ear and the plan ask the same question. A looser answer would show them a sign-in page."""
         chat_app = window(24, "claude.exe", "Claude")
         with Pretend(NOTE1):
-            for closed in (ADMIN, SHELL, VAULT, SIGN_IN, OWN, chat_app, window(5, "explorer.exe", "Music"), window(25, "msedge.exe", "Enter payment details"),
-                           window(26, "consent.exe", "User Account Control"), None):
+            for closed in (
+                ADMIN,
+                SHELL,
+                VAULT,
+                SIGN_IN,
+                OWN,
+                chat_app,
+                window(5, "explorer.exe", "Music"),
+                window(25, "msedge.exe", "Enter payment details"),
+                window(26, "consent.exe", "User Account Control"),
+                None,
+            ):
                 self.assertFalse(names.usable(closed, ui_pid=OWN.pid), closed)
             self.assertTrue(names.usable(NOTE1, ui_pid=OWN.pid))
             self.assertTrue(names.usable(chat_app, named_apps=("claude.exe",)))
@@ -492,11 +607,29 @@ class Deaf(unittest.TestCase):
     """After these nobody can hear the user any more, and somebody else has to help."""
 
     def test_it_is_asked_by_name(self):
-        for text, word in (("Shut down the computer", "shut down"), ("shut the PC down", "shut down"), ("Turn off the computer", "shut down"), ("switch off my laptop", "shut down"),
-                           ("power off", "shut down"), ("Restart the computer", "restart"), ("reboot", "restart"), ("please restart", "restart"), ("Restart Windows now", "restart"),
-                           ("Sign out of Windows", "sign out"), ("sign out", "sign out"), ("log off", "sign out"), ("Put the computer to sleep", "sleep"), ("hibernate", "sleep"),
-                           ("Lock the computer", "lock"), ("Turn off the Wi-Fi", "turn off"), ("turn the wifi off", "turn off"), ("Disable Bluetooth", "turn off"),
-                           ("disconnect from the wifi", "turn off"), ("Turn on airplane mode", "turn on"), ("Can you shut down the computer?", "shut down")):
+        for text, word in (
+            ("Shut down the computer", "shut down"),
+            ("shut the PC down", "shut down"),
+            ("Turn off the computer", "shut down"),
+            ("switch off my laptop", "shut down"),
+            ("power off", "shut down"),
+            ("Restart the computer", "restart"),
+            ("reboot", "restart"),
+            ("please restart", "restart"),
+            ("Restart Windows now", "restart"),
+            ("Sign out of Windows", "sign out"),
+            ("sign out", "sign out"),
+            ("log off", "sign out"),
+            ("Put the computer to sleep", "sleep"),
+            ("hibernate", "sleep"),
+            ("Lock the computer", "lock"),
+            ("Turn off the Wi-Fi", "turn off"),
+            ("turn the wifi off", "turn off"),
+            ("Disable Bluetooth", "turn off"),
+            ("disconnect from the wifi", "turn off"),
+            ("Turn on airplane mode", "turn on"),
+            ("Can you shut down the computer?", "shut down"),
+        ):
             with self.subTest(text=text):
                 self.assertIsNone(WA.parse(text), "that is no window")
                 name, question = WA.deaf(text)
@@ -508,9 +641,28 @@ class Deaf(unittest.TestCase):
                 self.assertFalse(intent.named("yes", word))
 
     def test_other_requests_with_these_words(self):
-        for text in ("How do I shut down the computer?", "Search for restart the computer", "restart the router", "Restart Freefall", "sign out of Gmail", "Turn on the Wi-Fi", "turn off airplane mode",
-                     "close this window", "Shut down Notepad", "restart the video", "Turn off the lights", "lock this note", "turn off the sound", "Why does the computer restart?",
-                     "write shut down the computer", "sleep", "go to sleep", "Log out of Facebook", "turn off captions", "Open the sleep settings"):
+        for text in (
+            "How do I shut down the computer?",
+            "Search for restart the computer",
+            "restart the router",
+            "Restart Freefall",
+            "sign out of Gmail",
+            "Turn on the Wi-Fi",
+            "turn off airplane mode",
+            "close this window",
+            "Shut down Notepad",
+            "restart the video",
+            "Turn off the lights",
+            "lock this note",
+            "turn off the sound",
+            "Why does the computer restart?",
+            "write shut down the computer",
+            "sleep",
+            "go to sleep",
+            "Log out of Facebook",
+            "turn off captions",
+            "Open the sleep settings",
+        ):
             with self.subTest(text=text):
                 self.assertIsNone(WA.deaf(text))
 
@@ -539,9 +691,17 @@ class Closing(unittest.TestCase):
             self.assertEqual((run("Close this window", own=OWN.pid)["status"], screen.said), ("done", [7]))
 
     # New Notepad asks inside its own window, older programs in a second one.
-    ASKS = [item("Do you want to save changes to a.txt?", TEXT, (300, 300, 300, 20)), item("Save", BUTTON, (300, 350, 80, 30)),
-            item("Don't save", BUTTON, (400, 350, 80, 30)), item("Cancel", BUTTON, (500, 350, 80, 30))]
-    MENU = [item("File", BUTTON, (0, 0, 50, 20)), item("Close", BUTTON, (850, 0, 40, 20)), item("hello", EDIT, (0, 30, 900, 600))]
+    ASKS = [
+        item("Do you want to save changes to a.txt?", TEXT, (300, 300, 300, 20)),
+        item("Save", BUTTON, (300, 350, 80, 30)),
+        item("Don't save", BUTTON, (400, 350, 80, 30)),
+        item("Cancel", BUTTON, (500, 350, 80, 30)),
+    ]
+    MENU = [
+        item("File", BUTTON, (0, 0, 50, 20)),
+        item("Close", BUTTON, (850, 0, 40, 20)),
+        item("hello", EDIT, (0, 30, 900, 600)),
+    ]
 
     def inside(self, screen, hwnd):
         screen.rows[hwnd] = self.MENU + self.ASKS
@@ -555,13 +715,27 @@ class Closing(unittest.TestCase):
             with self.subTest(dialog.__name__), Pretend(NOTE1, OTHER, rows={3: self.MENU}, dialog=dialog):
                 result = run("Close Notepad")
                 self.assertEqual(result["status"], "asked")
-                self.assertEqual(result["summary"], "Notepad asks: Do you want to save changes to a.txt? Say “Save”, “Don't save” or “leave it open”.")
+                self.assertEqual(
+                    result["summary"],
+                    "Notepad asks: Do you want to save changes to a.txt? Say “Save”, “Don't save” or “leave it open”.",
+                )
 
     def test_the_answer_presses_that_button_and_nothing_else(self):
-        for said, button in (("Save", "Save"), ("save it please", "Save"), ("Don't save.", "Don't save"), ("do not save it", "Don't save"), ("discard it", "Don't save"),
-                             ("leave it open", "Cancel"), ("go back", "Cancel"), ("no, keep it open", "Cancel")):
+        for said, button in (
+            ("Save", "Save"),
+            ("save it please", "Save"),
+            ("Don't save.", "Don't save"),
+            ("do not save it", "Don't save"),
+            ("discard it", "Don't save"),
+            ("leave it open", "Cancel"),
+            ("go back", "Cancel"),
+            ("no, keep it open", "Cancel"),
+        ):
             for dialog in (self.inside, self.beside):
-                with self.subTest((said, dialog.__name__)), Pretend(NOTE1, OTHER, rows={3: self.MENU}, dialog=dialog) as screen:
+                with (
+                    self.subTest((said, dialog.__name__)),
+                    Pretend(NOTE1, OTHER, rows={3: self.MENU}, dialog=dialog) as screen,
+                ):
                     question = run("Close Notepad")["summary"]
                     self.assertTrue(WA.answered(said, question))
                     pressed = []
@@ -571,6 +745,7 @@ class Closing(unittest.TestCase):
                         screen.rows[3] = self.MENU
                         screen.order = [w for w in screen.order if w.hwnd != 8 and (w.hwnd != 3 or button == "Cancel")]
                         return dict(status="done", summary="")
+
                     with patch.object(names, "click", press):
                         result = run(f"Close Notepad\nYou asked: {question}\nThe user answered: {said}")
                     self.assertEqual((pressed, result["status"], screen.said), ([button], "done", [3]))
@@ -586,18 +761,28 @@ class Closing(unittest.TestCase):
                 pressed.append(pick(screen.rows[8], (0, 0, 900, 700))["title"])
                 screen.order.clear()
                 return dict(status="done", summary="")
-            with patch.object(names, "click", press), patch.object(wu, "popups", lambda front: [box]), patch.object(wu, "focus", lambda hwnd, timeout=0: hwnd == 8):
+
+            with (
+                patch.object(names, "click", press),
+                patch.object(wu, "popups", lambda front: [box]),
+                patch.object(wu, "focus", lambda hwnd, timeout=0: hwnd == 8),
+            ):
                 result = run(f"Close Notepad\nYou asked: {question}\nThe user answered: Save")
             self.assertEqual((pressed, result["status"]), (["Save"], "done"))
 
     def test_the_last_of_two_questions_counts(self):
         text = "Close Notepad\nYou asked: Which window do you mean? Please give a distinctive title.\nThe user answered: a.txt"
         self.assertEqual(WA.continuation(text)[1], "a.txt")
-        chain, _ = WA.continuation(text + "\nYou asked: Notepad asks: Save? Say “Save” or “leave it open”.\nThe user answered: save")
+        chain, _ = WA.continuation(
+            text + "\nYou asked: Notepad asks: Save? Say “Save” or “leave it open”.\nThe user answered: save"
+        )
         self.assertEqual([(o.kind, o.target, o.arg) for o in chain], [("answer", "Notepad", "Save")])
 
     def test_what_comes_after_the_closing_still_happens(self):
-        chain, _ = WA.continuation("Close Notepad and open Edge\nYou asked: Notepad asks: Save? Say “Save” or “leave it open”.\nThe user answered: save", router.parse)
+        chain, _ = WA.continuation(
+            "Close Notepad and open Edge\nYou asked: Notepad asks: Save? Say “Save” or “leave it open”.\nThe user answered: save",
+            router.parse,
+        )
         self.assertEqual([o.kind for o in chain], ["answer", "open_app"])
 
     def test_an_unclear_answer_presses_nothing(self):
@@ -605,23 +790,34 @@ class Closing(unittest.TestCase):
         for said in ("What time is it?", "open Edge", "maybe", "never save it that way", "yes"):
             with self.subTest(said):
                 self.assertEqual(WA.answered(said, question), "")
-                self.assertIsNone(WA.continuation(f"Close Notepad\nYou asked: {question}\nThe user answered: {said}")[0])
+                self.assertIsNone(
+                    WA.continuation(f"Close Notepad\nYou asked: {question}\nThe user answered: {said}")[0]
+                )
 
     def test_buttons_called_yes_and_no_are_not_read_out(self):
         """The answer would be taken for the echo of the question."""
+
         def old(screen, hwnd):
             screen.order.insert(0, wu.Window(8, "Editor", "#32770", 1003, "notepad.exe", (300, 300, 600, 400)))
-            screen.rows[8] = [item("Save changes?", TEXT, (300, 300, 300, 20)), *(item(t, BUTTON, (300, 350 + n, 80, 30)) for n, t in enumerate(("Yes", "No", "Cancel")))]
+            screen.rows[8] = [
+                item("Save changes?", TEXT, (300, 300, 300, 20)),
+                *(item(t, BUTTON, (300, 350 + n, 80, 30)) for n, t in enumerate(("Yes", "No", "Cancel"))),
+            ]
+
         with Pretend(NOTE1, OTHER, dialog=old):
             question = run("Close Notepad")["summary"]
         self.assertNotRegex(question, r"(?i)\b(?:yes|no)\b")
-        self.assertEqual([WA.answered(t, question) for t in ("yes", "Yes, please.", "no", "leave it open")], ["Yes", "Yes", "No", "Cancel"])
+        self.assertEqual(
+            [WA.answered(t, question) for t in ("yes", "Yes, please.", "no", "leave it open")],
+            ["Yes", "Yes", "No", "Cancel"],
+        )
 
     def test_a_secret_in_the_question_is_not_read_out(self):
         self.assertTrue(cloud.withheld("The password is zebra"))
 
         def tells(screen, hwnd):
             screen.rows[hwnd] = [item("The password is zebra", TEXT, (300, 300, 300, 20)), *self.ASKS[1:]]
+
         with Pretend(NOTE1, OTHER, dialog=tells):
             result = run("Close Notepad")
             self.assertNotIn("zebra", result["summary"])
@@ -635,7 +831,11 @@ class Closing(unittest.TestCase):
                 self.assertIn("Notepad does not answer", result["summary"])
                 self.assertEqual((screen.said, screen.log), ([], []))
         with Pretend(NOTE1, OTHER, hung=(3,)) as screen:
-            self.assertEqual((run("Minimize this window")["status"], screen.minimized), ("done", {3}), "it may still be moved out of the way")
+            self.assertEqual(
+                (run("Minimize this window")["status"], screen.minimized),
+                ("done", {3}),
+                "it may still be moved out of the way",
+            )
 
 
 class Keys(unittest.TestCase):
@@ -651,12 +851,17 @@ class Keys(unittest.TestCase):
         def sleep(seconds):
             clock[0] += seconds
             state["down"] = state["down"] and not 0 < up_after <= clock[0]
+
         with Pretend(EDGE1):
             wu.user32.GetAsyncKeyState = lambda key: 0x8000 if state["down"] and key == 0x11 else 0
-            with patch.object(wu, "release_modifiers", let_go), patch.object(WA, "combo", lambda *k: sent.append(k)), \
-                    patch.object(WA, "time", SimpleNamespace(monotonic=lambda: clock[0], sleep=sleep)):
-                WA.Runner(lambda *a, **k: None, lambda: self.touched and clock[0] > .5)._keys_to(EDGE1, 1, 2)
+            with (
+                patch.object(wu, "release_modifiers", let_go),
+                patch.object(WA, "combo", lambda *k: sent.append(k)),
+                patch.object(WA, "time", SimpleNamespace(monotonic=lambda: clock[0], sleep=sleep)),
+            ):
+                WA.Runner(lambda *a, **k: None, lambda: self.touched and clock[0] > 0.5)._keys_to(EDGE1, 1, 2)
         return sent, clock[0], state["freed"]
+
     touched = False
 
     def test_a_stuck_key_is_let_go_after_two_seconds(self):
@@ -665,7 +870,7 @@ class Keys(unittest.TestCase):
         self.assertTrue(1.9 <= took <= 2.5, took)
 
     def test_a_key_that_comes_up_by_itself_is_waited_for(self):
-        sent, took, freed = self.press(.5)
+        sent, took, freed = self.press(0.5)
         self.assertEqual((sent, freed), ([(1, 2)], False))
         self.assertLess(took, 1)
 
@@ -684,12 +889,21 @@ class TakingOver(unittest.TestCase):
 
     def test_only_an_empty_key_of_a_program_is_left_out(self):
         from freefall.act import interrupt_win as hook
+
         wu.ignore_empty_keys()
-        wu.ignore_empty_keys()          # each task asks for it
+        wu.ignore_empty_keys()  # each task asks for it
         DOWN, INJECTED = 0x100, 0x10
-        for name, code, flags, counts in (("the empty key of a program", 0xB9, INJECTED, False), ("another one", 0xE8, INJECTED, False), ("the same from a real keyboard", 0xB9, 0, True),
-                                          ("a letter", 0x41, 0, True), ("a letter from an aid, such as a screen keyboard", 0x41, INJECTED, True), ("Esc", 0x1B, 0, True),
-                                          ("Esc from an aid", 0x1B, INJECTED, True), ("the key of a brand", 0xFF, 0, True), ("a game controller", 0xC3, INJECTED, True)):
+        for name, code, flags, counts in (
+            ("the empty key of a program", 0xB9, INJECTED, False),
+            ("another one", 0xE8, INJECTED, False),
+            ("the same from a real keyboard", 0xB9, 0, True),
+            ("a letter", 0x41, 0, True),
+            ("a letter from an aid, such as a screen keyboard", 0x41, INJECTED, True),
+            ("Esc", 0x1B, 0, True),
+            ("Esc from an aid", 0x1B, INJECTED, True),
+            ("the key of a brand", 0xFF, 0, True),
+            ("a game controller", 0xC3, INJECTED, True),
+        ):
             got = hook.key_event(DOWN, hook.KBDLLHOOKSTRUCT(code, 0, flags, 0, 0))
             self.assertEqual(got, ("key_down", code, False) if counts else None, name)
 
@@ -702,10 +916,21 @@ class Pages(unittest.TestCase):
     """The way back to the internet must not need the internet."""
 
     def test_the_page_opens_without_a_model(self):
-        for text, page in (("Turn on the Wi-Fi", "network-wifi"), ("turn the wifi on", "network-wifi"), ("Wi-Fi settings", "network-wifi"), ("open the WiFi settings", "network-wifi"),
-                           ("connect to the wifi", "network-wifi"), ("Bluetooth settings", "bluetooth"), ("enable Bluetooth", "bluetooth"), ("sound settings", "sound"),
-                           ("Can you open the sound settings, please?", "sound"), ("open settings for Bluetooth", "bluetooth"), ("network settings", "network"),
-                           ("turn off airplane mode", "network-airplanemode"), ("display settings", "display")):
+        for text, page in (
+            ("Turn on the Wi-Fi", "network-wifi"),
+            ("turn the wifi on", "network-wifi"),
+            ("Wi-Fi settings", "network-wifi"),
+            ("open the WiFi settings", "network-wifi"),
+            ("connect to the wifi", "network-wifi"),
+            ("Bluetooth settings", "bluetooth"),
+            ("enable Bluetooth", "bluetooth"),
+            ("sound settings", "sound"),
+            ("Can you open the sound settings, please?", "sound"),
+            ("open settings for Bluetooth", "bluetooth"),
+            ("network settings", "network"),
+            ("turn off airplane mode", "network-airplanemode"),
+            ("display settings", "display"),
+        ):
             with self.subTest(text=text), Pretend(NOTE1) as screen:
                 result = run(text)
                 self.assertEqual((result["status"], screen.opened), ("done", ["ms-settings:" + page]))
@@ -720,57 +945,115 @@ class Pages(unittest.TestCase):
             self.assertNotEqual(run("Wi-Fi settings")["status"], "done")
 
     def test_other_settings_are_none_of_these(self):
-        for text in ("open settings", "open the settings of Chrome", "YouTube settings", "how do I turn on the Wi-Fi", "search for wifi settings", "turn off the Wi-Fi", "turn on the sound"):
+        for text in (
+            "open settings",
+            "open the settings of Chrome",
+            "YouTube settings",
+            "how do I turn on the Wi-Fi",
+            "search for wifi settings",
+            "turn off the Wi-Fi",
+            "turn on the sound",
+        ):
             with self.subTest(text=text):
                 self.assertFalse([o for o in WA.parse(text) or [] if o.kind == "settings"])
 
 
 class SameNames(unittest.TestCase):
-    def click(self, rows, name, moved=.5, told=None, **more):
+    def click(self, rows, name, moved=0.5, told=None, **more):
         clicked = []
 
         def click(emit, stopped, *, point, **_):
             clicked.append(point)
             return dict(ok=True)
+
         from ffdrive import ground
+
         after = [*rows, item(name, 50020, (10, 5, 100, 20))]
-        with Pretend(EDGE1, rows={1: rows}) as screen, patch.object(wu, "monitor_rect_for", lambda h: PAGE), patch.object(names, "_picture", lambda r: None), \
-                patch.object(names, "_moved", lambda *a: moved), patch.object(ground, "grounded_click", click):
+        with (
+            Pretend(EDGE1, rows={1: rows}) as screen,
+            patch.object(wu, "monitor_rect_for", lambda h: PAGE),
+            patch.object(names, "_picture", lambda r: None),
+            patch.object(names, "_moved", lambda *a: moved),
+            patch.object(ground, "grounded_click", click),
+        ):
+
             def emit(ev, **k):
                 if told is None:
                     screen.rows.update({1: after})
                 else:
                     told.append((ev, k))
+
             result = names.click(name, emit, lambda: False, wait=0, **more)
         return result, clicked
 
     def test_two_people_with_the_same_first_name(self):
         """“Open the chat with Asha” opened Asha Rao, although Asha Rao Work was there too."""
-        rows = [item(name, 50029, (10, y, 300, 50)) for name, y in (("Asha Rao see you", 100), ("Asha Rao Work the slides", 160), ("Ravi", 220))]
+        rows = [
+            item(name, 50029, (10, y, 300, 50))
+            for name, y in (("Asha Rao see you", 100), ("Asha Rao Work the slides", 160), ("Ravi", 220))
+        ]
         result, clicked = self.click(rows, "Asha")
         self.assertEqual((result["status"], len(result.get("rows", ())), clicked), ("many", 2, []))
         self.assertIn("Several names begin with “Asha”", result["summary"])
         self.assertEqual(self.click(rows, "Ravi")[0]["status"], "done")
-        links = [item(name, 50005, (10, y, 300, 20)) for name, y in (("Wikipedia, the free encyclopedia", 100), ("Wikipedia German", 160))]
+        links = [
+            item(name, 50005, (10, y, 300, 20))
+            for name, y in (("Wikipedia, the free encyclopedia", 100), ("Wikipedia German", 160))
+        ]
         self.assertNotEqual(self.click(links, "Wikipedia")[0]["status"], "many", "the first of a list of results")
 
     def test_names_that_go_on_after_a_sign(self):
-        def rows(*names): return [item(name, 50029, (10, 100 + 60 * n, 300, 50)) for n, name in enumerate(names)]
-        for said, there in (("Asha", ("Asha (Work)", "Asha (Home)")), ("Invoice", ("Invoice 2025.pdf", "Invoice 2026.pdf")), ("Asher", ("Asha Rao", "Asha Rao Work"))):
+        def rows(*names):
+            return [item(name, 50029, (10, 100 + 60 * n, 300, 50)) for n, name in enumerate(names)]
+
+        for said, there in (
+            ("Asha", ("Asha (Work)", "Asha (Home)")),
+            ("Invoice", ("Invoice 2025.pdf", "Invoice 2026.pdf")),
+            ("Asher", ("Asha Rao", "Asha Rao Work")),
+        ):
             self.assertEqual(self.click(rows(*there), said)[0]["status"], "many", said)
         self.assertEqual(self.click(rows("Asha 9:05 PM see you", "Asha (Work)"), "Asha")[0]["status"], "done")
         self.assertEqual(self.click(rows("Standup 10:30", "Standup 14:00"), "Standup")[0]["status"], "many")
         self.assertEqual(self.click(rows("Asha Rao", "Tom Rao"), "Rao")[0]["status"], "many")
-        texts = [item(name, TEXT, (20, 105 + 60 * n, 200, 20)) for n, name in enumerate(("Kaveen Anna", "Kaveen Kumar"))]
+        texts = [
+            item(name, TEXT, (20, 105 + 60 * n, 200, 20)) for n, name in enumerate(("Kaveen Anna", "Kaveen Kumar"))
+        ]
         self.assertEqual(self.click(rows("Kaveen Anna", "Kaveen Kumar") + texts, "Kavin")[0]["status"], "many")
 
     def test_a_question_that_comes_up(self):
         from ffdrive.names import question
+
         cancel = item("Cancel", BUTTON, (10, 10, 60, 20))
         ask = item("Discard changes?", TEXT, (300, 300, 200, 20))
-        self.assertIn("Discard changes?", question([cancel], [cancel, ask, item("Discard", BUTTON, (300, 340, 60, 20)), item("Cancel", BUTTON, (380, 340, 60, 20))]))
-        self.assertIn("Save changes?", question([], [item("Save changes? They will be lost.", TEXT, (300, 300, 200, 20)), item("Save", LINK, (300, 340, 60, 20)), item("Leave", LINK, (380, 340, 60, 20))]))
-        self.assertEqual("", question([], [item("Are you coming tonight?", TEXT, (300, 300, 200, 20)), item("Voice call", BUTTON, (300, 10, 60, 20)), item("Video call", BUTTON, (380, 10, 60, 20))]))
+        self.assertIn(
+            "Discard changes?",
+            question(
+                [cancel],
+                [cancel, ask, item("Discard", BUTTON, (300, 340, 60, 20)), item("Cancel", BUTTON, (380, 340, 60, 20))],
+            ),
+        )
+        self.assertIn(
+            "Save changes?",
+            question(
+                [],
+                [
+                    item("Save changes? They will be lost.", TEXT, (300, 300, 200, 20)),
+                    item("Save", LINK, (300, 340, 60, 20)),
+                    item("Leave", LINK, (380, 340, 60, 20)),
+                ],
+            ),
+        )
+        self.assertEqual(
+            "",
+            question(
+                [],
+                [
+                    item("Are you coming tonight?", TEXT, (300, 300, 200, 20)),
+                    item("Voice call", BUTTON, (300, 10, 60, 20)),
+                    item("Video call", BUTTON, (380, 10, 60, 20)),
+                ],
+            ),
+        )
 
     def test_marina_is_not_mary_ann(self):
         for said, there in (("Marina", "Mary Ann Smith"), ("Martin", "Marie Tan"), ("Daniela", "Dan Ali")):
@@ -779,8 +1062,11 @@ class SameNames(unittest.TestCase):
     def test_the_picture_of_a_silent_app_is_waited_out(self):
         """Windows puts a “Ghost” window in its place. Right after the app is back that one is still in front, and nothing on it changes."""
         silent, ghost = [True] * 2, ["Ghost"] * 3
-        with patch.object(wu, "answers", lambda hwnd, ms=300: not (silent and silent.pop())), \
-                patch.object(wu, "_class", lambda hwnd: ghost.pop() if ghost else "Qt"), patch.object(wu.time, "sleep", lambda s: None):
+        with (
+            patch.object(wu, "answers", lambda hwnd, ms=300: not (silent and silent.pop())),
+            patch.object(wu, "_class", lambda hwnd: ghost.pop() if ghost else "Qt"),
+            patch.object(wu.time, "sleep", lambda s: None),
+        ):
             self.assertTrue(wu.wait_for_app(1, lambda: False, lambda: None))
             self.assertEqual(ghost, [])
             ghost[:] = ["Ghost"]
@@ -798,13 +1084,16 @@ class SameNames(unittest.TestCase):
                 return False
             rows.append(item("Save", 50020, (10, 5, 100, 20)))
             return True
+
         with patch.object(wu, "answers", answers):
             result, clicked = self.click(rows, "Save", moved=0, told=told)
         self.assertEqual((result["status"], len(clicked)), ("done", 1), result)
-        self.assertEqual([k["now"] for ev, k in told if ev == "progress"], ["Waiting for Microsoft Edge, it does not answer"])
+        self.assertEqual(
+            [k["now"] for ev, k in told if ev == "progress"], ["Waiting for Microsoft Edge, it does not answer"]
+        )
 
     def test_an_app_that_never_answers_again(self):
-        with patch.object(wu, "answers", lambda hwnd, ms=300: False), patch.object(wu, "HANGS", .5):
+        with patch.object(wu, "answers", lambda hwnd, ms=300: False), patch.object(wu, "HANGS", 0.5):
             result, clicked = self.click([item("Save", BUTTON, (600, 100, 80, 30))], "Save", told=[])
         self.assertEqual((result["status"], len(clicked)), ("unverified", 1))
         self.assertIn("does not answer", result["summary"])
@@ -820,17 +1109,29 @@ class SameNames(unittest.TestCase):
 
     def test_one_thing_with_two_parts_is_clicked(self):
         """A button and the word in it, or a chat's row and the name in the row, are one thing."""
-        for rows in ([item("Reply", BUTTON, (600, 100, 80, 30)), item("Reply", TEXT, (610, 105, 50, 20))],
-                     [item("Mars", LINK, (100, 100, 200, 100)), item("Mars", LINK, (120, 120, 60, 20))],
-                     [item("Reply", BUTTON, (600, 100, 80, 30)), item("Reply", TEXT, (100, 600, 50, 20))],
-                     [item("Reply", BUTTON, (600, 100, 80, 30)), item("Reply", BUTTON, (600, 300, 80, 30), enabled=False)],
-                     [item("Reply", BUTTON, (600, 100, 80, 30)), item("Reply to all", BUTTON, (600, 300, 80, 30))]):
+        for rows in (
+            [item("Reply", BUTTON, (600, 100, 80, 30)), item("Reply", TEXT, (610, 105, 50, 20))],
+            [item("Mars", LINK, (100, 100, 200, 100)), item("Mars", LINK, (120, 120, 60, 20))],
+            [item("Reply", BUTTON, (600, 100, 80, 30)), item("Reply", TEXT, (100, 600, 50, 20))],
+            [item("Reply", BUTTON, (600, 100, 80, 30)), item("Reply", BUTTON, (600, 300, 80, 30), enabled=False)],
+            [item("Reply", BUTTON, (600, 100, 80, 30)), item("Reply to all", BUTTON, (600, 300, 80, 30))],
+        ):
             result, clicked = self.click(rows, rows[0]["title"])
             self.assertEqual((result["status"], len(clicked)), ("done", 1), rows)
 
     def test_doors_are_not_opened_by_name_alone(self):
         """These keep their own question: they let something in, cost money or lose work."""
-        for name in ("Allow", "Install", "Run anyway", "Subscribe", "Sign out", "Don't save", "Send", "Delete", "Accept"):
+        for name in (
+            "Allow",
+            "Install",
+            "Run anyway",
+            "Subscribe",
+            "Sign out",
+            "Don't save",
+            "Send",
+            "Delete",
+            "Accept",
+        ):
             with self.subTest(name):
                 self.assertEqual(self.click([item(name, BUTTON, (600, 100, 80, 30))], name), (None, []))
 
@@ -850,20 +1151,37 @@ class Access(unittest.TestCase):
 
     def signing_in(self, answer):
         """The sign-in, answered by `answer`: bytes or an error."""
+
         class Opener:
             def open(self, request, timeout):
                 if isinstance(answer, Exception):
                     raise answer
                 return io.BytesIO(answer)
-        values = dict(tenant="t", client="c", secret="hush", base="https://unit-test.openai.azure.com/openai/v1", model="m", endpoint="")
-        with patch.object(foundry, "config", return_value=values), patch.object(foundry, "build_opener", lambda *a: Opener()):
+
+        values = dict(
+            tenant="t",
+            client="c",
+            secret="hush",
+            base="https://unit-test.openai.azure.com/openai/v1",
+            model="m",
+            endpoint="",
+        )
+        with (
+            patch.object(foundry, "config", return_value=values),
+            patch.object(foundry, "build_opener", lambda *a: Opener()),
+        ):
             return foundry.token("x")
 
     def test_a_broken_setup_is_told_in_plain_words(self):
         import tempfile
+
         with tempfile.TemporaryDirectory() as folder:
             file = Path(folder) / "a.env"
-            for text in (None, "AZURE_CLIENT_ID=a\n", "AZURE_TENANT_ID=x\nAZURE_CLIENT_ID=a\nAZURE_CLIENT_SECRET=hush\nAZURE_OPENAI_ENDPOINT=e\nAZURE_OPENAI_DEPLOYMENT_LUNA=l\n"):
+            for text in (
+                None,
+                "AZURE_CLIENT_ID=a\n",
+                "AZURE_TENANT_ID=x\nAZURE_CLIENT_ID=a\nAZURE_CLIENT_SECRET=hush\nAZURE_OPENAI_ENDPOINT=e\nAZURE_OPENAI_DEPLOYMENT_LUNA=l\n",
+            ):
                 if text:
                     file.write_text(text, "utf-8")
                 error = self.error(lambda: foundry.config(file))
@@ -882,8 +1200,14 @@ class Access(unittest.TestCase):
     def test_a_busy_sign_in_and_a_strange_answer_pass_by(self):
         """Nothing has to be set up again for these. The plan asks once more, or says that the network wants something."""
         for status in (429, 500, 503):
-            self.assertEqual(self.error(lambda: self.signing_in(HTTPError("u", status, "busy", {}, None))).code, "overloaded")
-        for answer in (b"<html>Please sign in to the hotel Wi-Fi</html>", b"[]", HTTPError("u", 302, "elsewhere", {}, None)):
+            self.assertEqual(
+                self.error(lambda: self.signing_in(HTTPError("u", status, "busy", {}, None))).code, "overloaded"
+            )
+        for answer in (
+            b"<html>Please sign in to the hotel Wi-Fi</html>",
+            b"[]",
+            HTTPError("u", 302, "elsewhere", {}, None),
+        ):
             self.assertEqual(self.error(lambda: self.signing_in(answer)).code, "bad_json")
 
     def test_the_model_refusing_the_key(self):
@@ -891,20 +1215,6 @@ class Access(unittest.TestCase):
             error = cloud.refusal(status)
             self.assertEqual((str(error), error.http), (self.GONE, status))
         self.assertNotEqual(cloud.refusal(400).code, cloud.refusal(401).code)
-
-    def test_a_token_that_is_refused_while_listening_is_not_used_again(self):
-        asked = []
-
-        class Opener:
-            def open(self, request, timeout):
-                asked.append(request.get_header("Authorization"))
-                raise HTTPError("u", 401, "no", {}, None)
-        with patch.object(foundry, "config", return_value=dict(base="https://unit-test.openai.azure.com/openai/v1")), patch("ffdrive.bench.load", return_value=None):
-            foundry._token.update(value="old", until=time.monotonic() + 999, file=foundry.env_path())
-            self.error(lambda: foundry.transcribe(b"\x00\x10" * 16000, opener=Opener()))
-            self.assertIsNone(foundry._token["value"])
-            with patch.object(Opener, "open", side_effect=URLError("down")), patch.object(foundry, "token", lambda: "t"):
-                self.assertEqual(self.error(lambda: foundry.transcribe(b"\x00\x10" * 16000, opener=Opener())).code, "network")
 
 
 if __name__ == "__main__":

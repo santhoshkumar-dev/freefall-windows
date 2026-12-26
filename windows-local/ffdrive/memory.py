@@ -3,6 +3,7 @@ Windows user, to be read, changed and emptied in the settings and by voice.
 
 Facts go to the model with each request (`known`), so that it knows whom it works for. Secrets are refused, because the files are not encrypted.
 """
+
 from __future__ import annotations
 
 import json
@@ -16,16 +17,21 @@ from .mind import AGAIN, GO, HOLD, QUIET, SKIP, STOP, agreed, bare, nod, quick, 
 
 FOLDER = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "FreefallLocal"
 FILE = FOLDER / "memory.json"
-WORDS = FOLDER / "words.txt"        # one per line: the ear reads it
+WORDS = FOLDER / "words.txt"  # one per line: the ear reads it
 MOST, MOST_LEARNED, MOST_WORDS, LONGEST = 200, 60, 60, 200
 SECRET = "I don't keep passwords, codes, bank details or long numbers."
 LOCKED = "I can't open my memory right now. Please try again in a moment."
 FULL = "My memory is full. Say “forget”, and what is not needed any more."
 
 NUMBER = r"(?:\d|zero|oh|one|two|three|four|five|six|seven|eight|nine)"
-CODE = re.compile(rf"\b(?:codes?|pin|combination|passwords?|passcode|key|login)\b.*\b{NUMBER}(?:[\s,.-]*{NUMBER}){{2}}|\b{NUMBER}(?:[\s,.-]+{NUMBER}){{5}}\b", re.I)
-SMALL = set("a an the my your our his her its their i im you we he she they it is are am was were be that this these those of to in on at for from with and or "
-            "about me what when who which how do does did have has had not please s t open close call say".split())
+CODE = re.compile(
+    rf"\b(?:codes?|pin|combination|passwords?|passcode|key|login)\b.*\b{NUMBER}(?:[\s,.-]*{NUMBER}){{2}}|\b{NUMBER}(?:[\s,.-]+{NUMBER}){{5}}\b",
+    re.I,
+)
+SMALL = set(
+    "a an the my your our his her its their i im you we he she they it is are am was were be that this these those of to in on at for from with and or "
+    "about me what when who which how do does did have has had not please s t open close call say".split()
+)
 
 
 def _read(file, check):
@@ -37,7 +43,7 @@ def _read(file, check):
         except FileNotFoundError:
             pass
         except OSError:
-            free = False            # in use: it must not be replaced by an empty one
+            free = False  # in use: it must not be replaced by an empty one
         except (ValueError, TypeError, AttributeError, KeyError):
             pass
     return ([] if file == WORDS else dict(facts=[], commands={}, learned=[])), free
@@ -60,7 +66,11 @@ def _write(file, text):
 def _facts(text):
     data = json.loads(text)
     facts, commands, learned = data["facts"], data["commands"], data.get("learned") or []
-    if not isinstance(facts, list) or not isinstance(learned, list) or not all(isinstance(one, str) for one in [*facts, *learned, *commands, *commands.values()]):
+    if (
+        not isinstance(facts, list)
+        or not isinstance(learned, list)
+        or not all(isinstance(one, str) for one in [*facts, *learned, *commands, *commands.values()])
+    ):
         raise ValueError
     return dict(facts=facts, commands=dict(commands), learned=learned)
 
@@ -98,13 +108,18 @@ def secret(text):
 def meaning(phrase):
     """Whether a phrase already does something for everybody."""
     key = bare(phrase)
-    return key in STOP | HOLD | GO | SKIP | AGAIN | QUIET or agreed(key) or refused(key) or nod(key) or bool(quick(phrase))
+    return (
+        key in STOP | HOLD | GO | SKIP | AGAIN | QUIET or agreed(key) or refused(key) or nod(key) or bool(quick(phrase))
+    )
 
 
 # “No, reply it in English” was about one message. The model kept it for good, and from then on turned every Tamil message into English. The language has its own setting.
 _LANGUAGES = r"(?:tanglish|hinglish|tenglish|kanglish|manglish|english|tamil|hindi|telugu|kannada|malayalam|bengali|marathi|gujarati|punjabi|urdu)"
-WAY = re.compile(rf"(?:they|the user|user|i)\s+(?:want|wants|prefer|prefers|like|likes)\s+(?:me to (?:write|type|send|reply with)\s+)?(?:their |my |the |all |all their )?(?:repl(?:y|ies)|messages?|answers?|responses?|chats?)?(?: (?:to be |should be )?(?:written|typed|sent|in))*\s*(?:in\s+)?"
-                 rf"{_LANGUAGES}(?:\s*\([^)]*\))?(?:\s*(?:letters|script))?(?:,?\s*(?:and )?not (?:in )?{_LANGUAGES})?", re.I)
+WAY = re.compile(
+    rf"(?:they|the user|user|i)\s+(?:want|wants|prefer|prefers|like|likes)\s+(?:me to (?:write|type|send|reply with)\s+)?(?:their |my |the |all |all their )?(?:repl(?:y|ies)|messages?|answers?|responses?|chats?)?(?: (?:to be |should be )?(?:written|typed|sent|in))*\s*(?:in\s+)?"
+    rf"{_LANGUAGES}(?:\s*\([^)]*\))?(?:\s*(?:letters|script))?(?:,?\s*(?:and )?not (?:in )?{_LANGUAGES})?",
+    re.I,
+)
 SETTING = "In which language I write is a setting: say “reply to me in English” or “always type my messages in Tanglish”, and it stays like that. For one message just say it."
 
 
@@ -136,6 +151,7 @@ def add(kind, *values):
             if len(known) >= MOST_WORDS:
                 return f"I can keep {MOST_WORDS} words. Say “forget the word”, and one that is not needed any more."
             known.append(word)
+
         return _change(WORDS, _lines, change)
     if kind == "command":
         phrase, request = bare(values[0]), values[1]
@@ -154,27 +170,42 @@ def add(kind, *values):
             data["commands"][phrase] = request
         elif kind == "learned":
             if any(bare(one) == bare(values[0]) for one in data["facts"]):
-                return ""               # the user has said so themselves
-            data["learned"][:] = ([one for one in data["learned"] if bare(one) != bare(values[0])] + values)[-MOST_LEARNED:]
+                return ""  # the user has said so themselves
+            data["learned"][:] = ([one for one in data["learned"] if bare(one) != bare(values[0])] + values)[
+                -MOST_LEARNED:
+            ]
         else:
             data["facts"][:] = [one for one in data["facts"] if bare(one) != bare(values[0])] + values
             data["learned"][:] = [one for one in data["learned"] if bare(one) != bare(values[0])]
         return FULL if len(data["facts"]) > MOST or len(data["commands"]) > MOST else ""
+
     return _change(FILE, _facts, change)
 
 
 def content(text):
     """The words that say what a sentence is about: "my doctor's office" -> doctor, office."""
     plain = re.sub(r"['’]s?\b", "", text.casefold())
-    return {word[:-1] if len(word) > 3 and word.endswith("s") else word for word in re.findall(r"[^\W_]+", plain)} - SMALL
+    return {
+        word[:-1] if len(word) > 3 and word.endswith("s") else word for word in re.findall(r"[^\W_]+", plain)
+    } - SMALL
 
 
 def matches(asked):
     """What `asked` names: [(kind, text as the user would say it)]. Every word of it has to be there."""
     data, only = load(), re.match(r"\W*(?:the |my own )?(word|name|command|phrase)\s+(\S.*)", asked, re.I)
-    kind = {"word": "word", "name": "word", "command": "command", "phrase": "command"}.get(only[1].lower()) if only else ""
+    kind = (
+        {"word": "word", "name": "word", "command": "command", "phrase": "command"}.get(only[1].lower()) if only else ""
+    )
     key, wanted = bare(only[2] if only else asked), content(asked)
-    found = [] if kind else [("fact", fact) for fact in (*data["facts"], *data["learned"]) if key == bare(fact) or wanted and wanted <= content(fact)]
+    found = (
+        []
+        if kind
+        else [
+            ("fact", fact)
+            for fact in (*data["facts"], *data["learned"])
+            if key == bare(fact) or wanted and wanted <= content(fact)
+        ]
+    )
     if kind != "word":
         key_ = re.sub(r"^when i say ", "", key)
         found += [("command", phrase) for phrase in data["commands"] if phrase == key_]
@@ -186,8 +217,13 @@ def matches(asked):
 def drop(asked):
     """Forget what `asked` names, or "everything". What was forgotten, or None when it could not be."""
     data = load()
-    gone = ([("fact", one) for one in (*data["facts"], *data["learned"])] + [("command", one) for one in data["commands"]] + [("word", one) for one in words()]
-            if bare(asked) == "everything" else matches(asked))
+    gone = (
+        [("fact", one) for one in (*data["facts"], *data["learned"])]
+        + [("command", one) for one in data["commands"]]
+        + [("word", one) for one in words()]
+        if bare(asked) == "everything"
+        else matches(asked)
+    )
     return clear(gone)
 
 
@@ -198,11 +234,19 @@ def clear(gone):
     def facts(data):
         for some in (data["facts"], data["learned"]):
             some[:] = [one for one in some if one not in texts["fact"]]
-        data["commands"] = {phrase: request for phrase, request in data["commands"].items() if phrase not in texts["command"]}
+        data["commands"] = {
+            phrase: request for phrase, request in data["commands"].items() if phrase not in texts["command"]
+        }
 
     def own(known):
         known[:] = [one for one in known if one not in texts["word"]]
-    if (texts["fact"] or texts["command"]) and _change(FILE, _facts, facts) or texts["word"] and _change(WORDS, _lines, own):
+
+    if (
+        (texts["fact"] or texts["command"])
+        and _change(FILE, _facts, facts)
+        or texts["word"]
+        and _change(WORDS, _lines, own)
+    ):
         return None
     return [text if kind == "fact" else f"the {kind} {text}" for kind, text in gone]
 
@@ -214,7 +258,9 @@ def known(request="", most=60, size=4000):
     if len(every) <= most and sum(map(len, every)) <= size:
         return every
     fitting, kept, room = content(request), set(), size
-    for n in sorted(range(len(every)), key=lambda n: (len(fitting & content(every[n])), n < len(data["facts"]), n), reverse=True)[:most]:
+    for n in sorted(
+        range(len(every)), key=lambda n: (len(fitting & content(every[n])), n < len(data["facts"]), n), reverse=True
+    )[:most]:
         room -= len(every[n])
         if room < 0:
             break
@@ -225,7 +271,9 @@ def known(request="", most=60, size=4000):
 def lines(request):
     """The facts that share a word with a request, best first, newest before older: at most 8, and 600 characters."""
     wanted, facts = content(request), load()["facts"]
-    fits = sorted(((len(wanted & content(fact)), n, fact) for n, fact in enumerate(facts) if wanted & content(fact)), reverse=True)
+    fits = sorted(
+        ((len(wanted & content(fact)), n, fact) for n, fact in enumerate(facts) if wanted & content(fact)), reverse=True
+    )
     out = []
     for *_, fact in fits[:8]:
         if sum(map(len, out)) + len(fact) > 600:

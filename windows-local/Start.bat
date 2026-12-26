@@ -1,5 +1,5 @@
 @echo off
-rem Starts Freefall. The older terminal version is Local.ps1.
+rem Starts Freefall.
 setlocal
 set "PY=%LOCALAPPDATA%\Programs\Python\Python315\pythonw.exe"
 if not exist "%PY%" for %%P in (pythonw.exe) do set "PY=%%~$PATH:P"

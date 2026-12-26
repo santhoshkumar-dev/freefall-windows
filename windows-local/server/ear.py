@@ -10,6 +10,7 @@ A PC keeps one WebSocket open (/hear) and sends the sound while somebody still t
   {"look": 3, "phrase": 7, "from": 0, "to": 36800, "language": "ta", "rank": 0}      write that piece down. rank 0: it is over, 1: a pause, 2: somebody talks on
   {"look": 3, "text": "…", "took": 0.71, "waited": 0.02}            the answer. Or "missing" (the sound is not here), "skipped" (something newer came), "busy"
 """
+
 from __future__ import annotations
 
 import array
@@ -27,14 +28,14 @@ from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
 
 RATE = 16000
-LONGEST = 45            # seconds a phrase may have
-KEPT = 3                # phrases that are kept for each PC
-LINES = 4               # connections for each key
-FULL = 40               # looks that may wait
-STALE = 20.0            # seconds after which nobody waits for an answer any more
+LONGEST = 45  # seconds a phrase may have
+KEPT = 3  # phrases that are kept for each PC
+LINES = 4  # connections for each key
+FULL = 40  # looks that may wait
+STALE = 20.0  # seconds after which nobody waits for an answer any more
 PEEK = 2
-UNSURE = 2              # the last words of half a sentence that may still change
-REPORT = 600            # seconds between two lines in the log: only how many and how fast
+UNSURE = 2  # the last words of half a sentence that may still change
+REPORT = 600  # seconds between two lines in the log: only how many and how fast
 ABOUT = "The ear of Freefall. Built with Indic-Transcribe-Flex from Bodhan AI / AI4Bharat.\n"
 
 
@@ -59,10 +60,18 @@ class Look:
     """One piece of a phrase that somebody wants to have in words. `give(words, seconds, seconds waited)` hands them over."""
 
     def __init__(self, line, phrase, start, end, language, rank, give):
-        self.line, self.phrase, self.end, self.language, self.rank, self.give, self.came = line, phrase, end, language, rank, give, time.monotonic()
+        self.line, self.phrase, self.end, self.language, self.rank, self.give, self.came = (
+            line,
+            phrase,
+            end,
+            language,
+            rank,
+            give,
+            time.monotonic(),
+        )
         self.place = start, language
-        self.sound = phrase.sound[start if start else quiet(phrase.sound, end):end]
-        if len(self.sound) < RATE:                              # a very short one gets silence behind it
+        self.sound = phrase.sound[start if start else quiet(phrase.sound, end) : end]
+        if len(self.sound) < RATE:  # a very short one gets silence behind it
             self.sound.extend([0.0] * (RATE - len(self.sound)))
 
     @property
@@ -74,7 +83,7 @@ class Look:
 
 def quiet(sound, end):
     """Where the silence before the first word can be cut off: the model would listen to it for nothing."""
-    first = next((at for at in range(0, min(end, RATE), 160) if max(map(abs, sound[at:at + 160])) > .012), 0)
+    first = next((at for at in range(0, min(end, RATE), 160) if max(map(abs, sound[at : at + 160])) > 0.012), 0)
     return max(0, first - RATE // 5)
 
 
@@ -100,14 +109,14 @@ class Engine:
         with self.news:
             for old in [one for one in self.todo if one.line is look.line and one.rank >= PEEK]:
                 self.todo.remove(old)
-                old.give(None, 0, 0)                    # somebody has talked on: nobody needs that one any more
+                old.give(None, 0, 0)  # somebody has talked on: nobody needs that one any more
             if len(self.todo) >= FULL:
                 look.give(False, 0, 0)
                 return
             self.todo.append(look)
             if look.rank < PEEK and len(self.now) >= self.workers:
                 for running, stop in self.now.values():
-                    if running.rank >= PEEK:            # a glance at half a sentence makes room for a whole one
+                    if running.rank >= PEEK:  # a glance at half a sentence makes room for a whole one
                         stop()
                         break
             self.news.notify()
@@ -140,8 +149,8 @@ class Engine:
                 text, words = listen(look.sound, look.language, look.begins)
                 self.broken = 0
                 if words:
-                    look.phrase.known[look.place] = look.end, words         # also of one that was broken off
-            except Exception as problem:                # never what was said, only what went wrong
+                    look.phrase.known[look.place] = look.end, words  # also of one that was broken off
+            except Exception as problem:  # never what was said, only what went wrong
                 self.broken += 1
                 print("problem:", type(problem).__name__, flush=True)
             took = time.monotonic() - began
@@ -155,7 +164,11 @@ class Engine:
 
     @property
     def well(self):
-        return self.up == self.workers and self.broken < 5 and all(time.monotonic() - look.came < 60 for look, _ in list(self.now.values()))
+        return (
+            self.up == self.workers
+            and self.broken < 5
+            and all(time.monotonic() - look.came < 60 for look, _ in list(self.now.values()))
+        )
 
     def report(self):
         """How much there was to do, and nothing about what it was."""
@@ -172,36 +185,45 @@ class Keys:
         self.folder, self.seen, self.known = Path(folder), None, {}
 
     def owner(self, header):
-        now = tuple(sorted((str(file), file.stat().st_mtime_ns) for file in self.folder.glob("*.json")))
+        now = tuple(
+            sorted((str(file), (at := file.stat()).st_mtime_ns, at.st_size) for file in self.folder.glob("*.json"))
+        )
         if now != self.seen:
             self.known = {}
-            for name, _ in now:
+            for name, *_ in now:
                 try:
                     self.known.update(json.loads(Path(name).read_text("utf-8")))
                 except (OSError, ValueError):
                     print("a file with keys cannot be read", flush=True)
             self.seen = now
         kind, _, key = (header or "").partition(" ")
-        return self.known.get(hashlib.sha256(key.strip().encode()).hexdigest()) if kind.lower() == "bearer" and key.strip() else None
+        return (
+            self.known.get(hashlib.sha256(key.strip().encode()).hexdigest())
+            if kind.lower() == "bearer" and key.strip()
+            else None
+        )
 
 
 class Server:
     def __init__(self, engine, keys, languages=("en",), address=""):
         self.engine, self.keys, self.languages, self.address = engine, keys, set(languages), address
-        self.lines = {}                 # whose they are: the open connections, the oldest first
+        self.lines = {}  # whose they are: the open connections, the oldest first
 
     async def door(self, line, request):
         """Everything but the WebSocket of somebody with a key is answered here."""
         path = request.path.partition("?")[0]
         if path == "/health":
-            return line.respond(HTTPStatus.OK if self.engine.well else HTTPStatus.SERVICE_UNAVAILABLE, "well\n" if self.engine.well else "not yet\n")
+            return line.respond(
+                HTTPStatus.OK if self.engine.well else HTTPStatus.SERVICE_UNAVAILABLE,
+                "well\n" if self.engine.well else "not yet\n",
+            )
         if path == "/":
             return line.respond(HTTPStatus.OK, ABOUT)
         if path != "/hear":
             return line.respond(HTTPStatus.NOT_FOUND, "There is nothing here.\n")
         line.owner = self.keys.owner(request.headers.get("Authorization"))
         if not line.owner:
-            await asyncio.sleep(.5)
+            await asyncio.sleep(0.5)
             return line.respond(HTTPStatus.UNAUTHORIZED, "This needs a key.\n")
 
     async def talk(self, line):
@@ -218,13 +240,21 @@ class Server:
 
             def give(*what):
                 loop.call_soon_threadsafe(lambda: given.done() or given.set_result(what))
+
             self.engine.put(Look(line, *piece, give))
             text, took, waited = await given
-            told = dict(skipped=True) if text is None else dict(busy=True) if text is False else dict(text=text, took=round(took, 3), waited=round(waited, 3))
+            told = (
+                dict(skipped=True)
+                if text is None
+                else dict(busy=True)
+                if text is False
+                else dict(text=text, took=round(took, 3), waited=round(waited, 3))
+            )
             try:
                 await line.send(json.dumps(dict(look=number, **told), ensure_ascii=False))
             except ConnectionClosed:
                 pass
+
         try:
             async for message in line:
                 if isinstance(message, bytes):
@@ -240,7 +270,16 @@ class Server:
                         await line.send(json.dumps(dict(look=number, missing=True)))
                         continue
                     language = order.get("language")
-                    task = asyncio.create_task(answer(number, phrase, start, end, language if language in self.languages else "en", min(PEEK, max(0, int(order.get("rank", 0))))))
+                    task = asyncio.create_task(
+                        answer(
+                            number,
+                            phrase,
+                            start,
+                            end,
+                            language if language in self.languages else "en",
+                            min(PEEK, max(0, int(order.get("rank", 0)))),
+                        )
+                    )
                     tasks.add(task)
                     task.add_done_callback(tasks.discard)
                 elif "phrase" in order:
@@ -250,7 +289,7 @@ class Server:
                 elif "forget" in order:
                     phrases.pop(int(order["forget"]), None)
         except (ConnectionClosed, ValueError, KeyError, TypeError):
-            pass                        # it hung up, or does not speak this language
+            pass  # it hung up, or does not speak this language
         finally:
             self.engine.forget(line)
             for task in tasks:
@@ -260,12 +299,25 @@ class Server:
             await line.close()
 
     def serve(self, host, port):
-        return serve(self.talk, host, port, process_request=self.door, compression=None, max_size=1 << 18, max_queue=64, ping_interval=20, ping_timeout=20, open_timeout=10, server_header=None)
+        return serve(
+            self.talk,
+            host,
+            port,
+            process_request=self.door,
+            compression=None,
+            max_size=1 << 18,
+            max_queue=64,
+            ping_interval=20,
+            ping_timeout=20,
+            open_timeout=10,
+            server_header=None,
+        )
 
 
 def loader(file, threads):
     """The model on the processor. The workers share its weights in memory."""
     import transcribe_cpp as T
+
     T.set_log_callback(lambda *_: None)
 
     def load():
@@ -276,19 +328,24 @@ def loader(file, threads):
             try:
                 words = " ".join([begins, session.run(sound, language=language, prefix=begins or None).text]).strip()
                 return words, words
-            except T.OutputTruncated:                   # it began to repeat itself: that was no speech
+            except T.OutputTruncated:  # it began to repeat itself: that was no speech
                 return "", ""
             except T.Aborted as stopped:
                 return None, " ".join([begins, getattr(stopped.partial_result, "text", None) or ""]).strip()
-        listen(array.array("f", bytes(4 * RATE)), "en")         # the first look takes longer than all others
+
+        listen(array.array("f", bytes(4 * RATE)), "en")  # the first look takes longer than all others
         return listen, session.cancel
+
     with T.Model(file, backend="cpu", metadata_only=True) as about:
         languages = about.capabilities.languages
     return load, languages
 
 
 async def main():
-    load, languages = loader(os.environ.get("EAR_MODEL", "/models/Indic-Transcribe-flex-mixed-Q8_0.gguf"), int(os.environ.get("EAR_THREADS", "4")))
+    load, languages = loader(
+        os.environ.get("EAR_MODEL", "/models/Indic-Transcribe-flex-mixed-Q8_0.gguf"),
+        int(os.environ.get("EAR_THREADS", "4")),
+    )
     engine = Engine(load, int(os.environ.get("EAR_WORKERS", "1")))
     server = Server(engine, Keys(os.environ.get("EAR_KEYS", "/keys")), languages, os.environ.get("EAR_ADDRESS", ""))
     over = asyncio.Event()
@@ -296,7 +353,7 @@ async def main():
         try:
             asyncio.get_running_loop().add_signal_handler(getattr(signal, name), over.set)
         except NotImplementedError:
-            pass                        # Windows
+            pass  # Windows
     async with server.serve(os.environ.get("EAR_HOST", "0.0.0.0"), int(os.environ.get("EAR_PORT", "8090"))):
         print("listening", flush=True)
         while not over.is_set():

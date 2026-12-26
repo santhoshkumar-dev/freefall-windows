@@ -3,6 +3,7 @@ long it may think. A pretended window; nothing is pressed.
 
   python -B tests/benchmark/test_painted.py
 """
+
 import sys
 import unittest
 from pathlib import Path
@@ -18,17 +19,46 @@ US = 0x04090409
 
 
 def row(kind, title, x=0, y=0, w=46, h=30):
-    return dict(kind=kind, title=title, rect=(x, y, w, h), selected=False, enabled=True, value="", above="", more=[], id="", help="")
+    return dict(
+        kind=kind,
+        title=title,
+        rect=(x, y, w, h),
+        selected=False,
+        enabled=True,
+        value="",
+        above="",
+        more=[],
+        id="",
+        help="",
+    )
 
 
-FRAME = [row(MENU, "System"), *(row(BUTTON, name, 1780 + 46 * n) for n, name in enumerate(("Minimize", "Maximize", "Close")))]
+FRAME = [
+    row(MENU, "System"),
+    *(row(BUTTON, name, 1780 + 46 * n) for n, name in enumerate(("Minimize", "Maximize", "Close"))),
+]
 
 
 def eye(task="add a cube", rows=FRAME, cls="GHOST_WindowClass", rect=(0, 0, 1920, 1040)):
     """The agent before such a window. What it would do is kept in `done`."""
-    one = eyes.Eyes(lambda *_, **more: None, lambda: False, ear=eyes.Quiet(), ask=None, confirm=None, apps=(), task=task)
+    one = eyes.Eyes(
+        lambda *_, **more: None, lambda: False, ear=eyes.Quiet(), ask=None, confirm=None, apps=(), task=task
+    )
     one.done, one.expect = [], 0
-    one.t = NS(win=NS(hwnd=5, cls=cls, exe="blender.exe", title="Blender", rect=rect), rows=rows, listing=[], view=(b"", 1.0), orders=[], moved=False, still=False, agreed="", sure=True, did=[], typed=[], whole=True)
+    one.t = NS(
+        win=NS(hwnd=5, cls=cls, exe="blender.exe", title="Blender", rect=rect),
+        rows=rows,
+        listing=[],
+        view=(b"", 1.0),
+        orders=[],
+        moved=False,
+        still=False,
+        agreed="",
+        sure=True,
+        did=[],
+        typed=[],
+        whole=True,
+    )
     one.hand = lambda point, how: one.done.append(("hover", point)) or True
     one.hit = lambda combo: one.done.append(("press", combo))
     one.before_it = lambda *_: None
@@ -41,7 +71,13 @@ def eye(task="add a cube", rows=FRAME, cls="GHOST_WindowClass", rect=(0, 0, 1920
 
 class Keys(unittest.TestCase):
     def test_letters_come_from_real_keys(self):
-        def codes(text): return [(key.ki.wVk, key.ki.wScan if key.ki.dwFlags & 4 else 0, key.ki.dwFlags & 2) for group in steps.strokes(text, (0x0D,), US) for key in group]
+        def codes(text):
+            return [
+                (key.ki.wVk, key.ki.wScan if key.ki.dwFlags & 4 else 0, key.ki.dwFlags & 2)
+                for group in steps.strokes(text, (0x0D,), US)
+                for key in group
+            ]
+
         with patch.object(steps.wu.user32, "GetKeyState", return_value=0):
             self.assertEqual(codes("c"), [(0x43, 0, 0), (0x43, 0, 2)])
             self.assertEqual(codes("C"), [(0x10, 0, 0), (0x43, 0, 0), (0x43, 0, 2), (0x10, 0, 2)])
@@ -52,7 +88,16 @@ class Keys(unittest.TestCase):
             self.assertEqual(codes("c")[0], (0x10, 0, 0), "caps lock is on")
 
     def test_the_keys_at_the_side(self):
-        for said, want in (("numpad1", "numpad1"), ("numpad 1", "numpad1"), ("num 7", "numpad7"), ("kp_3", "numpad3"), ("ctrl+numpad3", "ctrl+numpad3"), ("numpad period", "numpadperiod"), ("num lock", None), ("1", "1")):
+        for said, want in (
+            ("numpad1", "numpad1"),
+            ("numpad 1", "numpad1"),
+            ("num 7", "numpad7"),
+            ("kp_3", "numpad3"),
+            ("ctrl+numpad3", "ctrl+numpad3"),
+            ("numpad period", "numpadperiod"),
+            ("num lock", None),
+            ("1", "1"),
+        ):
             self.assertEqual(mind.keys(said), want, said)
         self.assertTrue(all(name in steps.VK for name in mind.KEYS))
 
@@ -60,7 +105,10 @@ class Keys(unittest.TestCase):
 class Painted(unittest.TestCase):
     def test_which_apps_do(self):
         self.assertTrue(eye().painted())
-        self.assertFalse(eye(rows=FRAME + [row(BUTTON, f"Button {n}", 100 * n, 400) for n in range(9)]).painted(), "it has controls that Windows knows")
+        self.assertFalse(
+            eye(rows=FRAME + [row(BUTTON, f"Button {n}", 100 * n, 400) for n in range(9)]).painted(),
+            "it has controls that Windows knows",
+        )
         self.assertFalse(eye(cls="Shell_TrayWnd").painted())
         self.assertFalse(eye(rect=(0, 0, 400, 300)).painted(), "a small message")
 
@@ -92,9 +140,14 @@ class Painted(unittest.TestCase):
 
     def test_the_model_learns_what_was_left_out(self):
         one = eye()
-        one.t.orders = listed.parse("click at 10,20: Add\nhover at 500,300: 3D view\npress shift+a\ntype: cube\nkeep: x\ndone: There.", True)
+        one.t.orders = listed.parse(
+            "click at 10,20: Add\nhover at 500,300: 3D view\npress shift+a\ntype: cube\nkeep: x\ndone: There.", True
+        )
         one.left_out(one.t.orders[0])
-        self.assertEqual(one.story[-1], "Not carried out, because the screen had to be looked at first: hover 3D view; press shift+a; type: cube")
+        self.assertEqual(
+            one.story[-1],
+            "Not carried out, because the screen had to be looked at first: hover 3D view; press shift+a; type: cube",
+        )
         before = list(one.story)
         one.left_out(one.t.orders[-1])
         self.assertEqual(one.story, before, "nothing is behind it")
@@ -102,8 +155,16 @@ class Painted(unittest.TestCase):
 
 class Thinking(unittest.TestCase):
     def test_who_says_more_wants_more(self):
-        for task, want in (("add a cube", "low"), ("open YouTube Music and play a song", "low"), ("open the cheapest kettle that holds more than one litre and comes this week", "medium"),
-                           ('add a cube\nThen the user said: "now make it bigger"\nThen the user said: "and red"', "low"), ("add a cube\nYou asked: How large shall it be, and where do you want to have it on this scene?\nThe user answered: two meters", "low")):
+        for task, want in (
+            ("add a cube", "low"),
+            ("open YouTube Music and play a song", "low"),
+            ("open the cheapest kettle that holds more than one litre and comes this week", "medium"),
+            ('add a cube\nThen the user said: "now make it bigger"\nThen the user said: "and red"', "low"),
+            (
+                "add a cube\nYou asked: How large shall it be, and where do you want to have it on this scene?\nThe user answered: two meters",
+                "low",
+            ),
+        ):
             self.assertEqual(eye(task).think(), want, task)
 
     def test_after_trouble_it_thinks_longer(self):
