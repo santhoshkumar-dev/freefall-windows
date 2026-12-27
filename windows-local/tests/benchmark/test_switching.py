@@ -11,7 +11,7 @@ from types import SimpleNamespace as NS
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from ffdrive import eyes, launcher, listed, switching, window_actions, winutil
+from ffdrive import eyes, launcher, listed, switching, window_actions, winutil, styles
 from ffdrive.agent import AGAIN
 from ffdrive.listed import BUTTON
 
@@ -183,6 +183,73 @@ class Which(Pretended):
         winutil.focus(12)
         self.assertEqual(switching.clear("switch to the other Claude window"), 13)
         self.assertEqual(switching.clear("not this Claude, the other Claude window"), None, "only what is said plainly")
+
+
+class Wishes(Pretended):
+    """A language that is wanted for good, said in any language: the model understands it, and Freefall keeps it."""
+
+    def eye(self, orders, memo=None, whole=True):
+        self.told = []
+        one = eyes.Eyes(
+            lambda kind, **more: self.told.append((kind, more)),
+            lambda: False,
+            ear=eyes.Quiet(),
+            ask=None,
+            confirm=None,
+            apps=(),
+            task="x",
+            memo=memo,
+        )
+        one.t = NS(orders=orders, whole=whole, did=[], typed=[], listing=[], rows=[], win=self.open[0])
+        return one
+
+    def styles(self):
+        return [(more["key"], more["value"]) for kind, more in self.told if kind == "style"]
+
+    def test_it_is_kept(self):
+        orders = listed.parse("always messages: Tanglish\nalways answers: English\ndone: Okay.", see=True)
+        self.assertEqual(
+            [(o.verb, o.name) for o in orders], [("always", "messages"), ("always", "answers"), ("done", "")]
+        )
+        one = self.eye(orders)
+        for order in orders[:2]:
+            self.assertIsNone(one.on_always(order))
+        self.assertEqual(self.styles(), [("types_in", "ta-latn"), ("answers_in", "en")])
+        self.assertEqual(one.writes, "ta-latn")
+
+    def test_what_is_no_language_changes_nothing(self):
+        orders = listed.parse("always messages: Klingon", see=True)
+        one = self.eye(orders)
+        self.assertEqual(one.on_always(orders[0]), eyes.AGAIN)
+        self.assertEqual((self.styles(), one.writes), ([], ""))
+
+    def test_asked_again_counts_only_for_an_answer(self):
+        hint = dict(context=styles.again("Illa, English-la sollu", ["In English-la sollu"], ""))
+        self.assertIn("always answers: English", hint["context"])
+        for text, kept in (
+            ("always answers: English\ndone: Hi.", 1),
+            ("always answers: English\ntype: Hi\ndone: Hi.", 0),
+        ):
+            orders = listed.parse(text, see=True)
+            one = self.eye(orders, hint)
+            one.on_always(orders[0])
+            self.assertEqual(len(self.styles()), kept, text)
+        with self.assertRaises(eyes.Later):
+            self.eye(orders, hint, whole=False).on_always(orders[0])
+        for words, before, answers in (
+            ("Scroll down", ["in English"], ""),
+            ("English-la sollu", ["open mail"], ""),
+            ("English-la sollu", ["in English"], "en"),
+        ):
+            self.assertEqual(styles.again(words, before, answers), "")
+
+    def test_tamil_letters_are_sent_back_once(self):
+        one = self.eye([], dict(writes="ta-latn"))
+        self.assertFalse(one.other_letters("Poi thoonga"))
+        self.assertTrue(one.other_letters("போய் தூங்கு"))
+        self.assertIn("Tanglish", one.story[-1])
+        self.assertFalse(one.other_letters("போய் தூங்கு"), "they have named Tamil now: the second time it stays")
+        self.assertFalse(self.eye([]).other_letters("போய் தூங்கு"), "nothing is set")
 
 
 class Going(Pretended):

@@ -93,6 +93,33 @@ def called(words):
     return tongues.called(re.sub(r"(?i)^(?:pure|proper|real|only|plain)\s+", "", text)) or None
 
 
+def chosen(words):
+    """The style that the model has named for good: “Tanglish”, “English”, “as they speak”. None when that is no language."""
+    text = " ".join(str(words).split()).strip(' .!?"“”')
+    return (
+        "" if re.fullmatch(r"(?i)as (?:they|the user|i) speaks?|(?:the )?usual(?: way)?|normal", text) else called(text)
+    )
+
+
+_NAMED = re.compile(
+    r"(?i)(?<![a-z])(english|t(?:h)?anglish|hinglish|"
+    + "|".join(sorted({one[0].lower() for one in tongues.LANGUAGES.values()} - {"english"}))
+    + r")(?=la\b|le\b|lo\b|il\b|[^a-z]|$)"
+)
+
+
+TIRED = "a moment ago as well"
+
+
+def again(words, before, answers):
+    """A line for the model when they name a language now that they have named a moment ago as well: they may be tired of asking for it. `before`: what they said then."""
+    for name in dict.fromkeys(one.lower() for one in _NAMED.findall(words)):
+        if called(name) != answers and any(name in (one.lower() for one in _NAMED.findall(said)) for said in before):
+            title = name.title()
+            return f'They have named {title} {TIRED}. When they ask now for your ANSWER in {title}, it is the second time: then your first line is "always answers: {title}". When it is about a text for somebody else, or about something else, do not write it'
+    return ""
+
+
 def _how(style):
     code, latin = parts(style)
     if style == "en":

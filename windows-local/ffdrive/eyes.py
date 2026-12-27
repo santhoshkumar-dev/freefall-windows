@@ -20,16 +20,18 @@ from collections import Counter
 from types import SimpleNamespace
 
 from .agent import AGAIN, BIN, COMMIT, MESSAGE, NOTE, SEEKS, SEND, TOOLBAR, Agent, looks, proof_of, without_codes
-from .cloud_drive import masked, tells, theirs
+from .cloud_drive import masked, safe_context, tells, theirs
 from .intent import strong
 from .listed import (
     BROWSERS,
     BUTTON,
+    CLOCK,
     DOC,
     FIELDS,
     HINT,
     LINK,
     PRESS,
+    SPLIT,
     TAB,
     TEXT,
     TIPS,
@@ -38,6 +40,7 @@ from .listed import (
     head_of,
     meant,
     named,
+    numbers,
     parse,
     private,
     public,
@@ -60,6 +63,12 @@ SPEECH = 12.0  # and for somebody whose words are coming
 # How long the model may think. It takes only what a question needs, so a short command is there as soon as without any thinking. Of 114 hard tasks it has
 # solved 81 without it, 112 with "low" and 113 with "medium" (2026-12-25).
 THINK = ("low", "medium", "high")
+# A button that keeps what was filled in, and what tells that days, times or numbers are in it. Then somebody looks it over first.
+KEEPS = re.compile(
+    r"\W*(?:(?:save|book|confirm|submit|update|schedule|speichern|enregistrer|guardar|सहेजें|सेव|சேமி)(?!\w)"
+    r"|(?:add|create|hinzufügen|erstellen|ajouter|créer|añadir|crear)(?:\W*$| (?:an? |the |to )?(?:event|entry|task|reminder|contact|appointment|meeting|item|record|row|calendar|list)\b))",
+    re.I,
+)
 MUCH = 8  # words. Who says more than this sets conditions, compares or wants something built: then it begins with "medium". After trouble it is always the next one
 ALARM = re.compile(
     r"\b(?:error|fail(?:ed|ure)?|wrong|invalid|required|can.?t|cannot|could ?n.?t|unable|try again|not (?:found|sent|saved|allowed|available)|no (?:results?|connection|internet)|denied|sign in|log in|expired|unavailable)\b",
@@ -135,6 +144,7 @@ DEEDS = INKS | {
     "remember",
     "learn",
     "forget",
+    "always",
     "small",
     "allow",
     "takecode",
@@ -224,6 +234,7 @@ AWAY = {
     "remember",
     "learn",
     "forget",
+    "always",
     "say",
     "ask",
     "done",
@@ -521,6 +532,12 @@ class Eyes(Agent):
         self.about_them = list(
             (memo or {}).get("known") or ()
         )  # what is known about the user, as the model has it before it with numbers
+        self.writes = str((memo or {}).get("writes") or "")  # the setting: how messages to other people are written
+        self.rewrote = False
+        self.entered = {}  # what was typed and chosen since something was saved last: field -> value
+        self.proofs, self.refuted = {}, 0  # the form as it was -> what was wrong in it, and how often in a row
+        self.looked_up = self.checked = False  # whether something was searched, and an answer from that sent back once
+        self.found_out = str((memo or {}).get("found") or "")  # what the last page said that was read
         self.learns = (memo or {}).get("learns", True)  # the setting: it may note things by itself
         self.reflexes = (memo or {}).get(
             "reflexes", True
@@ -652,6 +669,7 @@ class Eyes(Agent):
         self.emit("trace", stage="heard", code="words" if words else "noise")
         self.late = (self.task, len(self.story)) if words else None
         self.lately += words
+        self.checked = False
         for text in words:
             self.named_apps = set(self.named_apps) | self.scope(text)
             self.story.append(f'The user said: "{text[:300]}"')
@@ -975,6 +993,7 @@ class Eyes(Agent):
             now=self.saying,
             story=brief(self.past()),
             facts=list(self.facts),
+            found=self.found_out,
             silent=sorted(self.unsure),
             links=[(n, *one) for n, one in self.links.items()],
         )
@@ -2257,6 +2276,7 @@ class Eyes(Agent):
                     "remember",
                     "learn",
                     "forget",
+                    "always",
                 )
                 for one in rest
             )
@@ -2272,6 +2292,88 @@ class Eyes(Agent):
             return False
         self.story.append(f"{doing}: not done, another window had come up")
         return True
+
+    def unread(self, claim):
+        """An answer with times or numbers after something was looked up, that no page was read for. It is sent back once: such a page has the same
+        thing for many teams, days and countries, and a glance at its list mixes them up."""
+        if self.checked or self.t.moved or self.t.agreed or self.entered or not self.looked_up or not claim:
+            return False
+        known = " ".join(
+            [
+                self.task,
+                self.context,
+                *self.facts,
+                *self.story,
+                *(f"{r['title']} {r.get('value') or ''}" for r in self.t.rows),
+            ]
+        )
+        strange = sorted(set(numbers(claim)) - set(numbers(known)))
+        if self.found_out and not strange or not strange and not CLOCK.search(claim):
+            return False
+        self.checked = self.asked_again = True
+        self.story.append(
+            f"Not told yet: “{claim[:300]}”. "
+            + (f"{', '.join(strange[:6])} stands nowhere in what you have seen. " if strange else "")
+            + "Take read on this page now, with the day, the time, its time zone and what it belongs to, and compare. Then write done with what the page really says"
+        )
+        return True
+
+    def form(self):
+        """Whether something was filled in here that has a day, a time or several values, so that a mistake in it would be kept."""
+        rows = self.t.rows
+        if any(r.get("sealed") for r in rows) or not any(
+            one and any(r["title"] == one for r in rows) for one in self.entered
+        ):
+            return False  # signing in, or that form is no longer there
+        return len(self.entered) > 1 or any(
+            r["kind"] in FIELDS
+            and re.search(r"\d", str(r.get("value") or ""))
+            and not SEEKS.search(r["title"])
+            or r["kind"] == BUTTON
+            and CLOCK.search(r["title"])
+            for r in rows
+        )
+
+    def proof(self, doing):
+        """Before a form is saved, somebody who did not fill it in compares it with the words of the user and with what was read. None: it is right.
+        AGAIN or a question to the user when it is not."""
+        if self.t.moved:
+            self.t.win, self.t.rows = self.look()  # the lines before this one have changed the form
+        if not self.form():
+            return None
+        shown = written(public(self.t.rows))
+        if shown not in self.proofs:
+            self.asks += 1
+            text = "\n".join(
+                part
+                for part in (
+                    self.context,
+                    f"The user said: {self.task}",
+                    "Kept: " + "; ".join(self.facts) if self.facts else "",
+                    "What was done and read:\n" + "\n".join("- " + line for line in self.story[-24:]),
+                    f'The form is in {self.name(self.t.win)}, window "{self.t.win.title[:100]}". It is about to be saved: {doing}\n{shown}',
+                )
+                if part
+            )
+            said = self.ask(safe_context(text), use="proof", jpeg=None, effort="brief")
+            self._check()
+            wrong = re.search(r"(?im)^\W*wrong\b\W*(.*)", said or "")
+            self.proofs[shown] = " ".join(wrong[1].split())[:400] or "something in it" if wrong else ""
+            self.emit("trace", stage="proof", code="wrong" if wrong else "ok")
+        if not (wrong := self.proofs[shown]):
+            return None
+        self.refuted += 1
+        if self.refuted > 3:
+            return dict(
+                status="asked",
+                summary=f"I have not saved it yet, because I am not sure: {wrong} Shall I save it like this?",
+            )
+        self.trouble, self.asked_again = max(1, self.trouble), True
+        self.tell(
+            f"{doing}: not done yet. The form was compared with what is known, and this is wrong: {wrong}. Put it right first, then save",
+            False,
+        )
+        return AGAIN
 
     def unfounded(self, claim):
         """“Done” although the last thing did not work, or about a deed when nothing was done. It is doubted once: the model may see that it is so all the same."""
@@ -2294,7 +2396,7 @@ class Eyes(Agent):
         return True
 
     def on_done(self, order):
-        if self.unfounded(order.text or ""):
+        if self.unfounded(order.text or "") or self.unread(order.text or ""):
             return AGAIN
         # “I told Asha that you can't come”: what was sent says nothing about what is left to do
         result = super().on_done(SimpleNamespace(verb="done", text="") if self.t.agreed else order)
@@ -3066,7 +3168,7 @@ class Eyes(Agent):
         self.asks += 1
         first = self.task.partition("\n")[0]
         said = self.ask(
-            f'The user asked: "{first[:600]}"\nQuestion about this page: {order.text}\nThe page: {self.t.win.title[:120]}\n--- page ---\n{around(marked(text, links, room=400000), [r["title"] for r in self.t.rows if r["kind"] != BUTTON])}\n--- end of the page ---',
+            f'{self.context.partition(chr(10))[0]}\nThe user asked: "{first[:600]}"\nQuestion about this page: {order.text}\nThe page: {self.t.win.title[:120]}\n--- page ---\n{around(marked(text, links, room=400000), [r["title"] for r in self.t.rows if r["kind"] != BUTTON])}\n--- end of the page ---',
             use="page",
             jpeg=None,
             effort="low",
@@ -3081,9 +3183,15 @@ class Eyes(Agent):
             line if len(line) < 1500 or not line.startswith("read ") else line[:1400] + "…" for line in self.story
         ]  # only the last one is needed whole
         found = " | ".join(lines)
+        self.found_out = f"{self.t.win.title[:80]}: {found[:1800]}"
+        self.progress()
         self.story.append(
             f"read {order.text[:120]}: {found[:9000]}"
-            + ("… (there is more, read the rest)" if len(found) > 9000 else "")
+            + (
+                "… (there is more, read the rest)"
+                if len(found) > 9000
+                else ". That was the whole page. When it answers the words of the user, go on with that now: what they did not ask for, such as a round or a place, is not needed"
+            )
         )
         return self.go_on(order)
 
@@ -3223,8 +3331,24 @@ class Eyes(Agent):
         """The two letters of the country that Windows is set to, as the desk has told it."""
         return m[1] if (m := re.search(r"in the country ([A-Z]{2})\b", self.context)) else ""
 
+    def other_letters(self, text):
+        """They want Tanglish, and this is in Tamil letters: the model gets one chance to write it as they want it. It may stay when they have named Tamil now."""
+        from . import styles, tongues
+
+        if self.rewrote or not self.writes.endswith(styles.LATIN) or not tongues.OTHER.search(text):
+            return False
+        self.rewrote = True
+        self.tell(
+            f'type "{text[:80]}": not typed yet. The user has set that messages are written in {styles.name(self.writes)}, with English letters only. Write the same words like that. '
+            "Only when they have just named another language for this text, or it is no message, write the line again as it was",
+            False,
+        )
+        return True
+
     def on_type(self, order):
         order.text = self.with_links(order.text)
+        if self.other_letters(order.text):
+            return AGAIN
         row = meant(order, self.t.listing) if order.verb == "type" and not order.at else None
         if (
             row
@@ -3242,11 +3366,19 @@ class Eyes(Agent):
             )
         said = super().on_type(order)
         if not said:
+            if not SEEKS.search(self.cursor):
+                self.entered[self.cursor] = order.text
             self.t.did.append(f'new: text "{order.text[:200]}"')
             self.t.typed.append(order.text)
         return said
 
     on_add = on_type
+
+    def on_pick(self, order):
+        said = super().on_pick(order)
+        if not said:
+            self.entered[order.name] = order.text
+        return said
 
     def on_minimize(self, order):
         """Put a window away: the one in front, or an open one by its name, without going there."""
@@ -3668,6 +3800,25 @@ class Eyes(Agent):
 
     on_learn = on_remember
 
+    def on_always(self, order):
+        """The language of the messages or of the answers, from now on. It is a setting: Freefall's window keeps it."""
+        from . import styles
+
+        style, key = styles.chosen(order.text), "types_in" if order.name == "messages" else "answers_in"
+        if style is None:
+            self.tell(f"always {order.name}: {order.text} is no language that you know. Nothing was changed", False)
+            return AGAIN
+        if order.name == "answers" and styles.TIRED in self.context:
+            if not self.t.whole:
+                raise Later(self.on_always)
+            if any(one.verb in ("type", "add", "here", "note") for one in self.t.orders):
+                return None  # “type hi in English” is about that text, although they have named English before
+        self.good += 1
+        self.story.append(f"always {order.name}: {order.text} is set from now on")
+        if key == "types_in":
+            self.writes = style
+        self.emit("style", key=key, value=style)
+
     def on_forget(self, order):
         from . import memory
 
@@ -3701,6 +3852,7 @@ class Eyes(Agent):
         if what:
             self.did()
             self.patient, self.good, self.kept = True, self.good + 1, None
+            self.looked_up = self.looked_up or order.verb == "search"
         self.tell(f"{order.verb} {where[:120]}: {what or self.why}", bool(what))
         return self.then(order, sure)
 
@@ -4256,6 +4408,11 @@ class Eyes(Agent):
             return self.on_close(order)
         if order.verb == "click" and (went := self.past_the_taskbar(order)):
             return went
+        button = (meant(order, self.t.listing) or {}) if order.verb == "click" and self.entered else {}
+        name = button.get("title") or order.name or ""
+        keeps = bool(self.entered and order.verb == "click" and KEEPS.match(name))
+        if keeps and button.get("kind", BUTTON) in (BUTTON, SPLIT) and (refusal := self.proof(f'click "{name[:40]}"')):
+            return refusal
         self.t.agreed, self.clicked, self.led = "", {}, False
         self.was_at = self.page_address(self.t.win) if order.verb != "right" and OPENS.search(self.words()) else ""
         self.holding = [k for k in ("ctrl", "shift", "alt") if k in order.text.split("+")]
@@ -4263,6 +4420,8 @@ class Eyes(Agent):
             result = super().on_click(order)
         finally:
             self.holding = []
+        if keeps and self.t.moved and not self.t.still and self.clicked.get("ok"):
+            self.entered, self.refuted = {}, 0  # the next form begins anew
         if order.verb == "click" and not order.text and not order.at and self.t.still and not isinstance(result, dict):
             row = meant(order, self.t.listing)
             if (
@@ -4534,6 +4693,18 @@ class Eyes(Agent):
                 return AGAIN
         if self.strayed(f"press {order.text}"):
             return AGAIN
+        keeps = order.text in ("ctrl+s", "ctrl+enter") or (
+            order.text == "enter"  # behind the title of an entry it saves, behind its day it only takes the day
+            and not re.search(r"\d", self.entered.get(getattr(self, "cursor", ""), "0"))
+            and any(r["kind"] in (BUTTON, SPLIT) and KEEPS.match(r["title"]) for r in self.t.rows)
+        )
+        if (
+            keeps
+            and self.entered
+            and self.t.win.exe != "notepad.exe"
+            and (refusal := self.proof(f"press {order.text}"))
+        ):
+            return refusal
         if order.text.startswith("enter") and (
             self.t.win.exe in wu.SHELL_EXES or any(r.get("console") for r in self.t.rows)
         ):

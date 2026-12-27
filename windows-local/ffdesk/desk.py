@@ -311,6 +311,16 @@ class Desk(Runtime):
                 self.listener.voice.say(str(e.get("text") or ""), 420)
         elif ev == "noted":  # it keeps something about the user from now on, and does not do that secretly
             self.pill.flash("Noted" if len(str(e.get("text"))) > 60 else f"Noted: {e.get('text')}", 3.5)
+        elif ev == "style":  # the language of messages or answers, from now on: they have said so in their own words
+            from .settings import update
+            from ffdrive import styles
+
+            key, value = e.get("key"), str(e.get("value") or "")
+            if key in ("types_in", "answers_in") and (not value or styles.known(value)):
+                if self.s.get(key, "") != value:
+                    update(self, key, value)
+                what = "Messages" if key == "types_in" else "Answers"
+                self.pill.flash(f"{what} from now on: {styles.name(value) if value else 'as you speak'}", 5)
         elif ev == "heeded":
             self.plan.heeded(e.get("ok") is True)
         elif ev in ("stderr", "log"):

@@ -197,6 +197,11 @@ With keys of your own there is no limit: what you use is only counted, in Settin
 Settings → Plan also has “Most for one day”: when that is used up, Freefall only reacts to its name until midnight, so that nothing is used by mistake. A call always works.
 When the last credit is gone, you can go on for a moment, so that you can buy some with your voice.
 
+## The language of messages and answers
+
+Say it in any language, with a word like “always” or “from now on” in it: "WhatsApp-ல எப்பவுமே Tanglish-ல reply பண்ணு", "Inime enakku English-la sollu", "always type my messages in Hinglish". The pill shows what was set, and it is in Settings → Voice as well. Without such a word it counts for that one text only. When you ask a second time for answers in the same language, Freefall keeps that too.
+"… appadinnu sollu", "… bol do", "tell her that …": only the message itself goes out, in your words.
+
 ## Changing how it behaves
 
 | Say | What happens |

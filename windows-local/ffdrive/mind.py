@@ -758,6 +758,7 @@ def bare(text):
             rf"[^\w {tongues.LETTERS}]", "", tongues.plain(text).casefold().replace("’", "'").replace("'", "")
         ).split()
     )
+    text = re.sub(r"\bfree fall\b", "freefall", text)
     text = re.sub(r"^(?:(?:hey|ok|okay|please|freefall|free fall)\s+)+(?=\w)", "", text)
     text = re.sub(r"(?<=\w)(?:\s+(?:please|freefall|free fall|right now|now))+$", "", text)
     again = re.fullmatch(r"(.+?)(?: \1)+", text)  # "Stop! Stop! Stop!"

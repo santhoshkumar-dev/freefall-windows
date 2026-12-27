@@ -742,9 +742,9 @@ class Running(Case):
         guides = planning.Plan.GUIDES
         self.assertEqual(
             {use: type(guide) for use, guide in guides.items()},
-            dict.fromkeys(("see", "act", "check", "scope", "wish", "explain", "read", "page", "board"), str),
+            dict.fromkeys(("see", "act", "check", "scope", "wish", "proof", "explain", "read", "page", "board"), str),
         )
-        self.assertEqual(len(set(guides.values())), 9)
+        self.assertEqual(len(set(guides.values())), 10)
 
     def test_a_task_gets_ready_while_somebody_talks_and_acts_after(self):
         self.replies = ["do Put milk on the groceries list", "click 3"]
@@ -787,6 +787,17 @@ class Running(Case):
         self.assertEqual(self.spoken, ["Done."])
         self.say("What did you just do?")
         self.assertIn('Earlier: "Paint and then the calculator." -> done', self.asked[1])
+
+    def test_what_the_last_task_found_out_is_there_as_a_whole(self):
+        """“Keep these as well” is about every one of them, also the last of a long answer."""
+        answer = "told the user: " + "Rovers v United on 21 January at 1:30 AM, " * 8 + "and the last one on 3 March."
+        p.before.extend([("Look one up", answer), ("Look them up", answer)])
+        p.finding = time.monotonic(), "Rovers v United, 21 Jan 1:30 AM, cup"
+        context = p.fresh("Keep these as well").memo["context"]
+        self.assertEqual(context.count("the last one on 3 March"), 1, "older ones are cut")
+        self.assertIn("word for word: Rovers v United, 21 Jan 1:30 AM, cup", context)
+        p.finding = time.monotonic() - 1000, "old news"
+        self.assertNotIn("old news", p.fresh("Keep these as well").memo["context"])
 
     def test_a_planning_failure_is_said_once(self):
         self.replies = [cloud.CloudError("Foundry did not answer.", "network")]

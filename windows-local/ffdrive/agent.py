@@ -246,6 +246,20 @@ def looks(row):
     )
 
 
+def squeezed(text):
+    """“12:00 PM” and “12:00pm” are the same choice."""
+    return "".join(str(text or "").casefold().split())
+
+
+def choice(want, offers):
+    """Which of these names is meant: the same one, else the only one that begins with it, as “2:30am (1 hr)” for “2:30am”. "" when none is."""
+    want = squeezed(want)
+    if same := next((one for one in offers if squeezed(one) == want), ""):
+        return same
+    longer = {one for one in offers if want and re.match(re.escape(want) + r"(?!\w)(?![.,:]\d)", squeezed(one))}
+    return longer.pop() if len(longer) == 1 else ""
+
+
 class Agent(Hands):
     QUALITY = 85  # of the pictures that are sent
 
@@ -1285,7 +1299,9 @@ class Agent(Hands):
                 if unread
                 else ""
                 if good
-                else ". It has: " + ", ".join(self.options[:40])
+                else ". This part of the list shows: "
+                + ", ".join(self.options[:40])
+                + ". Scroll in it or type the value into the field. Never take another one because it is near"
                 if self.options
                 else ": that did not work"
             ),
@@ -1940,14 +1956,21 @@ class Agent(Hands):
         if not self.press_on(win, row):
             return False
         self.changed(before, 0.5)
-        want = " ".join(option.casefold().split())
+        want = squeezed(option)
+
+        def offered():
+            rows = [
+                r
+                for r in self.read(win)
+                if r["kind"] in (ROW, OPTION, MENU, TREE, CELL, TEXT) and (r["title"], r["kind"]) not in known
+            ]
+            name = choice(option, [r["title"] for r in rows])
+            return rows, next((r for r in rows if name and r["title"] == name), None)
+
         win = self.window()
-        offers = [
-            r
-            for r in self.read(win)
-            if r["kind"] in (ROW, OPTION, MENU, TREE, CELL, TEXT) and (r["title"], r["kind"]) not in known
-        ]
-        item = next((r for r in offers if r["title"].casefold() == want), None)
+        offers, item = offered()
+        if offers and not item and self.uncover(win, option, offers):
+            offers, item = offered()
         # The list of a plain dropdown is a small window of its own. It takes keys: typing jumps to the option.
         apart = (
             item
@@ -1969,8 +1992,27 @@ class Agent(Hands):
             wu.key_tap(VK_RETURN)
             time.sleep(0.1)
         now = again(dict(row, value=""), self.read(self.window()))
-        held = " ".join(str((now or {}).get("value") or "").casefold().split())
-        return held == want or want in held if held else None  # None: it cannot be read
+        held = squeezed((now or {}).get("value"))
+        if not held:
+            return None  # it cannot be read
+        # “1:30am” is not “11:30am”, and “2:30am (1 hr)” leaves “2:30am” in the field
+        return bool(re.search(r"(?<!\w)(?<!\d[.,:])" + re.escape(want) + r"(?!\w)", held)) or bool(
+            item and choice(held, [item["title"]])
+        )
+
+    def uncover(self, win, option, offers):
+        """A long list shows only a few of its choices. The one that is wanted is scrolled into view when the list has it."""
+        from . import uia
+
+        for kind in dict.fromkeys(r["kind"] for r in offers if r["kind"] != TEXT):
+            try:
+                name = choice(option, uia.names(win, kind))
+                if name and uia.into_view(win, kind, name, offers[0]["rect"]):
+                    time.sleep(0.15)
+                    return True
+            except (OSError, ValueError):
+                pass
+        return False
 
     def hit(self, combo):
         self.do_press(combo)

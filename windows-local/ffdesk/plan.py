@@ -102,12 +102,14 @@ LATE = {
     "none": 2.5,
     "low": 4.0,
     "medium": 9.0,
+    "brief": 7.0,
     "high": 18.0,
 }  # with the setting "second_request": when a slow answer is asked for once more
 HANGS = {
     "none": 6.0,
     "low": 9.0,
     "medium": 16.0,
+    "brief": 10.0,
     "high": 28.0,
 }  # without it: only when not one word has come by then. That is hardly ever
 
@@ -435,6 +437,7 @@ class Plan(QObject):
         self.chess = None
         self.steps, self.active, self.title = [], None, ""
         self.before = deque(maxlen=6)  # (the user's words, how it ended)
+        self.finding = ()  # (when, what the last task has read and kept)
         self.unplanned = []  # heard, not turned into steps yet
         self.notes, self.source, self.mark = "", "", {}
         self.turn, self.thinking, self.tries, self.ignored = 0, False, 0, 0
@@ -722,6 +725,11 @@ class Plan(QObject):
             return self.advance()
         self.extend([self.fresh(text, problem)], text)
 
+    def earlier(self):
+        """What was said and how it ended. The last answer is there as a whole, for the next words may be about each part of it."""
+        last = len(self.before) - 1
+        return [(said, " ".join(how.split())[: 900 if n == last else 180]) for n, (said, how) in enumerate(self.before)]
+
     def fresh(self, words, problem="", memo=None):
         """A task from the user's own words, with what somebody who has listened all the time would know."""
         lines = [
@@ -744,7 +752,11 @@ class Plan(QObject):
         if called.told():
             lines.append(called.told())
         if self.before:
-            lines.append("Earlier: " + " | ".join(f'"{said}" -> {" ".join(how.split())}' for said, how in self.before))
+            lines.append("Earlier: " + " | ".join(f'"{said}" -> {how}' for said, how in self.earlier()))
+            if tired := styles.again(words, [said for said, _ in self.before][-4:], self.d.s.get("answers_in") or ""):
+                lines.append(tired)
+        if self.finding and time.monotonic() - self.finding[0] < 900:  # “keep these as well” means exactly that
+            lines.append("What you read and kept for the last task, word for word: " + self.finding[1])
         if problem:
             lines.append(f"A quick try of it did not work just now: {problem}")
         return Step(
@@ -758,6 +770,7 @@ class Plan(QObject):
                 learns=learns,
                 reflexes=quick(self.d.s),
                 style=styles.told(self.d.s.get("answers_in") or "", "", self.d.s.get("tone") or ""),
+                writes=self.d.s.get("types_in") or "",
             ),
         )
 
@@ -967,7 +980,7 @@ class Plan(QObject):
                 for s in self.steps
                 if s.state != "skipped"
             ][-10:],
-            before=list(self.before),
+            before=self.earlier(),
             notes=self.source,
             asked=self.asked,
             problem=problem,
@@ -1364,7 +1377,7 @@ class Plan(QObject):
                 self.title[:160],
                 f"failed: {failed.note[:120]}"
                 if failed and how != "stopped"
-                else f"told the user: {self.told[:160]}"
+                else f"told the user: {self.told[:900]}"
                 if self.told and how == "done" and self.told != "Done."
                 else how,
             )
@@ -1438,6 +1451,7 @@ class Plan(QObject):
         "check": listed.REVIEW,
         "scope": listed.SCOPE,
         "wish": listed.WISH,
+        "proof": listed.PROOF,
         "explain": listed.EXPLAIN,
         "read": research.DIGEST,
         "page": research.PAGE,
@@ -1455,6 +1469,7 @@ class Plan(QObject):
                 },
                 story=e.get("story") or [],
                 facts=e.get("facts") or [],
+                found=e.get("found") or (step.memo or {}).get("found") or "",
                 silent=e.get("silent") or [],
                 links=e.get("links") or [],
             )
@@ -1653,6 +1668,9 @@ class Plan(QObject):
         if not step:
             return self.advance()
         outcome = outcome or {}
+        known = step.memo or {}
+        if found := " | ".join(part for part in (known.get("found"), *(known.get("facts") or ())) if part):
+            self.finding = time.monotonic(), found[:3000]
         self.permitted = [*dict.fromkeys([*self.permitted, *(outcome.get("permitted") or ())])]
         self.chess = outcome.get("chess") or self.chess  # the game on the screen goes on in the next task
         from ffdrive import winutil

@@ -535,11 +535,9 @@ def distant(options, spoken, emit):
     if paid or plan:
         said = (
             "auto" if "--auto" in sys.argv else spoken,
-            lambda: [
-                called.FREEFALL,
-                *([called.name] if called.name else []),
-                *reversed(own_words(options.get("--words", ""))),
-            ],
+            # Only the user's own words are hints. Never a name of Freefall: the service then hears it in every short command that is not clear. With music
+            # under it “pause it” became “Freefall.”, and “pause” became “Nova.” (2026-12-27). It knows both names without that: 28 of 28 calls.
+            lambda: [*reversed(own_words(options.get("--words", "")))],
         )
         line = (
             sarvam_ear.Gateway(key, *said, office.gate().replace("http", "ws", 1) + "/speech?")

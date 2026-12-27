@@ -5,6 +5,7 @@ app/brain/python/python.exe -B tests/benchmark/test_sarvam_ear.py
 
 import json
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -257,6 +258,25 @@ class Ahead(Case):
         fields = next(fields for event, fields, _ in self.hear(8, -14) if event == "final")
         self.assertGreater(fields["ms"], 20)
         self.assertLess(fields["ms"], 3000)
+
+
+class Hints(unittest.TestCase):
+    def test_no_name_of_freefall_is_a_hint(self):
+        """With “Freefall” as a hint every unclear short command became “Freefall.”: “pause it” with music under it."""
+        lines = []
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(S, "Line", lambda key, code, hints, *way: lines.append(hints())),
+            patch.object(F, "Far", lambda *_: None),
+            patch.object(F, "Near", lambda *_: None),
+            patch("ffdrive.cloud.credential", lambda *_: "key"),
+            patch.object(L.called, "name", "Nova"),
+        ):
+            words = Path(folder) / "words.txt"
+            words.write_text("Meera\nThirumalai\n", "utf-8")
+            L.distant({"--server": "sarvam"}, "ta", None)
+            L.distant({"--server": "sarvam", "--words": str(words)}, "ta", None)
+        self.assertEqual(lines, [[], ["Thirumalai", "Meera"]])
 
 
 class InTheEar(unittest.TestCase):

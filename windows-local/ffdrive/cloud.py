@@ -821,9 +821,10 @@ class Client:
         return [*lines[:ends], *computer_lines(acts), *lines[ends:]], result, len(acts)
 
     def generate(self, model, instruction, text, *, jpeg=None, effort=None, computer=False, respond=False, history=()):
-        """`effort` is how long a reasoning model may think ("none", "low"). None keeps this provider's usual.
+        """`effort` is how long a reasoning model may think ("none", "low", "medium", "high"; "brief" is "medium" with an end to it). None keeps this provider's usual.
         `computer`: offer the model its own computer tool as well. `respond`: the same way without that tool, for the open line.
         `history`: what was said before, [("user" or "assistant", text)], one after the other in turn."""
+        brief, effort = effort == "brief", "medium" if effort == "brief" else effort
         if (computer or respond) and self.provider in ("foundry", "openai") and valid_model(model):
             lines, result, acts = self.with_computer(model, instruction, text, jpeg, effort, computer, history)
             answer = "\n".join(lines).strip()
@@ -973,7 +974,7 @@ class Client:
                 # 8 of 8 hard tasks (2026-12-26). So each level is one lower here. Thinking counts toward the limit, and only what is used costs something.
                 body.update(
                     reasoning_effort={"medium": "low", "high": "high"}.get(effort, "none"),
-                    max_tokens={"medium": 16000, "high": 32768}.get(effort, 4000),
+                    max_tokens=5000 if brief else {"medium": 16000, "high": 32768}.get(effort, 4000),
                     temperature=0,
                     prompt_cache_key=hashlib.sha256(instruction.encode("utf-8")).hexdigest()[:32],
                 )  # the same guide goes to the same machine, which knows it already

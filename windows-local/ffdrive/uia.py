@@ -336,6 +336,33 @@ def links(win, limit=4000):
     return out
 
 
+def names(win, kind, limit=4000):
+    """The names of all controls of this kind, also of those that are scrolled away: a long list shows only a few of its choices."""
+    out = []
+    with session(win.hwnd) as (root, _, engine):
+        if not _mine(root, win):
+            raise OSError("Accessibility identity changed")
+        cache = interface(engine, 20)
+        query = found = None
+        try:
+            call(cache, 3, (I,), 30005)
+            query = interface(engine, 23, (I, VARIANT), 30003, VARIANT(vt=3, val=kind))
+            found = interface(root, 8, (I, P, P), 4, query, cache)
+            count = I()
+            call(found, 3, (P,), c.byref(count))
+            for n in range(min(count.value, limit)):
+                el = interface(found, 4, (I,), n)
+                try:
+                    if name := " ".join(str(prop(el, 30005, True) or "").split()):
+                        out.append(name)
+                finally:
+                    release(el)
+        finally:
+            for ptr in (found, query, cache):
+                release(ptr)
+    return out
+
+
 def _itself(win, kind, title, rect, act):
     """Do something with a control itself, not with a place on the screen: the one of this kind and name that is nearest to `rect`. `act(element)` -> whether it could."""
     with session(win.hwnd) as (root, _, engine):

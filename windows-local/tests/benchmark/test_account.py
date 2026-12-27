@@ -268,7 +268,7 @@ class Credits(Case):
         self.assertTrue(a.on)
         self.heard("D I W A L I five zero")
         self.wait(lambda: len([one for one in self.asked if one[1] == "redeem"]) == 2)
-        self.assertEqual(self.asked[-1][2], {"code": "DIWALI50"})
+        self.assertEqual([one for one in self.asked if one[1] == "redeem"][-1][2], {"code": "DIWALI50"})
         self.heard("I have a promo code")
         self.heard("no, never mind")
         self.assertFalse(a.on)
